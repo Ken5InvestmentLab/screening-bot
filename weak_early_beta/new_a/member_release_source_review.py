@@ -700,6 +700,7 @@ def _check_role_only_successor(repo, candidate, paths):
 
 _FREE_HISTORY_PARITY_BASELINE = "e63c93847c23fdd949a46a0d68e7277545c4ca07"
 _FREE_HISTORY_PARITY_PRODUCT_PATHS = frozenset({
+    'tests/new_a_member_worker.test.cjs',
     'tests/new_a_member_consistency.test.cjs',
     'tests/new_a_role_presentation_candidate.test.cjs',
     'tests/test_new_a_member_publisher.py',
@@ -714,7 +715,7 @@ _FREE_HISTORY_PARITY_PRODUCT_PATHS = frozenset({
     'weak-early-beta-gate/src/new-a-role-facade.ts',
     'weak_early_beta/new_a/member_reference_publication.py',
 })
-_FREE_HISTORY_PARITY_PRODUCT_SHA256 = "9b98fcf0703e8d3526738372dedc81d4b17cb770dfcfec43f4d6876d4bfecea2"
+_FREE_HISTORY_PARITY_PRODUCT_SHA256 = "4d0b53b7e0ba4ff70b002a7ef864a45b8a22a2cf9fb6718507ed46b9e671c8c8"
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _FREE_HISTORY_PARITY_BASELINE:

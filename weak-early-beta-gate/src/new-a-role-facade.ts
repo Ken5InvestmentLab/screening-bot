@@ -163,7 +163,12 @@ export async function roleFacade(
   if (aggregate) {
     const key = aggregates.get(pathname);
     const keys = [...url.searchParams.keys()];
-    if (keys.length > 1 || keys.some(value => value !== key)) return reject(request, 400, 'query_not_allowed');
+    const allowed = pathname === historyPath ? ['page', 'preset'] : key ? [key] : [];
+    if (keys.length > allowed.length || new Set(keys).size !== keys.length || keys.some(value => !allowed.includes(value))
+      || (pathname === historyPath && url.searchParams.has('preset')
+        && !['defensive', 'medium', 'return_priority'].includes(url.searchParams.get('preset')!))) {
+      return reject(request, 400, 'query_not_allowed');
+    }
   }
 
   try {

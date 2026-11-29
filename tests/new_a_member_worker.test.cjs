@@ -206,6 +206,26 @@ test('the Worker serves assets and shared data to a verified member while keepin
   assert.equal((await call('/api/cloud/new-a-finite/input/manifest.json', allowed)).status, 403);
 });
 
+test('complete Worker accepts each history operating level for both tiers and rejects unrelated or repeated query keys', async t => {
+  const f = setup(t);
+  const call = async (route,user) => worker.fetch(await f.request(route,user),f.env);
+  for (const user of [allowed, denied]) {
+    for (const preset of ['defensive', 'medium', 'return_priority']) {
+      const response = await call(history + '?page=1&preset=' + preset, user);
+      assert.equal(response.status, 200, await response.clone().text());
+      assert.deepEqual((await response.json()).rows, user === denied ? [closed]
+        : [{date:day,symbol:'123A',state:'WATCHING'},ended]);
+    }
+    assert.equal((await call(history + '?preset=medium&page=1', user)).status, 200);
+    for (const query of ['?page=1&preset=unknown','?page=1&preset=', '?page=1&preset=medium&extra=1',
+      '?page=1&page=2','?preset=medium&preset=defensive','?page=1&item=1']) {
+      assert.equal((await call(history + query,user)).status,400,query);
+    }
+    assert.equal((await call(dashboard+'?preset=medium',user)).status,400);
+    assert.equal((await call('/api/cloud/new-a-finite/input/manifest.json',user)).status,403);
+  }
+});
+
 test('an authenticated Free member can save only their display settings in the tiered Worker', async t => {
   const f = productionFixture(t);
   f.migrate();

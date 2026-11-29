@@ -44,12 +44,13 @@ HOLD_HEADING_REVIEW_SCHEMA = "NEW_A_MEMBER_HOLD_HEADING_SUCCESSOR_SOURCE_REVIEW_
 MEMBER_READY_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLISHED_GENERATION_SUCCESSOR_SOURCE_REVIEW_V1"
 FUNDAMENTAL_BATCH_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_BATCH_SUCCESSOR_SOURCE_REVIEW_V1"
 FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_CONTINUATION_SUCCESSOR_SOURCE_REVIEW_V1"
+FREE_HISTORY_PARITY_REVIEW_SCHEMA = "NEW_A_MEMBER_FREE_HISTORY_PARITY_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
-    FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA,
+    FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA, FREE_HISTORY_PARITY_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -696,8 +697,34 @@ def _check_role_only_successor(repo, candidate, paths):
         raise ValueError("Role-only successor differs from the reviewed access or observation bytes")
 
 
+
+_FREE_HISTORY_PARITY_BASELINE = "e63c93847c23fdd949a46a0d68e7277545c4ca07"
+_FREE_HISTORY_PARITY_PRODUCT_PATHS = frozenset({
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_role_presentation_candidate.test.cjs',
+    'tests/test_new_a_member_publisher.py',
+    'weak-early-beta-gate/AGENTS.md',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/reference-history.cjs',
+    'weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs',
+    'weak-early-beta-gate/src/new-a-completed-history.ts',
+    'weak-early-beta-gate/src/new-a-member-reference.ts',
+    'weak-early-beta-gate/src/new-a-member-services.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak_early_beta/new_a/member_reference_publication.py',
+})
+_FREE_HISTORY_PARITY_PRODUCT_SHA256 = "9b98fcf0703e8d3526738372dedc81d4b17cb770dfcfec43f4d6876d4bfecea2"
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _FUNDAMENTAL_CONTINUATION_BASELINE:
+    if baseline == _FREE_HISTORY_PARITY_BASELINE:
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=("weak-early-beta-gate/src/new-a-completed-history.ts",))
+        if paths != _FREE_HISTORY_PARITY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Free history parity successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _FREE_HISTORY_PARITY_PRODUCT_PATHS) != _FREE_HISTORY_PARITY_PRODUCT_SHA256:
+            raise ValueError("Free history parity successor differs from the reviewed bytes")
+        schema = FREE_HISTORY_PARITY_REVIEW_SCHEMA
+    elif baseline == _FUNDAMENTAL_CONTINUATION_BASELINE:
         paths = _successor_paths(repo, baseline, candidate)
         if paths != _FUNDAMENTAL_CONTINUATION_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
             raise ValueError("Cloud fundamental-continuation successor differs from the exact reviewed source scope")
@@ -984,7 +1011,7 @@ def review_member_release_source(repo, baseline, candidate):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
         if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
-                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE}
+                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):
             raise ValueError("Cloud successor requires the existing tiered audience")
         return _member_successor(repo, baseline, candidate)

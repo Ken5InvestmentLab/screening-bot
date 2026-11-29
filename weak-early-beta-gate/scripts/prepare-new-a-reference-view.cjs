@@ -96,7 +96,7 @@ async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }
   attachFundamentals(history, episodes, data.presentations.filter(row => row?.fundamental?.auditStatus === 'pass'));
   const adapter = dashboardAdapter(history);
   const { analyticsReferenceMarkup } = require('./new-a-ui-source/reference-analytics.cjs');
-  const { referenceHistoryPages } = require('./new-a-ui-source/reference-history.cjs');
+  const { referenceHistoryPages, completedHistoryPages } = require('./new-a-ui-source/reference-history.cjs');
   const variants = {};
   const models = {};
   for (const [preset, trialPreset] of presets) {
@@ -137,6 +137,12 @@ async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }
     variants['history.' + page] = JSON.stringify({ page, rows });
   }
   variants['history.index'] = historyIndex(pages);
+  for (const [level,[preset]] of presets.entries()) {
+    const closed = completedHistoryPages(pages,level,historyPageSize);
+    const prefix = 'history.closed.' + preset + '.';
+    variants[prefix+'index'] = historyIndex(closed);
+    for(const {page,rows} of closed) variants[prefix+page]=JSON.stringify({page,rows});
+  }
   assert(Object.values(variants).every(variant => typeof variant === 'string' && variant.length > 0),
     'Every reference must contain presentation');
   return { source, variants };

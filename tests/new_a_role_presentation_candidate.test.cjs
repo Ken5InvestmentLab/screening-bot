@@ -267,7 +267,8 @@ test('shared reference document leaves only an authorized insertion slot and ret
  const analytics=ui.view({...premiumHome,mode:'analytics',reference:true});
  a.match(analytics,/<h1>アナリティクス<\/h1>.*id="member-preset".*id="member-reference-content"/);
  a.doesNotMatch(analytics,/member-history-heading|運用レベルの比較/);
- a.doesNotMatch(ui.view({...premiumHome,access:'free',reference:true}),/member-reference-content|member-preset/);
+ a.doesNotMatch(ui.view({...premiumHome,access:'free',reference:true}),/member-reference-content/);
+ a.match(ui.view({...premiumHome,access:'free',reference:true}),/member-preset.*member-history-open/);
 });
 test('reference envelope requires the verified date, generation and variant selection',()=>{
  const item='dashboard.return_priority';
@@ -344,9 +345,9 @@ test('free dashboard shares the Premium section order with data-free locked rows
  const shell={...premiumHome,access:'free',rows,personal:metrics};
  const html=ui.view({...shell,dashboard});
  a.equal(html,ui.view({...shell,dashboard:undefined}));
- for(const value of ['<h1>ダッシュボード</h1>','member-free-history','仮想保有が終了した銘柄','1234','仮想保有終了'])a.ok(html.includes(value),value);
- a.doesNotMatch(html,/4321|999Z|567Z|PRIVATE_NAME|987654|member-preset|日次資金推移/);
- a.doesNotMatch(html,/today-summary|today-kpis|運用レベル|data-symbol|data-member-fundamental|class="badge"|member-locked-mask/);
+ for(const value of ['<h1>ダッシュボード</h1>','member-history-content','member-history-open','member-preset'])a.ok(html.includes(value),value);
+ a.doesNotMatch(html,/1234|4321|999Z|567Z|PRIVATE_NAME|987654|日次資金推移/);
+ a.doesNotMatch(html,/today-summary|today-kpis|data-symbol|data-member-fundamental|class="badge"|member-locked-mask/);
 
  const headings=markup=>Array.from(markup.matchAll(/<h2 [^>]+>([^<]+)<\/h2>/g),entry=>entry[1]);
  const premium=ui.view(premiumHome);
@@ -362,8 +363,8 @@ test('free dashboard shares the Premium section order with data-free locked rows
  a.equal((html.match(/href="\/purchase"/g)||[]).length,rowsWithUpgrade.length);
  a.doesNotMatch(premium,/member-locked-row/);
  a.match(ui.freeHome(),/member-locked-row/);
- a.match(ui.freeHome(),/<div id="member-free-history"><\/div>/);
- a.match(ui.view({mode:'home',access:'free',rows:[]}),/このページに仮想保有終了銘柄はありません。/);
+ a.match(ui.freeHome(),/<div id="member-history-content"><\/div>/);
+ a.match(ui.referenceHistoryTable([],'return_priority'),/該当する銘柄がありません。/);
  const analytics=ui.view({...premiumHome,mode:'analytics',access:'free',reference:true,personal:metrics});
  a.match(analytics,/<h1>アナリティクス<\/h1>.*id="member-preset".*id="member-reference-content"/);
  a.doesNotMatch(analytics,/href="\/purchase"|検出履歴|試算結果を準備中|TODAY_ONLY|234A/);

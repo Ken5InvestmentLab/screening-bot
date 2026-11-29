@@ -1,3 +1,4 @@
+import { completedHistoryRequest, completedFundamentalRequest, isCompletedReference } from './new-a-completed-history';
 import type { ReadyPointer } from './new-a-member-services';
 import { plannedHoldingExit } from './new-a-market-calendar';
 
@@ -6,7 +7,8 @@ type Part = { index: number; bytes: number; sha256: string };
 type Variant = { item: string; bytes: number; sha256: string; parts: Part[] };
 type Index = { schema: string; source: ReadyPointer; variants: Variant[] };
 
-const schema = 'NEW_A_MEMBER_REFERENCE_V2';
+const schema = 'NEW_A_MEMBER_REFERENCE_V3';
+const legacySchema = 'NEW_A_MEMBER_REFERENCE_V2';
 const dataItems = new Set(['data.dashboard', 'data.analytics', ...[
   'defensive', 'medium', 'return_priority',
 ].map(preset => 'data.chart.' + preset)]);
@@ -47,10 +49,10 @@ function withHoldingExitDates(markup: string, item: string, asOf: string): strin
 
 export function isMemberReferenceItem(value: string): boolean {
   const page = historyItem.exec(value);
-  return permitted.has(value) || value === historyIndex || (page !== null && Number(page[1]) <= maxHistoryPages);
+  return completedHistoryRequest(value) !== null || permitted.has(value) || value === historyIndex || (page !== null && Number(page[1]) <= maxHistoryPages);
 }
 
-type ReferenceView = 'full' | 'overview' | 'daily';
+type ReferenceView = 'full' | 'overview' | 'daily' | 'completed' | 'completed-fundamental';
 const analyticsPart = /^analytics\.(overview|daily)\.(defensive|medium|return_priority)$/;
 const dailyTable = '<table class="scenario-table" data-finite-table="daily">';
 const dailyBodyStart = '</thead><tbody>';
@@ -90,6 +92,8 @@ function withEquityDates(overview: string, dailyJson: string): string {
 }
 
 export function parseMemberReferenceRequest(item: string): { item: string; view: ReferenceView } | null {
+  if (completedHistoryRequest(item)) return { item, view: 'completed' };
+  if (completedFundamentalRequest(item)) return { item, view: 'completed-fundamental' };
   const part = analyticsPart.exec(item);
   if (part && part[0] === item) {
     return { item: 'analytics.' + part[2], view: part[1] === 'daily' ? 'daily' : 'overview' };
@@ -99,6 +103,10 @@ export function parseMemberReferenceRequest(item: string): { item: string; view:
 
 export function isMemberAnalyticsReference(item: string): boolean {
   return analyticsPart.exec(item)?.[0] === item;
+}
+
+export function isMemberFreeReference(item: string): boolean {
+  return isMemberAnalyticsReference(item) || isCompletedReference(item);
 }
 
 function freeDailyValues(text: string): string | null {
@@ -117,6 +125,8 @@ function freeDailyValues(text: string): string | null {
 }
 
 export function memberReferenceMarkup(markup: string, view: ReferenceView, free = false): string | null {
+  if (view === 'completed') return markup;
+  if (view === 'completed-fundamental') return null;
   if (view === 'full') return free ? null : markup;
   // Read from the already verified canonical markup so earlier generations work without a republish.
   const table = markup.indexOf(dailyTable);
@@ -169,29 +179,42 @@ async function checkBytes(value: string, descriptor: Pick<Part, 'bytes' | 'sha25
 export function createMemberReferenceReader(db: SessionDatabase | undefined) {
   return async (source: ReadyPointer, item: string): Promise<string | null> => {
     if (!db || (!isMemberReferenceItem(item) && !dataItems.has(item))) return null;
-    const boundIdentity = identity(source) + '\n' + schema;
+    let selectedSchema = schema;
+    let boundIdentity = identity(source) + '\n' + selectedSchema;
     const session = db.withSession('first-primary');
-    const selected = await session.prepare(`
+    const select = (bound: string) => session.prepare(`
       SELECT m.digest, m.json, ready.json AS ready FROM private_projection_manifest m
       JOIN private_projection_part ready ON ready.identity=m.identity AND ready.kind='analytics' AND ready.idx=?
       JOIN private_projection_ready published ON published.singleton=1 AND published.identity=?
       WHERE m.identity=? AND length(CAST(m.json AS BLOB)) <= ? AND length(CAST(ready.json AS BLOB)) <= 128
-    `).bind(readyIndex, identity(source), boundIdentity, maxMarker).first<{ digest: string; json: string; ready: string }>();
+    `).bind(readyIndex, identity(source), bound, maxMarker).first<{ digest: string; json: string; ready: string }>();
+    let selected = await select(boundIdentity);
+    if (!selected && !completedHistoryRequest(item)) {
+      selectedSchema = legacySchema; boundIdentity = identity(source) + '\n' + selectedSchema;
+      selected = await select(boundIdentity);
+    }
     if (!selected) return null;
     valid(hash.test(selected.digest) && selected.ready === JSON.stringify({ digest: selected.digest }));
     valid(await sha256(encoder.encode(selected.json)) === selected.digest);
     const manifest = JSON.parse(selected.json) as Index;
     const fixedItems = [...permitted, ...dataItems];
-    valid(manifest.schema === schema && identity(manifest.source) === identity(source)
+    valid(manifest.schema === selectedSchema && identity(manifest.source) === identity(source)
       && Array.isArray(manifest.variants) && manifest.variants.length >= fixedItems.length
-      && manifest.variants.length <= fixedItems.length + maxHistoryPages + 1);
+      && manifest.variants.length <= fixedItems.length + maxHistoryPages * 4 + 4);
     const keys = new Set(manifest.variants.map(value => value.item));
     valid(keys.size === manifest.variants.length && fixedItems.every(key => keys.has(key))
       && [...keys].every(key => isMemberReferenceItem(key) || dataItems.has(key)));
-    const historyPages = keys.size - fixedItems.length - Number(keys.has(historyIndex));
+    const historyPages = [...keys].filter(key => historyItem.test(key)).length;
+    valid(historyPages <= maxHistoryPages);
+    for (const preset of ['defensive','medium','return_priority']) {
+      const prefix = 'history.closed.' + preset + '.';
+      const count = [...keys].filter(key => key.startsWith(prefix) && key !== prefix + 'index').length;
+      valid(count <= maxHistoryPages && (!count || keys.has(prefix + 'index')));
+      for(let page=1;page<=count;page++) valid(keys.has(prefix + page));
+    }
     for (let page = 1; page <= historyPages; page++) valid(keys.has('history.' + page));
     const variant = manifest.variants.find(value => value.item === item);
-    const variantLimit = item === historyIndex ? maxHistoryIndex : maxVariant;
+    const variantLimit = item.endsWith('.index') ? maxHistoryIndex : maxVariant;
     valid(variant && validDescriptor(variant, variantLimit) && Array.isArray(variant.parts)
       && variant.parts.length > 0 && variant.parts.length <= 96);
     const first = variant.parts[0].index;

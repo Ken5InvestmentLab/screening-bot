@@ -1,5 +1,5 @@
 import type { MemberResponseObserver } from './new-a-member-observation';
-import { isMemberAnalyticsReference } from './new-a-member-reference';
+import { isMemberFreeReference } from './new-a-member-reference';
 
 export type RoleEnv = {
   CLOUD_OWNER_ONLY_ENABLED?: string;
@@ -184,7 +184,7 @@ export async function roleFacade(
     const role = tier === 'premium' ? 'allowed' : 'denied';
     if (releaseOrigin === 'production' && await productionAllowed?.(subject, tier) !== true) return ownerDenial;
     const freeAggregate = pathname === historyPath || (pathname === referencePath
-      && isMemberAnalyticsReference(url.searchParams.get('item') ?? ''));
+      && isMemberFreeReference(url.searchParams.get('item') ?? ''));
     if (tier === 'free' && (audience === 'role_only' || (aggregate && !freeAggregate))) {
       const response = document ? roleRequiredPage(request) : reject(request, 403, 'role_required');
       observe?.(response, subject, role);

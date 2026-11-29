@@ -36,7 +36,7 @@
     return response.json();
   }
   g.NewAMemberTransport = {
-    history: (page, options) => read('history.json?page=' + page, options),
+    history: (page, options) => read('history.json?page=' + page + (options?.preset ? '&preset=' + encodeURIComponent(options.preset) : ''), options),
     fundamental: (item, options) => read('fundamental.json?item=' + encodeURIComponent(item), options),
     reference: (item, options) => read('reference.json?item=' + encodeURIComponent(item), options),
     dashboard: options => read('dashboard.json', options),
@@ -445,7 +445,7 @@
     const keys = Object.keys(initialHistoryQuery);
     const inputs = Object.fromEntries(keys.map(key => [key, controls.querySelector('[data-history-filter="' + key + '"]')]));
     const current = () => historySearch === state && scope.generation === snapshot
-      && scope.session === memberSession && memberAccess === 'premium';
+      && scope.session === memberSession && memberAccess === scope.access;
     const updateScope = rows => {
       const entries = new Map(dashboardItems);
       for (const row of rows) if (row.item && !entries.has(row.item)) entries.set(row.item, row);
@@ -476,9 +476,9 @@
       target.setAttribute('aria-busy', 'true');
       try {
         if (!await verifyAccess() || !active()) return;
-        const options = { signal: controller.signal, generation: scope.generation, session: scope.session };
+        const options = { signal: controller.signal, generation: scope.generation, session: scope.session,preset:scope.preset };
         if (state.index === null) {
-          const markup = await readReference('history.index', options);
+          const markup = await readReference(historyReference(scope,'index'), options);
           if (!active()) return;
           const index = ui.referenceHistoryIndex(markup, scope.asOf, native.pages);
           if (!index) throw Error(unavailable);
@@ -499,8 +499,8 @@
           const expected = state.index.rows.slice(first,first + historyPartSize).map(([date,symbol,name]) => ({
             date, symbol, companyName: state.index.names[name] ?? null,
           }));
-          const markup = await readReference('history.' + number, options);
-          const rows = ui.referenceHistory(markup, number, scope.asOf, expected, true);
+          const markup = await readReference(historyReference(scope,number), options);
+          const rows = ui.referenceHistory(markup, number, scope.asOf, expected, true,scope.access==='free');
           if (!rows) throw Error(unavailable);
           if(!active())throw Error(changed);
           state.pages.set(number,rows);
@@ -580,19 +580,22 @@
     const scope = fundamentalPage;
     const item = button.dataset.memberFundamental;
     const row = scope?.rows.get(item);
-    if (!row || memberAccess !== 'premium' || out.hidden || openFundamental?.button === button) return;
+    if (!row || memberAccess !== scope.access || out.hidden || openFundamental?.button === button) return;
     dismissFundamental();
     const controller = new AbortController();
     const current = { controller, button, dialog: null };
     openFundamental = current;
     const active = () => openFundamental === current && fundamentalPage === scope && button.isConnected
-      && memberAccess === 'premium' && scope.generation === snapshot && scope.session === memberSession
+      && memberAccess === scope.access && scope.generation === snapshot && scope.session === memberSession
       && scope.rows.get(item) === row;
     button.setAttribute('aria-busy', 'true');
     try {
-      const report = await g.NewAMemberTransport.fundamental(item, {
-        signal: controller.signal, generation: scope.generation, session: scope.session,
-      });
+      const options = { signal:controller.signal,generation:scope.generation,session:scope.session };
+      const response = scope.access === 'free'
+        ? await g.NewAMemberTransport.reference('history.fundamental.'+scope.preset+'.'+item,options)
+        : await g.NewAMemberTransport.fundamental(item,options);
+      const report = scope.access === 'free'
+        ? {...JSON.parse(response.markup),as_of:response.as_of,generation:response.generation} : response;
       if (!active()) return;
       if (report?.generation !== scope.generation || report?.as_of !== scope.asOf) throw Error(changed);
       const markup = g.NewAMemberPresentation.fundamentalMarkup(report, {
@@ -660,7 +663,11 @@
 
   g.CloudSettingsDialog?.connect(openSettings, () => memberAccess !== null && !out.hidden);
 
-  function mountDeferredHistory(scope, dashboardItems, isDashboardActive) {
+  function historyReference(scope,suffix) {
+    return (scope.access==='free'?'history.closed.'+scope.preset+'.':'history.')+suffix;
+  }
+
+  function mountDeferredHistory(scope, dashboardItems, isDashboardActive, initialHistory = null) {
     const panel = document.getElementById('history');
     const region = document.getElementById('member-history-content');
     const notice = document.getElementById('member-history-state');
@@ -671,7 +678,7 @@
     let loaded;
     let knownPageCount;
     const active = () => isDashboardActive() && scope.generation === snapshot
-      && scope.session === memberSession && memberAccess === 'premium';
+      && scope.session === memberSession && memberAccess === scope.access;
 
     function renderHistory(number, offset, { history, referenceRows }, restoreFocus = false) {
       stopHistorySearch();
@@ -727,7 +734,7 @@
       const controller = new AbortController();
       historyAttempt = controller;
       const current = () => active() && historyAttempt === controller;
-      const options = { signal: controller.signal, generation: scope.generation, session: scope.session };
+      const options = { signal: controller.signal, generation: scope.generation, session: scope.session,preset:scope.preset };
       if (restoreFocus) panel.focus();
       region.replaceChildren();
       region.setAttribute('aria-busy', 'true');
@@ -737,8 +744,8 @@
       try {
         if (!await verifyAccess() || !current()) return;
         const [history, reference] = await Promise.all([
-          g.NewAMemberTransport.history(number, options),
-          optionalReference('history.' + number, options),
+          initialHistory?.page===number ? Promise.resolve(initialHistory) : g.NewAMemberTransport.history(number, options),
+          optionalReference(historyReference(scope,number), options),
         ]);
         if (!current()) return;
         if (history.generation !== scope.generation || history.as_of !== scope.asOf
@@ -747,10 +754,11 @@
         }
         if (!Array.isArray(history.rows) || history.page !== number || !Number.isSafeInteger(history.pages)
           || history.pages < number || history.pages > 200) throw Error(unavailable);
-        const referenceRows = reference && ui.referenceHistory(reference.markup, number, scope.asOf, history.rows);
+        const referenceRows = reference && ui.referenceHistory(reference.markup, number, scope.asOf, history.rows,false,scope.access==='free');
         if (reference && !referenceRows) throw Error(unavailable);
         if (!await verifyAccess() || !current()) return;
 
+        initialHistory=null;
         loaded = { history, referenceRows };
         renderHistory(number, offset, loaded);
       } catch (error) {
@@ -812,7 +820,7 @@
           .catch(() => {});
       }
 
-      const options = { signal, generation: snapshot, session: memberSession };
+      const options = { signal, generation: snapshot, session: memberSession,preset:selected };
       const [reference, history] = await Promise.all([
         analytics ? analyticsOverview(selected, options, !free)
           : freeHome ? null : optionalReference('dashboard.' + selected, options),
@@ -839,8 +847,8 @@
 
       snapshot = source.generation;
       const dashboardAnalyses = display?.items ?? new Map();
-      const scope = { asOf: source.as_of, generation: snapshot, session: memberSession, rows: dashboardAnalyses };
-      if (!free) fundamentalPage = scope;
+      const scope = { asOf:source.as_of,generation:snapshot,session:memberSession,rows:dashboardAnalyses,access:memberAccess,preset:selected };
+      fundamentalPage = scope;
       out.innerHTML = g.NewAMemberPresentation.view({
         mode,
         access: memberAccess,
@@ -848,7 +856,7 @@
         presets: summary?.presets,
         selected,
         rows: history?.rows ?? [],
-        deferHistory: !free && !analytics,
+        deferHistory: !analytics,
         chartRows: chart?.rows,
         personal: personal?.metrics,
         dashboard,
@@ -877,8 +885,8 @@
       if (restorePresetFocus && document.activeElement === document.body) {
         preset?.querySelector('input:checked')?.focus();
       }
-      if (!free && !analytics) mountDeferredHistory(scope, dashboardAnalyses, active);
-      if (history) mountFreeHistory(history, active);
+      if (!analytics) mountDeferredHistory(scope, dashboardAnalyses, active, history);
+
     } catch (error) {
       if (!active()) return;
       if (freeHome && error.message !== accessDenied
@@ -902,7 +910,7 @@
       return;
     }
     const historyButton = event.target.closest?.('[data-member-history-details]');
-    if (memberAccess === 'premium' && !out.hidden && historyButton && out.contains(historyButton)) {
+    if (memberAccess !== null && !out.hidden && historyButton && out.contains(historyButton)) {
       const record = historyButton.closest('#detection-table .history-record');
       if (!record) return;
       const open = historyButton.getAttribute('aria-expanded') !== 'true';

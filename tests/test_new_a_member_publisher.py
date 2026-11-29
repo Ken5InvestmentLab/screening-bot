@@ -587,5 +587,37 @@ class MemberPublisherTest(unittest.TestCase):
         self.assertEqual(checked.returncode, 0, checked.stderr)
 
 
+class CompletedReferencePrivacyTests(unittest.TestCase):
+    def fixture(self):
+        from weak_early_beta.new_a.member_reference_publication import validated_display
+        trade=["FILLED",True,["2026-11-02",100,100,10000],["2026-11-10",110,1000,0.1]]
+        row={"date":"2026-11-01","symbol":"0010","companyName":"Closed company",
+             "levels":[trade,trade,["UNFILLED",False,None,None]],"item":"7.2026-11-01.0010"}
+        variants={**{item:"<section>reference</section>" for item in VARIANTS},
+                  **{item:"[{},{},{}]" if item=="data.analytics" else "[]" for item in DATA_VARIANTS},
+                  "history.closed.defensive.1":encode({"page":1,"rows":[row]}),
+                  "history.closed.defensive.index":encode({"names":["Closed company"],"rows":[[row["date"],row["symbol"],0]]})}
+        return validated_display,{"source":source(20),"variants":variants},row
+
+    def test_completed_reference_preserves_original_selector_in_new_immutable_namespace(self):
+        validate,value,row=self.fixture()
+        manifest,parts=validate(value,source(20))
+        self.assertEqual(json.loads(manifest)["schema"],"NEW_A_MEMBER_REFERENCE_V3")
+        self.assertIn("7.2026-11-01.0010","".join(parts))
+        self.assertNotIn("PRIVATE_CURRENT_STOCK","".join(parts))
+
+    def test_completed_reference_rejects_unfinished_levels_and_unreferenced_index_names(self):
+        validate,value,row=self.fixture()
+        pending=copy.deepcopy(value)
+        row["levels"][2]=["FILLED",True,["2026-11-02",100,100,10000],None]
+        pending["variants"]["history.closed.defensive.1"]=encode({"page":1,"rows":[row]})
+        with self.assertRaisesRegex(ValueError,"unfinished Free level"):
+            validate(pending,source(20))
+        leaked=copy.deepcopy(value)
+        leaked["variants"]["history.closed.defensive.index"]=encode({"names":["Closed company","PRIVATE_CURRENT_STOCK"],"rows":[["2026-11-01","0010",0]]})
+        with self.assertRaisesRegex(ValueError,"unreferenced names"):
+            validate(leaked,source(20))
+
+
 if __name__ == "__main__":
     unittest.main()

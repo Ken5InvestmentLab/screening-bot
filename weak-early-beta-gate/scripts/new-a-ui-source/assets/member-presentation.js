@@ -75,7 +75,7 @@ const historyStates = {
 };
 const positive = value => Number.isFinite(value) && value > 0;
 const tuple = (value, length) => Array.isArray(value) && value.length === length;
-function referenceHistory(markup, page, asOf, basicRows, fromIndex = false) {
+function referenceHistory(markup, page, asOf, basicRows, fromIndex = false, originalItems = false) {
   let result;
   try { result = JSON.parse(markup); } catch { return null; }
   if (!exactKeys(result,['page','rows']) || result.page !== page || !Array.isArray(result.rows) || !Array.isArray(basicRows)
@@ -92,7 +92,7 @@ function referenceHistory(markup, page, asOf, basicRows, fromIndex = false) {
         || row.companyName.length > 256 || encoder.encode(row.companyName).length > 256))
       || (fromIndex && row.companyName !== basic.companyName)
       || (hasItem && (!row.chartAllowed || typeof row.item !== 'string'
-        || row.item !== fundamentalItem(page,fromIndex ? { ...basic, has_fundamental:true } : basic)))
+        || row.item !== fundamentalItem(originalItems?Number(row.item.split('.')[0]):page,{...basic,has_fundamental:originalItems||fromIndex||basic.has_fundamental}) || (originalItems && (!/^[1-9]\d{0,2}\./.test(row.item)||Number(row.item.split('.')[0])>200))))
       || !tuple(row.levels,3)) return false;
     const validDate = date => day(date) && date >= row.date && date <= asOf;
     const validPoint = point => point === null || (tuple(point,3) && validDate(point[0])
@@ -395,15 +395,13 @@ function freeHistoryRows(rows) {
   const closed = rows.filter(row => row.state === 'HOLD_ENDED');
   return closed.length ? history(closed) : '<p class="note">このページに仮想保有終了銘柄はありません。</p>';
 }
-function freeHome(rows = null) {
-  return heading('home') + lockedStockPanels()
-    + '<section class="panel" id="history" aria-labelledby="member-history-heading"><h2 id="member-history-heading">検出履歴</h2>'
-    + '<p class="note">仮想保有が終了した銘柄を表示しています。</p><div id="member-free-history">'
-    + (rows === null ? '' : freeHistoryRows(rows)) + '</div></section>';
+function freeHome(rows = null, asOf = null, selected = 'return_priority') {
+  return (asOf ? premiumHeading('home',asOf,selected) : heading('home')) + lockedStockPanels()
+    + historyPanel(rows ?? [],null,null,selected,true);
 }
 function view({mode,access,asOf,presets,selected,rows,chartRows,personal,dashboard,historyPage,reference,referenceHistoryRows,deferHistory}){
  if(access==='free'){
-  if(mode==='home')return freeHome(rows);
+  if(mode==='home')return freeHome(rows,asOf,selected);
   if(mode!=='analytics'||reference!==true)return lockedPage(mode);
  }else if(access!=='premium')throw Error('access_unavailable');
  if(reference===true)return premiumHeading(mode,asOf,selected)+'<div id="member-reference-content"></div>'

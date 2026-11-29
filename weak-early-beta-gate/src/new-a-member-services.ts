@@ -1,3 +1,4 @@
+import { completedHistoryRequest, completedFundamentalRequest, closedAtPreset } from './new-a-completed-history';
 import type { MemberTier, RoleIdentity, RoleServices } from './new-a-role-facade';
 import { memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
 import { validateRows } from './new-a-member-projection';
@@ -89,13 +90,40 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
       const source = { ...current };
       const generation = await signGeneration(generationSecret, subject, tier, source);
       const expected = request.headers.get(generationHeader);
-      if ((fundamental || referenceRequest?.view === 'daily') && expected === null) {
+      if ((fundamental || referenceRequest?.view === 'daily' || referenceRequest?.view === 'completed' || referenceRequest?.view === 'completed-fundamental') && expected === null) {
         return json({ error: 'generation_required' }, 403);
       }
       if (expected !== null && expected !== generation) return json({ error: 'source_changed' }, 409);
       const capture = { as_of: source.as_of, generation };
       if (referenceRequest) {
+        const selectedReport = completedFundamentalRequest(referenceRequest.item);
+        if (selectedReport) {
+          const rawPage = await d.reference?.(source, 'history.' + selectedReport.page);
+          const rows = rawPage ? JSON.parse(rawPage)?.rows : null;
+          const row = Array.isArray(rows) ? rows.find(value => value?.date === selectedReport.date
+            && value?.symbol === selectedReport.symbol && value?.item === selectedReport.original
+            && value?.chartAllowed === true && closedAtPreset(value, selectedReport.preset, source.as_of)) : null;
+          if (!row) return json({error:'role_required'},403);
+          const reportPart = await d.common(source,'fundamental',selectedReport.page-1,
+            {date:selectedReport.date,symbol:selectedReport.symbol});
+          if (!same(source,await d.current())) return json({error:'source_changed'},409);
+          const report = reportPart?.rows[0] as Record<string,unknown> | undefined;
+          if (!reportPart || !same(source,reportPart.source) || !report
+            || report.date !== selectedReport.date || report.symbol !== selectedReport.symbol) {
+            return json({error:'fundamental_unavailable'},404);
+          }
+          const {date,symbol,company_name,analysis_cutoff,fields}=report;
+          return json({...capture,markup:JSON.stringify({date,symbol,company_name,analysis_cutoff,fields})});
+        }
         const published = await d.reference?.(source, referenceRequest.item);
+        const completed = completedHistoryRequest(referenceRequest.item);
+        if (published && completed && completed.page !== null) {
+          const page = JSON.parse(published);
+          if (page?.page !== completed.page || !Array.isArray(page.rows)
+            || !page.rows.every((row:unknown)=>closedAtPreset(row,completed.preset,source.as_of))) {
+            return json({error:'source_unavailable'},503);
+          }
+        }
         if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
         const markup = published && memberReferenceMarkup(published, referenceRequest.view, tier === 'free');
         if (!markup) return json({ error: 'reference_unavailable' }, 404);
@@ -105,6 +133,22 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
         const result = await d.personal(subject, source);
         if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
         return json({ ...capture, metrics: result, status: result ? 'ready' : 'pending_or_unresolved' });
+      }
+      if (history && tier === 'free') {
+        const level = ['defensive','medium','return_priority'].includes(preset ?? '') ? preset : 'return_priority';
+        const prefix = 'history.closed.' + level + '.';
+        const [indexText,pageText]=await Promise.all([d.reference?.(source,prefix+'index'),d.reference?.(source,prefix+raw)]);
+        if (!same(source,await d.current())) return json({error:'source_changed'},409);
+        if (indexText && !pageText) return json({error:'page_not_found'},404);
+        if (indexText && pageText) {
+        const index=JSON.parse(indexText),page=JSON.parse(pageText);
+        if (!Array.isArray(index?.rows) || page?.page!==Number(raw) || !Array.isArray(page.rows)
+          || !page.rows.every((row:unknown)=>closedAtPreset(row,level!,source.as_of))) return json({error:'source_unavailable'},503);
+        const pages=Math.max(1,Math.ceil(index.rows.length/100));
+        if(Number(raw)>pages)return json({error:'page_not_found'},404);
+        return json({...capture,page:Number(raw),pages,rows:page.rows.map((row:Record<string,unknown>)=>({
+          date:row.date,symbol:row.symbol,state:'HOLD_ENDED'}))});
+        }
       }
       const historyKind = tier === 'free' ? 'completed-history' : 'history';
       const kind = history ? historyKind : fundamental ? 'fundamental' : dashboard ? 'dashboard' : chart ? 'chart' : 'analytics';

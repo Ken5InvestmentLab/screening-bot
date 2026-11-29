@@ -22,6 +22,7 @@ vm.runInNewContext(transpile('new-a-member-services.ts'), {
   module: servicesModule,
   exports: servicesModule.exports,
   require: name => {
+    if (name === './new-a-completed-history') return modules().load('new-a-completed-history');
     if (name === './new-a-member-reference') return referenceModule.exports;
     if (name === './new-a-member-projection') return projectionModule.exports;
     assert.equal(name, './new-a-member-frame.generated');
@@ -801,16 +802,16 @@ test('404 removes an unavailable row action and a mismatched generation clears c
 test('free home pages completed history with its verified generation', async () => {
   const free = browser({ tier: 'free' });
   await flush();
-  assert.deepEqual(free.requests.map(request => request.name), ['session', 'preferences', 'history.json', 'session']);
+  assert.deepEqual(free.requests.slice(0,4).map(request=>request.name),['session','preferences','history.json','session']);
   assert.equal(free.nodes['member-content'].innerHTML, 'synthetic-closed-history');
   assert.equal(free.settingsDialog.canOpen(), true);
-  free.freeHistoryRegion.lastElementChild.lastElementChild.events.click();
+  free.historyRegion.lastElementChild.children.at(-1).events.click();
   await flush();
   const history = free.requests.filter(request => request.name === 'history.json');
   assert.deepEqual(history.map(request => request.url.searchParams.get('page')), ['1', '2']);
   assert.equal(history[1].init.headers['x-cloud-generation'], initialToken);
   assert.equal(history[1].init.headers['x-cloud-member-session'], initialSession);
-  assert.deepEqual(new Set(free.requests.map(request => request.name)), new Set(['session', 'preferences', 'history.json']));
+  assert.deepEqual(new Set(free.requests.map(request => request.name)), new Set(['session', 'preferences', 'history.json','reference.json']));
 });
 
 test('free settings save only display fields and update history page size without extra market requests', async () => {
@@ -818,7 +819,7 @@ test('free settings save only display fields and update history page size withou
   let saved = { revision: 1, save_binding: 'binding-one', preferences: anchors,
     view_preferences: { theme: 'dark', font_size: 'standard', page_size: 100 } };
   let writes = 0;
-  const rows = Array.from({ length: 25 }, (_, index) => ({ date: day, symbol: String(1100 + index), state: 'HOLD_ENDED' }));
+  const rows = Array.from({ length: 100 }, (_, index) => ({ date: day, symbol: String(1100 + index), state: 'HOLD_ENDED' }));
   const read = (name, url, options) => {
     if (name === 'preferences') {
       assert.equal(options.headers['x-cloud-member-session'], initialSession);
@@ -842,7 +843,7 @@ test('free settings save only display fields and update history page size withou
   };
   const view = browser({ tier: 'free', sharedSettings: true, read });
   await flush();
-  assert.match(view.freeHistoryRegion.innerHTML, />1124</);
+  assert.match(view.historyRegion.innerHTML, />1199</);
   const target = element('div');
   await view.settingsDialog.mount(target, element('p'), { signal: new AbortController().signal, active: () => true });
   const form = target.children[0];
@@ -852,17 +853,16 @@ test('free settings save only display fields and update history page size withou
   await form.events.submit({ preventDefault() {} });
   assert.equal(writes, 1);
   assert.deepEqual(view.document.documentElement.dataset, { theme: 'light', fontSize: 'large' });
-  assert.match(view.freeHistoryRegion.innerHTML, />1119</);
-  assert.doesNotMatch(view.freeHistoryRegion.innerHTML, />1124</);
+  assert.match(view.historyRegion.innerHTML, />1119</);
+  assert.doesNotMatch(view.historyRegion.innerHTML, />1199</);
 
-  const next = () => view.freeHistoryRegion.lastElementChild.lastElementChild.events.click();
+  const next = () => view.historyRegion.lastElementChild.children.at(-1).events.click();
   await next();
-  assert.match(view.freeHistoryRegion.innerHTML, />1124</);
-  assert.doesNotMatch(view.freeHistoryRegion.innerHTML, />1100</);
+  assert.match(view.historyRegion.innerHTML, />1139</);
+  assert.doesNotMatch(view.historyRegion.innerHTML, />1100</);
   assert.equal(view.requests.filter(request => request.name === 'history.json').length, 1);
-  await next();
-  await flush();
-  assert.match(view.freeHistoryRegion.innerHTML, />1200</);
+  for(let i=0;i<4;i++){await next();await flush();}
+  assert.match(view.historyRegion.innerHTML, />1200</);
 
   const direct = browser({ page: 'settings', tier: 'free', read });
   await flush();
@@ -941,7 +941,7 @@ test('confirmed Free access keeps the purchase action during a history outage', 
   assert.equal(view.nodes['member-content'].innerHTML, 'synthetic-closed-history');
 
   historyStatus = 403;
-  view.freeHistoryRegion.lastElementChild.lastElementChild.events.click();
+  view.historyRegion.lastElementChild.children.at(-1).events.click();
   await flush();
   assert.equal(view.nodes['member-content'].innerHTML, '');
 });
@@ -959,7 +959,8 @@ test('changed tier clears the older Premium view before it can repaint', async (
   const before = view.requests.length;
   view.nodes['member-retry'].events.click();
   await flush();
-  assert.deepEqual(view.requests.slice(before).map(request => request.name), ['session', 'preferences', 'history.json', 'session']);
+  assert.deepEqual(view.requests.slice(before,before+4).map(request=>request.name),['session','preferences','history.json','session']);
+  assert.ok(view.requests.slice(before).every(r=>['session','preferences','history.json','reference.json'].includes(r.name)));
   assert.equal(view.nodes['member-content'].innerHTML, 'synthetic-closed-history');
 });
 
@@ -1084,4 +1085,81 @@ test('acknowledging holds removes the hold section while preserving nested stock
    read:(name,url)=>name==='reference.json'?Response.json(url.searchParams.get('item')==='history.1'?historyReference(1):navigationView):null});
  await flush();assert.equal(heldRemoved,true);assert.equal(nestedRemoved,false);
  assert.equal(view.nodes['member-state'].textContent,'');
+});
+const {completedHistoryPages}=require('../weak-early-beta-gate/scripts/new-a-ui-source/reference-history.cjs');
+function parityRow(symbol='0010',closed=true){
+ const entry=['2026-11-02',100,100,10000],exit=['2026-11-10',110,1000,0.1];
+ return {date:'2026-11-01',symbol,companyName:'Company '+symbol,chartAllowed:true,signalClose:99,d5:null,d6:null,
+  levels:[['FILLED',true,entry,closed?exit:null],['FILLED',true,entry,closed?exit:null],['FILLED',true,entry,null]],
+  item:'7.2026-11-01.'+symbol};
+}
+function parityHarness(){
+ const ready={status:'READY',dataset_id:'a-'+'a'.repeat(24),revision:20,as_of:'2026-11-19',source_version:'b'.repeat(64)};
+ const row=parityRow(),closed=completedHistoryPages([{page:7,rows:[row,parityRow('9999',false)]}],0);
+ const prefix='history.closed.defensive.';
+ const refs=new Map([[prefix+'1',JSON.stringify(closed[0])],[prefix+'index',JSON.stringify({names:['Company 0010'],rows:[['2026-11-01','0010',0]]})],['history.7',JSON.stringify({page:7,rows:[row,parityRow('9999',false)]})]]);
+ const fields=['材料インパクト','事業概要','足元材料','ファンダ要点','注意点','開示リンク','Sources'].map(label=>({label,text:'Verified '+label}));
+ let calls=0;
+ const service=memberServices({identity:async()=>({}),current:async()=>ready,reference:async(_s,item)=>refs.get(item)??null,
+  common:async(_s,kind,index,selector)=>{calls++;assert.equal(kind,'fundamental');assert.equal(index,6);assert.equal(selector.symbol,'0010');
+   return {source:ready,history_pages:1,rows:[{date:row.date,symbol:row.symbol,company_name:row.companyName,analysis_cutoff:'2026-11-01T07:00:00Z',fields}]};},
+  preferences:async()=>new Response(),asset:async()=>new Response()},'parity-generation-secret');
+ async function get(item,generation,preset='defensive'){
+  const url=new URL(origin+(item===null?'history.json?page=1&preset='+preset:'reference.json?item='+encodeURIComponent(item)));
+  const response=await service.aggregate(new Request(url,{headers:generation?{'x-cloud-generation':generation}:{}}),subject,'free');
+  return {response,body:await response.json()};
+ }
+ return {get,refs,row,closed,ready,fields,calls:()=>calls};
+}
+
+test('Free history retains every settled record and original report selector while removing unfinished levels and stocks',()=>{
+ const rows=Array.from({length:235},(_,i)=>parityRow(String(i+1000),i%3!==0));
+ const pages=[{page:7,rows:rows.slice(0,100)},{page:8,rows:rows.slice(100,200)},{page:9,rows:rows.slice(200)}];
+ const closed=completedHistoryPages(pages,0),all=closed.flatMap(p=>p.rows);
+ assert.equal(closed.length,2);assert.equal(all.length,rows.filter(r=>Array.isArray(r.levels[0][3])).length);
+ assert.deepEqual(all.map(r=>r.symbol),rows.filter(r=>r.levels[0][3]).map(r=>r.symbol));
+ assert.ok(all.every(r=>JSON.stringify(r.levels[2])===JSON.stringify(['UNFILLED',false,null,null])));
+ assert.deepEqual(all.map(r=>r.item),rows.filter(r=>r.levels[0][3]).map(r=>r.item));
+ assert.deepEqual(completedHistoryPages(pages,2),[{page:1,rows:[]}]);
+});
+
+test('Free closed-history endpoint serves names, full results and original report IDs but no unfinished stock',async()=>{
+ const h=parityHarness(),initial=await h.get(null);assert.equal(initial.response.status,200);assert.equal(initial.body.rows.length,1);
+ assert.equal(initial.body.rows[0].symbol,'0010');assert.equal(initial.body.rows[0].has_fundamental,undefined);
+ const page=await h.get('history.closed.defensive.1',initial.body.generation);assert.equal(page.response.status,200);
+ const rows=JSON.parse(page.body.markup).rows;assert.equal(rows[0].item,'7.2026-11-01.0010');
+ assert.equal(rows[0].levels[0][3][2],1000);assert.ok(!page.body.markup.includes('9999'));assert.ok(!page.body.markup.includes('"FILLED",true,["2026-11-02",100,100,10000],null'));
+ const index=await h.get('history.closed.defensive.index',initial.body.generation);assert.ok(!index.body.markup.includes('9999'));
+});
+
+test('Free fundamentals require a matching settled original-page record at the selected level',async()=>{
+ const h=parityHarness(),initial=await h.get(null),g=initial.body.generation;
+ const result=await h.get('history.fundamental.defensive.7.2026-11-01.0010',g);assert.equal(result.response.status,200);
+ assert.deepEqual(JSON.parse(result.body.markup).fields,h.fields);assert.equal(h.calls(),1);
+ for(const item of ['history.fundamental.return_priority.7.2026-11-01.0010','history.fundamental.defensive.7.2026-11-01.9999','history.fundamental.defensive.6.2026-11-01.0010']){
+  const denied=await h.get(item,g);assert.equal(denied.response.status,403);assert.equal(h.calls(),1);
+ }
+ assert.equal((await h.get('history.fundamental.defensive.7.2026-11-01.0010')).response.status,403);
+ assert.equal((await h.get('history.fundamental.defensive.7.2026-11-01.0010','c'.repeat(64))).response.status,409);
+ assert.equal((await h.get('history.7',g)).response.status,403);
+ assert.equal((await h.get('dashboard.return_priority',g)).response.status,403);
+});
+
+test('Free and Premium render identical settled history details, search controls, charts and fundamental buttons',()=>{
+ const context={module:{exports:{}},TextEncoder,URL,require:require('node:module').createRequire(path.join(gate,'scripts/new-a-ui-source/assets/member-presentation.js'))};vm.runInNewContext(fs.readFileSync(path.join(gate,'scripts/new-a-ui-source/assets/member-presentation.js'),'utf8'),context);
+ const ui=context.module.exports,row=parityRow(),closed=completedHistoryPages([{page:7,rows:[row]}],0)[0].rows;
+ const basic=[{date:row.date,symbol:row.symbol,has_fundamental:true}];
+ assert.equal(ui.referenceHistory(JSON.stringify({page:1,rows:closed}),1,day,basic,false,true)?.[0].item,row.item);
+ assert.equal(ui.referenceHistory(JSON.stringify({page:1,rows:closed}),1,day,basic),null);
+ assert.equal(ui.referenceHistoryTable([row],'defensive'),ui.referenceHistoryTable(closed,'defensive'));
+ const input={mode:'home',asOf:day,selected:'defensive',rows:[],reference:true,deferHistory:true};
+ const free=ui.view({...input,access:'free'}),premium=ui.view({...input,access:'premium'});
+ assert.equal(free.slice(free.indexOf('<section class="panel" id="history"')),premium.slice(premium.indexOf('<section class="panel" id="history"')));
+ assert.ok(free.includes('id="member-preset"'));assert.ok(free.includes('id="member-history-open"'));assert.ok(!free.includes('Company 9999'));
+});
+
+test('Only bounded, explicitly named completed history references gain Free access',()=>{
+ const {isMemberFreeReference}=referenceModule.exports;
+ for(const item of ['history.closed.defensive.index','history.closed.return_priority.200','history.fundamental.medium.7.2026-11-01.0010'])assert.equal(isMemberFreeReference(item),true);
+ for(const item of ['history.index','history.7','dashboard.medium','data.dashboard','history.closed.defensive.1\n','history.closed.medium.201','history.fundamental.medium.7.2026-02-30.0010','history.fundamental.medium.0.2026-11-01.0010'])assert.equal(isMemberFreeReference(item),false);
 });

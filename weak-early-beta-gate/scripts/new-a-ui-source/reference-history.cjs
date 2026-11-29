@@ -93,4 +93,18 @@ function referenceHistoryPages({ history, episodes, presentations, models, pageS
   return pages;
 }
 
-module.exports = { referenceHistoryPages };
+function completedHistoryPages(pages, level, pageSize = 100) {
+  assert(Number.isInteger(level) && level >= 0 && level < 3, 'Invalid completed history level');
+  const settled = trade => Array.isArray(trade?.[3]) && Number.isFinite(trade[3][2]);
+  const rows = pages.flatMap(page => page.rows).filter(row => settled(row.levels[level])).map(row => ({
+    date:row.date,symbol:row.symbol,companyName:row.companyName,chartAllowed:row.chartAllowed,
+    signalClose:row.signalClose,d5:row.d5,d6:row.d6,...(row.item?{item:row.item}:{}),
+    // A finished history record must not expose an unfinished position at another level.
+    levels: row.levels.map(trade => settled(trade) ? trade : ['UNFILLED',false,null,null]),
+  }));
+  const result=[];
+  for(let offset=0;offset<Math.max(1,rows.length);offset+=pageSize) result.push({page:result.length+1,rows:rows.slice(offset,offset+pageSize)});
+  return result;
+}
+
+module.exports = { referenceHistoryPages, completedHistoryPages };

@@ -1,6 +1,7 @@
 """Publish the shared display generated from the owner reference renderers."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 
@@ -10,7 +11,7 @@ from .member_publisher import (
 )
 
 
-SCHEMA = "NEW_A_MEMBER_REFERENCE_V2"
+SCHEMA = "NEW_A_MEMBER_REFERENCE_V3"
 READY_INDEX = 10_000
 MAX_VARIANT_BYTES = 512 * 1024
 MAX_INDEX_BYTES = 1024 * 1024
@@ -46,23 +47,60 @@ def validated_display(value, source):
             and isinstance(value["variants"], dict), "shared reference display source differs")
     items = set(value["variants"])
     fixed = VARIANTS | DATA_VARIANTS
-    history_pages = len(items - fixed - {HISTORY_INDEX})
+    original = {item for item in items if re.fullmatch(r"history\.[1-9]\d{0,2}", item)}
+    history_pages = len(original)
     expected = fixed | {f"history.{page}" for page in range(1, history_pages + 1)} | (items & {HISTORY_INDEX})
+    for preset in ("defensive", "medium", "return_priority"):
+        prefix = "history.closed." + preset + "."
+        pages = {item for item in items if item.startswith(prefix) and item != prefix + "index"}
+        require(len(pages) <= 200, "completed history page limit differs")
+        if pages or prefix + "index" in items:
+            require(pages and prefix + "index" in items, "completed history index unavailable")
+            expected |= {prefix + str(page) for page in range(1, len(pages) + 1)} | {prefix + "index"}
     require(history_pages <= 200 and items == expected, "shared reference display inventory differs")
+    # Free references retain only rows settled at the requested operating level.
+    # Their index must be derived from exactly those rows, without hidden names.
+    for level, preset in enumerate(("defensive", "medium", "return_priority")):
+        prefix = "history.closed." + preset + "."
+        if prefix + "index" not in items:
+            continue
+        pages = sorted((item for item in items if item.startswith(prefix) and item != prefix + "index"),
+                       key=lambda item: int(item.rsplit(".", 1)[1]))
+        rows = [row for item in pages for row in json.loads(value["variants"][item])["rows"]]
+        for row in rows:
+            levels = row.get("levels", [])
+            require(len(levels) == 3 and isinstance(levels[level][3], list)
+                    and len(levels[level][3]) == 4, "unfinished Free history row")
+            for trade in levels:
+                require(len(trade) == 4 and (isinstance(trade[3], list) and len(trade[3]) == 4
+                        or trade == ["UNFILLED", False, None, None]), "unfinished Free level disclosure")
+        index = json.loads(value["variants"][prefix + "index"])
+        require(set(index) == {"names", "rows"} and len(index["rows"]) == len(rows),
+                "Free index differs from completed rows")
+        referenced_names = set()
+        for public, row in zip(index["rows"], rows):
+            require(len(public) == 3 and public[:2] == [row["date"], row["symbol"]], "Free index identity differs")
+            name = public[2]
+            require((name is None and row["companyName"] is None)
+                    or isinstance(name, int) and 0 <= name < len(index["names"])
+                    and index["names"][name] == row["companyName"], "Free index name differs")
+            if name is not None:
+                referenced_names.add(name)
+        require(referenced_names == set(range(len(index["names"]))), "Free index includes unreferenced names")
     parts = []
     variants = []
     for item, markup in sorted(value["variants"].items()):
         require(isinstance(markup, str) and markup, "invalid reference display")
-        if item == HISTORY_INDEX:
+        if item.endswith(".index"):
             index = json.loads(markup)
             require(set(index) == {"names", "rows"} and isinstance(index["names"], list)
-                    and isinstance(index["rows"], list) and len(index["rows"]) <= 100 * history_pages,
+                    and isinstance(index["rows"], list) and len(index["rows"]) <= 20000,
                     "reference history index differs")
         elif item.startswith("history."):
             history = json.loads(markup)
-            require(set(history) == {"page", "rows"} and history["page"] == int(item.split(".")[1])
+            require(set(history) == {"page", "rows"} and history["page"] == int(item.split(".")[-1])
                     and isinstance(history["rows"], list) and len(history["rows"]) <= 100
-                    and (bool(history["rows"]) or history_pages == history["page"] == 1),
+                    and (bool(history["rows"]) or history["page"] == 1),
                     "reference history and page inventory differ")
         elif item in DATA_VARIANTS:
             rows = json.loads(markup)
@@ -72,7 +110,7 @@ def validated_display(value, source):
         else:
             require(markup.startswith("<"), "invalid reference display markup")
         descriptor = describe(markup)
-        limit = MAX_INDEX_BYTES if item == HISTORY_INDEX else MAX_VARIANT_BYTES
+        limit = MAX_INDEX_BYTES if item.endswith(".index") else MAX_VARIANT_BYTES
         require(descriptor["bytes"] <= limit, "shared reference display exceeds its byte limit")
         chunks = []
         for offset in range(0, len(markup), CHUNK_CHARACTERS):

@@ -1,12 +1,12 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "729cd5e33037dea879593217c8587f3c19bd6985",
+  "source_commit": "819a85fedd000917b5e8d61a62bfc3ae2bd87749",
   "source_branch": "experiment/fundamental-scoring-test",
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
-      "sha256": "39f992b1b57984b068e8284595d3d9c01adf46b443d7279f27ebd7d04eb855c3"
+      "sha256": "0b99defd65c6453b2ee4df0953c6bab066c5d5cc691759ce099d549361eb4ee4"
     },
     "AUTOMATION_PROMPT.md": {
       "source_path": "premium_worker/AUTOMATION_PROMPT.md",

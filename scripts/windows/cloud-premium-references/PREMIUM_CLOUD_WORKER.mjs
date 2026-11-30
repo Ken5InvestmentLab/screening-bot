@@ -656,7 +656,9 @@ export function buildEmbed(report, { htmlOnly = false } = {}) {
     assertNoUnsupportedDilutionBoilerplate, assertNoNarrowDisclosureCaveat,
     assertNoStaleSingleMaterialSummary, assertNoStaleDisclosureProxyLabels, assertMaterialImpact]) {
     check(validator.name, () => validator === assertNoMojibakeText
-      ? validator(alertId, report, fieldMap) : validator(alertId, fieldMap));
+      ? validator(alertId, report, fieldMap)
+      : validator === assertNoStaleDisclosureProxyLabels || validator === assertDisclosureLinksAreDirectDisclosures
+        ? validator(alertId, fieldMap, report, { htmlOnly }) : validator(alertId, fieldMap));
   }
   const title = buildEmbedTitle(report);
 
@@ -1167,7 +1169,7 @@ function assertNoStaleSingleMaterialSummary(alertId, fieldMap) {
   }
 }
 
-function assertNoStaleDisclosureProxyLabels(alertId, fieldMap) {
+function assertNoStaleDisclosureProxyLabels(alertId, fieldMap, report = {}, { htmlOnly = false } = {}) {
   const value = String(fieldMap.get("開示リンク") || "").trim();
   if (!value || value === "開示リンク未確認") return;
   const alwaysProxyPatterns = [
@@ -1191,8 +1193,8 @@ function assertNoStaleDisclosureProxyLabels(alertId, fieldMap) {
       throw new Error(`report ${alertId} disclosure link uses a proxy document instead of a current direct disclosure: ${label}`);
     }
     const warrantBalanceAnnualFiling = /有価証券報告書/.test(label)
-      && (hasDatedWarrantBalanceUncertainty(fieldMap)
-        || (isVerifiedUntimedDisclosure(normalizeDisclosureLabelForDisplay(label), url)
+      && (hasDatedWarrantBalanceUncertainty(fieldMap, report, { htmlOnly })
+        || (isVerifiedUntimedDisclosure(normalizeDisclosureLabelForDisplay(label), url, report.symbolCode)
           && /新株予約権|ストック[・]?オプション|SO|潜在株式|希薄化/.test(String(fieldMap.get("注意点") || ""))));
     if (staleOfficialPatterns.some(pattern => pattern.test(label))
       && !hasSparseDisclosureFallback(fieldMap)
@@ -1208,12 +1210,59 @@ function hasSparseDisclosureFallback(fieldMap) {
     || /公式IRとIRBANKを(?:45日|四十五日|少なくとも45日)[^。]*(?:新しい|直近)[^。]*(?:個別開示|適時開示)[^。]*(?:見当たらず|確認できず|限定的)/.test(text);
 }
 
-function hasDatedWarrantBalanceUncertainty(fieldMap) {
-  const caveat = String(fieldMap.get("注意点") || "");
+function capitalCalendarDate(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 2000 || year > 2099 || date.getUTCFullYear() !== year
+    || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return "";
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function capitalAssessmentDate(report, { htmlOnly }) {
+  // HTML claims own a fixed instant; Premium retains the original alert's JST
+  // assessment date. Never replace either with the machine's current date.
+  const value = htmlOnly ? report.analysisCutoff : report.receivedAt;
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  const iso = text.match(/^(20\d{2})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/);
+  if (iso) {
+    const [, y, m, d, hh, mm, ss, zone] = iso;
+    if (!capitalCalendarDate(Number(y), Number(m), Number(d)) || Number(hh) > 23
+      || Number(mm) > 59 || Number(ss) > 59
+      || (zone !== "Z" && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4)) > 59))) return "";
+    const instant = Date.parse(text);
+    if (!Number.isFinite(instant)) return "";
+    const jst = new Date(instant + 9 * 60 * 60 * 1000);
+    return capitalCalendarDate(jst.getUTCFullYear(), jst.getUTCMonth() + 1, jst.getUTCDate());
+  }
+  if (htmlOnly) return ""; // A Cloud cutoff must identify a timezone-bearing instant.
+  const local = text.match(/^(20\d{2})[/-](\d{1,2})[/-](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!local || Number(local[4]) > 23 || Number(local[5]) > 59 || Number(local[6] || 0) > 59) return "";
+  return capitalCalendarDate(Number(local[1]), Number(local[2]), Number(local[3]));
+}
+
+function hasDatedWarrantBalanceUncertainty(fieldMap, report, { htmlOnly }) {
+  const caveat = String(fieldMap.get("注意点") || "").normalize("NFKC");
+  const assessmentDate = capitalAssessmentDate(report, { htmlOnly });
+  if (!assessmentDate) return false;
   const namesWarrantSeries = /第[0-9０-９]+回[^。]*新株予約権/.test(caveat)
     || /20\d{2}年[^。]*(?:付与|決議)[^。]*(?:新株予約権|ストック・オプション)/.test(caveat);
-  const recordsDatedBalance = /20\d{2}[\/年]\s*\d{1,2}[\/月]\s*\d{1,2}(?:日)?時点(?:で)?\s*[0-9０-９,，]+(?:個|株)/.test(caveat);
-  const statesCurrentBalanceUnknown = /(?:10\/20|2026\/10\/20)[^。]*(?:未確認|確認できず|確認できません|照合できず|照合できません)/.test(caveat);
+  const balances = [...caveat.matchAll(/(20\d{2})[\/年]\s*(\d{1,2})[\/月]\s*(\d{1,2})(?:日)?時点(?:で)?\s*[0-9]+(?:,[0-9]{3})*(?:個|株)/g)];
+  const recordsDatedBalance = balances.length > 0 && balances.every(match => {
+    const date = capitalCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
+    return date && date <= assessmentDate;
+  });
+  const unknownBalances = caveat.split(/[。\n]/).flatMap(sentence => {
+    if (!/(?:残存|残高|残数|未行使|潜在株式|株数|数量)/.test(sentence)
+      || !/(?:未確認|確認できず|確認できません|照合できず|照合できません)/.test(sentence)) return [];
+    const dates = [...sentence.matchAll(/(?<![0-9\/年-])(?:(20\d{2})[\/年-])?(\d{1,2})[\/月-](\d{1,2})(?:日)?(?:時点|現在)/g)];
+    return dates.filter((match, index) => {
+      const statement = sentence.slice(match.index + match[0].length, dates[index + 1]?.index);
+      return /(?:残存|残高|残数|未行使|潜在株式|株数|数量)/.test(statement)
+        && /(?:未確認|確認できず|確認できません|照合できず|照合できません)/.test(statement);
+    });
+  });
+  const statesCurrentBalanceUnknown = unknownBalances.length > 0 && unknownBalances.every(match =>
+    capitalCalendarDate(Number(match[1] || assessmentDate.slice(0, 4)), Number(match[2]), Number(match[3])) === assessmentDate);
   return namesWarrantSeries && recordsDatedBalance && statesCurrentBalanceUnknown;
 }
 
@@ -1229,14 +1278,14 @@ function assertDescriptiveLinkLabels(alertId, fieldMap) {
   }
 }
 
-function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap) {
+function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap, report = {}) {
   const value = String(fieldMap.get("開示リンク") || "").trim();
   if (value === "開示リンク未確認") return;
   for (const { label, url } of extractMarkdownLinks(value)) {
     if (!isDirectDisclosureLinkUrl(url)) {
       throw new Error(`report ${alertId} disclosure link must be a direct disclosure URL: ${label}`);
     }
-    if (!isTimestampedDisclosureLabel(label, url)) {
+    if (!isTimestampedDisclosureLabel(label, url, report.symbolCode)) {
       throw new Error(`report ${alertId} disclosure link label must be "YYYY-MM-DD 開示タイトル(hh:mm)" or "(hh:mm JST)"; date-only labels require a verified individual disclosure: ${label}`);
     }
   }
@@ -1266,20 +1315,21 @@ function isExplicitlyAllowedUntimedIssuerDisclosureUrl(url) {
   ].includes(String(url || "").trim());
 }
 
-function isTimestampedDisclosureLabel(label, url = "") {
+function isTimestampedDisclosureLabel(label, url = "", symbolCode = null) {
   const normalized = normalizeDisclosureLabelForDisplay(label);
   if (/^20\d{2}-\d{2}-\d{2}\s+\S.+\((?:[01]?\d|2[0-3]):[0-5]\d(?: JST)?\)$/.test(normalized)) return true;
   return (isCoconalaIssuerNewsUrl(url) || isExplicitlyAllowedUntimedIssuerDisclosureUrl(url)
-    || isVerifiedUntimedDisclosure(normalized, url))
+    || isVerifiedUntimedDisclosure(normalized, url, symbolCode))
     && /^20\d{2}-\d{2}-\d{2}\s+\S.+\(時刻記載なし\)$/.test(normalized);
 }
 
-function isVerifiedUntimedDisclosure(label, url) {
+function isVerifiedUntimedDisclosure(label, url, symbolCode = null) {
   const inventoryPath = path.join(WORKER_DIR, "verified-untimed-disclosures.json");
   if (!fs.existsSync(inventoryPath)) return false;
   const inventory = readJson(inventoryPath);
   return Array.isArray(inventory) && inventory.some(item =>
     item.publicationDateVerified === true
+    && (symbolCode === null || String(item.symbolCode || "") === String(symbolCode))
     && item.url === String(url || "").trim()
     && normalizeDisclosureLabelForDisplay(item.label) === label
   );

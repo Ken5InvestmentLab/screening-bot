@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
 import { runNewAFundamentalStage, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
 
 test('selected Premium copy manifest matches every executed reference without companion code changes', () => {
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '729cd5e33037dea879593217c8587f3c19bd6985');
+  assert.equal(manifest.source_commit, '819a85fedd000917b5e8d61a62bfc3ae2bd87749');
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
@@ -226,4 +227,92 @@ test('all direct disclosure URLs are requested, deduplicated and failures remain
   await assert.rejects(verifyPremiumDirectUrls([report], async () => ({ok:false,status:404})), /HTTP 404/);
   await assert.rejects(verifyPremiumDirectUrls([{ fields: [{name:'開示リンク',value:'[bad](https://127.0.0.1/a)'}] }],
     async () => { throw Error('must not request private address'); }), /public HTTPS/);
+});
+
+// Exercise the same shared worker bytes in the credential-free Cloud path.
+
+function capitalReport({ cutoff = '2026-11-30T14:52:06.683Z', receivedAt = '2026/11/30 15:36:00',
+  assessment = '2026/11/30', balance = '2026/3/31', instrument = '第1回新株予約権',
+  quantity = '21,000株', title = '2026-06-25 第52期有価証券報告書(15:30 JST)' } = {}) {
+  return { alertId: 'synthetic-capital-cutoff', symbolCode: '1234', symbolName: '試験企業',
+    analysisCutoff: cutoff, receivedAt, fields: [
+      { name: '材料インパクト', value: 'ポジティブ材料：直近の中間決算は主力精密部品の受注拡大で増収増益となり、営業利益率も改善した。' },
+      { name: '事業概要', value: '精密部品を扱う製造業で、国内外の顧客向けに加工品と関連サービスを提供する会社。受注環境と工場稼働率が収益に効きやすい。' },
+      { name: '足元材料', value: '10月30日の中間決算は売上高100億円、前年同期比10％増、営業利益10億円、20％増となった。主力工場の稼働率上昇と製品単価の改善が利益を押し上げ、通期予想を維持している。' },
+      { name: 'ファンダ要点', value: '受注残高は前年同期比15％増で、主力工場の稼働率は85％に上昇した。設備投資による減価償却負担が増える中でも営業利益率は8％を確保し、数量増が固定費を吸収している。' },
+      { name: '注意点', value: `${instrument}は${balance}時点${quantity}、行使価額100円。${assessment}時点の残存株数は未確認で、確認済みの期末数量を現在残高と同一視しない。主要顧客向け売上は全体の60％を占め、減産が工場稼働率に影響する。` },
+      { name: '開示リンク', value: `[2026-10-30 中間決算短信(15:30 JST)](https://example.com/results.pdf)\n[${title}](https://example.com/annual.pdf)` },
+      { name: 'Sources', value: '[公式IRニュース](https://example.com/ir)' },
+    ] };
+}
+const capitalStale = error => error.issues?.some(issue => issue.rule === 'assertNoStaleDisclosureProxyLabels');
+const capitalField = (r, name) => r.fields.find(value => value.name === name);
+
+test('HTML capital companion uses the exact claim cutoff date, including the original October case', () => {
+  for (const assessment of ['11/30', '2026/11/30', '2026年11月30日', '2026-11-30'])
+    assert.doesNotThrow(() => capitalBuildEmbed(capitalReport({ assessment }), { htmlOnly: true }));
+  assert.doesNotThrow(() => capitalBuildEmbed(capitalReport({ cutoff: '2026-10-20T04:05:00Z', assessment: '10/20' }), { htmlOnly: true }));
+  assert.throws(() => capitalBuildEmbed(capitalReport({ assessment: '10/20' }), { htmlOnly: true }), capitalStale);
+  assert.throws(() => capitalBuildEmbed(capitalReport({ assessment: '12/1' }), { htmlOnly: true }), capitalStale);
+  assert.throws(() => capitalBuildEmbed(capitalReport({ assessment: '1999/11/30' }), { htmlOnly: true }), capitalStale);
+  const conflicting = capitalReport();
+  capitalField(conflicting, '注意点').value += '12/1時点の残存株数は未確認で、11/30現在の残高も未確認。';
+  assert.throws(() => capitalBuildEmbed(conflicting, { htmlOnly: true }), capitalStale);
+  const sameSentence = capitalReport();
+  capitalField(sameSentence, '注意点').value = '第1回新株予約権は2026/3/31時点21,000株、11/30現在の残存株数は未確認。主要顧客向け売上は全体の60％を占め、減産が工場稼働率に影響する。';
+  assert.doesNotThrow(() => capitalBuildEmbed(sameSentence, { htmlOnly: true }));
+});
+
+test('Premium uses receivedAt and HTML uses analysisCutoff, with JST rollover kept exact', () => {
+  const premium = capitalReport({ receivedAt: '2026/10/20 13:05:00', assessment: '10/20' });
+  assert.doesNotThrow(() => capitalBuildEmbed(premium));
+  assert.throws(() => capitalBuildEmbed(premium, { htmlOnly: true }), capitalStale);
+  const afterMidnight = capitalReport({ cutoff: '2026-11-30T15:00:00.000Z', assessment: '12/1' });
+  assert.doesNotThrow(() => capitalBuildEmbed(afterMidnight, { htmlOnly: true }));
+  assert.throws(() => capitalBuildEmbed(capitalReport({ cutoff: afterMidnight.analysisCutoff, assessment: '11/30' }), { htmlOnly: true }), capitalStale);
+  assert.doesNotThrow(() => capitalBuildEmbed(capitalReport({ cutoff: '2026-12-01T00:00:00+09:00', assessment: '12/1' }), { htmlOnly: true }));
+});
+
+test('unknown, malformed and impossible assessment instants fail closed instead of using the clock', () => {
+  for (const cutoff of [undefined, null, 1796040000000, '', 'not-a-time', '2026-11-30',
+    '2026-11-30T14:52:06', '2026-02-30T14:52:06Z', '2026-11-30T25:00:00Z', '2026-11-30T00:60:00Z']) {
+    const invalid = capitalReport(); invalid.analysisCutoff = cutoff;
+    assert.throws(() => capitalBuildEmbed(invalid, { htmlOnly: true }), capitalStale);
+  }
+  for (const receivedAt of [undefined, null, 1796040000000, '', '2026/11/30', '2026/2/30 13:05:00', '2026/11/30 25:00:00']) {
+    const invalid = capitalReport(); invalid.receivedAt = receivedAt;
+    assert.throws(() => capitalBuildEmbed(invalid), capitalStale);
+  }
+});
+
+test('dated issuer quantities stay historical and cannot become future or generic capital evidence', () => {
+  for (const changes of [{ balance: '2026/12/1' }, { balance: '2026/2/30' },
+    { instrument: '株式に関する記載' }, { quantity: '未確認' }, { quantity: '21,,000株' }])
+    assert.throws(() => capitalBuildEmbed(capitalReport(changes), { htmlOnly: true }), capitalStale);
+  const generic = capitalReport();
+  capitalField(generic, '注意点').value = '希薄化や潜在株式の現在残高は未確認。今後の開示を確認する。';
+  assert.throws(() => capitalBuildEmbed(generic, { htmlOnly: true }), capitalStale);
+  const staleAnnualOnly = capitalReport();
+  capitalField(staleAnnualOnly, '注意点').value = '主要顧客向け売上は全体の60％を占め、減産が工場稼働率に影響する。';
+  assert.throws(() => capitalBuildEmbed(staleAnnualOnly, { htmlOnly: true }), capitalStale);
+});
+
+test('date-only or proxy publications are still refused without their individual source review', () => {
+  assert.throws(() => capitalBuildEmbed(capitalReport({ title: '2026-06-25 第52期有価証券報告書(時刻記載なし)' }), { htmlOnly: true }),
+    error => error.issues?.some(issue => issue.rule === 'assertDisclosureLinksAreDirectDisclosures'));
+  assert.throws(() => capitalBuildEmbed(capitalReport({ title: '2026-06-25 COMPANY RESEARCH(15:30 JST)' }), { htmlOnly: true }), capitalStale);
+  const otherIssuer = capitalReport({ title: '2026-06-25 第52期有価証券報告書(時刻記載なし)' });
+  otherIssuer.symbolCode = '2345';
+  assert.throws(() => capitalBuildEmbed(otherIssuer, { htmlOnly: true }),
+    error => error.issues?.some(issue => issue.rule === 'assertDisclosureLinksAreDirectDisclosures'));
+  const inventory = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'verified-untimed-disclosures.json'), 'utf8'));
+  const reviewed = inventory.find(item => /有価証券報告書/.test(item.label));
+  assert(reviewed, 'the selected reviewed annual companion must exist');
+  const exactIssuer = capitalReport({ balance: '2025/12/31' });
+  exactIssuer.symbolCode = reviewed.symbolCode;
+  capitalField(exactIssuer, '開示リンク').value = `[2026-10-30 中間決算短信(15:30 JST)](https://example.com/results.pdf)\n[${reviewed.label}](${reviewed.url})`;
+  assert.doesNotThrow(() => capitalBuildEmbed(exactIssuer, { htmlOnly: true }));
+  exactIssuer.symbolCode = reviewed.symbolCode === '1234' ? '2345' : '1234';
+  assert.throws(() => capitalBuildEmbed(exactIssuer, { htmlOnly: true }),
+    error => error.issues?.some(issue => issue.rule === 'assertDisclosureLinksAreDirectDisclosures'));
 });

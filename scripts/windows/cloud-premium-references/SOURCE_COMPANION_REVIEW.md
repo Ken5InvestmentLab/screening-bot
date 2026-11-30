@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `729cd5e33037dea879593217c8587f3c19bd6985`. Worker SHA-256:
-`39f992b1b57984b068e8284595d3d9c01adf46b443d7279f27ebd7d04eb855c3`. The prompt, quality examples and
+Premium worker from `819a85fedd000917b5e8d61a62bfc3ae2bd87749`. Worker SHA-256:
+`0b99defd65c6453b2ee4df0953c6bab066c5d5cc691759ce099d549361eb4ee4`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -38,3 +38,12 @@ a dated capital companion, with exact URL, publication identity and document has
 Cloud follows the same full-batch repair-until-valid procedure without a fixed
 retry count. Unchanged drafts and identical errors retain a source-review checkpoint;
 operational failures retain ownership rather than inventing a stub.
+
+The December 1 shared repair replaces the October 20-only capital-companion
+assessment check with the claim analysis cutoff date in JST for Cloud HTML
+and the original receivedAt date in JST for Premium. It retains a named issued
+instrument, valid dated share quantity, and instrument-specific unresolved
+current balance without treating an old observation as a current quantity.
+Wrong, impossible, missing or conflicting assessment dates fail closed.
+Individual date-only publication review remains required and is bound to the
+exact issuer as well as URL and label; this change adds no inventory entries.

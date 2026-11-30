@@ -737,13 +737,14 @@ _APPEND_SOURCE_PRODUCT_SHA256 = "9958319db8b37fa4af676e13b69c6b79664d09cd3c3f82e
 
 _CANDIDATE_CARD_BASELINE = "9a17527e92dc8c5822e716b8ac6dea7f9d4bf3d5"
 _CANDIDATE_CARD_PRODUCT_PATHS = frozenset({
-    "tests/new_a_member_consistency.test.cjs", "tests/test_new_a_connection.py",
+    "tests/new_a_member_consistency.test.cjs", "tests/new_a_role_presentation_candidate.test.cjs",
+    "tests/test_new_a_connection.py",
     "weak-early-beta-gate/AGENTS.md",
     "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
     "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
     "weak-early-beta-gate/scripts/new-a-ui-source/frame.html", "weak_early_beta/new_a/notifications.py",
 })
-_CANDIDATE_CARD_PRODUCT_SHA256 = "d6cb53bda43f7ff4dc7cd3b0cfc1ade5568c36a3d549810169815eecd0453269"
+_CANDIDATE_CARD_PRODUCT_SHA256 = "fcce2533491952a283363d989f204736eb6873d8d5fa69ff2c9d5e7c61a6bacc"
 
 
 def _member_successor(repo, baseline, candidate):

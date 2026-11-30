@@ -32,6 +32,15 @@
   It uses a separate lease bound to the selected approved source, completed
   receipt, producer and original claim/cutoff. Never forge a daily lock,
   change the original completion, rerun detection or resend notifications.
+- An independently completed append with no original analysis uses the same
+  entry with explicit `--append-completion`. Require every retained stage hash,
+  the unchanged stopped runner, current owner/member D1 primaries and selected
+  source, then acquire an analysis-only lease. Bind all new detections through
+  `make_claim`; an out-only `--research-claim` must match its pinned origin and
+  exact snapshot/cutoff. Never forge a successful daily or a daily lock.
+  Track analysis for every new `WATCH_STARTED` even in stage-only recovery;
+  `NOT_REQUESTED` is not analysis completion. If held, retain its real result,
+  claim and reason while the verified detection/publication may continue.
 - Ordinary publication always retains hash-verified historical and forward
   analyses for the exact presentation episodes, independently of new research.
   Re-publishing an already completed snapshot may restore this presentation

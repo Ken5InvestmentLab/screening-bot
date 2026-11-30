@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { recoverCompletedFundamentals } from './new-a-completed-fundamental-recovery.mjs';
+import { recoverCompletedFundamentals, recoverAppendFundamentals, seedAppendResearch } from './new-a-completed-fundamental-recovery.mjs';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 function fixture(t) {
  const repo=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'cloud-fundamental-recovery-')));
@@ -61,4 +61,111 @@ test('another recovery owner or active daily runner blocks before analysis',asyn
  fs.writeFileSync(path.join(f.runtime,'daily.lock'),'daily owner');
  await assert.rejects(recoverCompletedFundamentals(options),/still-current completed daily/);
  assert.equal(calls,0);
+});
+
+function appendFixture(t) {
+ const f=fixture(t),root=path.dirname(f.producer),completion=path.join(f.repo,'independent-append-completion.json');
+ f.write(f.daily,{ok:false,completedAt:null,stage:'detection',date:'2026-11-24',startedAt:'2026-11-24T13:27:14Z'});
+ f.write(completion,{schema:'SYNTHETIC_COMPLETION'});
+ const snapshot=path.join(root,'runs/2026-11-24/source/live/snapshot.json');
+ f.write(snapshot,{exact:'immutable detection'});
+ const run=JSON.parse(fs.readFileSync(f.producer));run.snapshot_file=snapshot;f.write(f.producer,run);
+ const owner=path.join(root,'latest-publication.json'),member=path.join(root,'latest-member-publication.json');
+ f.write(owner,{ready:'owner'});f.write(member,{ready:'member'});
+ fs.unlinkSync(f.claim);
+ const claim={claimId:'c'.repeat(64),claimedCount:3,analysisStartedAt:'2026-11-24T14:18:20Z',
+  alerts:['1111','2222','3333'].map(symbol=>({alertId:'alert:'+symbol,symbolCode:symbol,signalDate:'2026-11-24',
+   analysisCutoff:'2026-11-24T14:18:20Z',symbolName:'Synthetic '+symbol}))};
+ const researchClaim=path.join(f.repo,'research/claim.json'),researchReport=path.join(f.repo,'research/reports.json');
+ const researchResult=path.join(f.repo,'research/result.json');
+ f.write(researchClaim,claim);f.write(researchReport,{claimId:claim.claimId,reports:claim.alerts});
+ f.write(researchResult,{schema:'CLOUD_APPEND_RESEARCH_ONLY_RESULT_V1',ok:true,claimId:claim.claimId,
+  reportsSha256:hash(fs.readFileSync(researchReport)),imported:0,posted:0,productionPublished:false});
+ return {...f,completion,snapshot,owner,member,researchClaim,researchReport,researchResult,admit:async(exe,args)=>{
+  assert.equal(exe,'synthetic-python');
+  assert(args.includes('weak_early_beta.new_a.fundamental_append_recovery'));
+  assert.equal(args[args.indexOf('--append-completion')+1],completion);
+  f.write(f.claim,claim);
+  const pins={stopped_daily_sha256:hash(fs.readFileSync(f.daily)),producer_sha256:hash(fs.readFileSync(f.producer)),
+   snapshot_file_sha256:hash(fs.readFileSync(snapshot)),outbox_sha256:hash(fs.readFileSync(f.outbox)),
+   owner_publication_sha256:hash(fs.readFileSync(owner)),member_publication_sha256:hash(fs.readFileSync(member))};
+  const lease={schema:'NEW_A_APPEND_FUNDAMENTAL_RECOVERY_V1',claim_sha256:hash(fs.readFileSync(f.claim)),pins};
+  const lock=path.join(f.runtime,'fundamental-recovery.lock');f.write(lock,lease);
+  return {stdout:JSON.stringify({schema:lease.schema,source_commit:'a'.repeat(40),leaseSha256:hash(fs.readFileSync(lock)),
+   claimPath:f.claim,claimedCount:3,startedAt:'2026-11-24T13:27:14Z',pins,
+   evidencePins:{[completion]:hash(fs.readFileSync(completion))}})};
+ }};
+}
+
+test('independent append recovery uses explicit Python admission, retained claim and an analysis-only lease',async t=>{
+ const f=appendFixture(t),original=[f.daily,f.outbox,f.snapshot,f.owner,f.member].map(p=>hash(fs.readFileSync(p)));
+ let calls=0;
+ const result=await recoverAppendFundamentals({repo:f.repo,date:'2026-11-24',appendCompletion:f.completion,
+  researchClaim:f.researchClaim,loadEnvironment:()=>({}),runStep:async(exe,args,options)=>{
+   assert(args.includes('--research-claim'));return f.admit(exe,args,options);
+  },runAnalysis:async options=>{
+   calls++;assert.equal(options.expectedCount,3);assert.equal(fs.existsSync(path.join(f.runtime,'daily.lock')),false);
+   assert.equal(hash(fs.readFileSync(path.join(f.runtime,'fundamental-recovery.lock'))),options.completedRecoverySha256);
+   assert(fs.readFileSync(path.join(path.dirname(f.claim),'pending-reports.json')).equals(fs.readFileSync(f.researchReport)));
+   return {ok:true,status:'COMPLETE',imported:3,posted:0};
+  }});
+ assert.equal(result.ok,true);assert.equal(calls,1);assert.equal(result.productionPublished,false);
+ assert.equal(result.notificationsSent,0);assert.equal(result.detectionExecuted,false);
+ assert.deepEqual([f.daily,f.outbox,f.snapshot,f.owner,f.member].map(p=>hash(fs.readFileSync(p))),original);
+ assert.equal(fs.existsSync(path.join(f.runtime,'fundamental-recovery.lock')),false);
+ assert.equal(JSON.parse(fs.readFileSync(f.daily)).ok,false);
+});
+
+test('append admission refusal never invokes analysis or changes the original stopped receipt',async t=>{
+ const f=appendFixture(t),daily=fs.readFileSync(f.daily,'utf8');let calls=0;
+ await assert.rejects(recoverAppendFundamentals({repo:f.repo,date:'2026-11-24',appendCompletion:f.completion,
+  loadEnvironment:()=>({}),runStep:async()=>{throw Error('current primary changed');},runAnalysis:async()=>{calls++;}}),/current primary changed/);
+ assert.equal(calls,0);assert.equal(fs.readFileSync(f.daily,'utf8'),daily);
+ assert.equal(fs.existsSync(f.claim),false);assert.equal(fs.existsSync(path.join(f.runtime,'daily.lock')),false);
+});
+
+test('append analysis failure releases only its own lease and retains the admitted cutoff',async t=>{
+ const f=appendFixture(t);
+ await assert.rejects(recoverAppendFundamentals({repo:f.repo,date:'2026-11-24',appendCompletion:f.completion,
+  loadEnvironment:()=>({}),runStep:f.admit,runAnalysis:async()=>{throw Error('source review held');}}),/source review held/);
+ assert.equal(JSON.parse(fs.readFileSync(f.claim)).analysisStartedAt,'2026-11-24T14:18:20Z');
+ assert.equal(fs.existsSync(path.join(f.runtime,'fundamental-recovery.lock')),false);
+ assert.equal(JSON.parse(fs.readFileSync(f.daily)).completedAt,null);
+});
+
+test('append recovery rejects a changed SENT file or an import that posted externally',async t=>{
+ const f=appendFixture(t);
+ const options={repo:f.repo,date:'2026-11-24',appendCompletion:f.completion,loadEnvironment:()=>({}),runStep:f.admit};
+ await assert.rejects(recoverAppendFundamentals({...options,runAnalysis:async()=>({ok:true,status:'COMPLETE',imported:3,posted:1})}),/HTML-only import/);
+ await assert.rejects(recoverAppendFundamentals({...options,runAnalysis:async()=>{
+  fs.appendFileSync(f.outbox,'changed');return {ok:true,status:'COMPLETE',imported:3,posted:0};
+ }}),/preserved detection, publication or SENT/);
+});
+
+test('explicit incomplete research is held with the same admitted claim and never starts a second draft',async t=>{
+ const f=appendFixture(t);fs.unlinkSync(f.researchResult);let calls=0;
+ await assert.rejects(recoverAppendFundamentals({repo:f.repo,date:'2026-11-24',appendCompletion:f.completion,
+  researchClaim:f.researchClaim,loadEnvironment:()=>({}),runStep:f.admit,runAnalysis:async()=>{calls++;}}),/research is incomplete/);
+ assert.equal(calls,0);assert.equal(JSON.parse(fs.readFileSync(f.claim)).analysisStartedAt,'2026-11-24T14:18:20Z');
+ assert.equal(fs.existsSync(path.join(path.dirname(f.claim),'pending-reports.json')),false);
+ assert.equal(fs.existsSync(path.join(f.runtime,'fundamental-recovery.lock')),false);
+});
+
+test('research seed checks exact bytes, full claim scope, no-send receipt and exclusive retained destination',async t=>{
+ const f=appendFixture(t);await f.admit('synthetic-python',['weak_early_beta.new_a.fundamental_append_recovery','--append-completion',f.completion]);
+ const options={researchClaim:f.researchClaim,claimPath:f.claim};
+ const original=fs.readFileSync(f.researchResult),report=fs.readFileSync(f.researchReport);
+ for(const change of [{reportsSha256:'0'.repeat(64)},{imported:1},{posted:1},{productionPublished:true}]) {
+  f.write(f.researchResult,{...JSON.parse(original),...change});
+  assert.throws(()=>seedAppendResearch(options),/no-send provenance differs/);
+ }
+ f.write(f.researchReport,{claimId:'c'.repeat(64),reports:[]});
+ f.write(f.researchResult,{...JSON.parse(original),reportsSha256:hash(fs.readFileSync(f.researchReport))});
+ assert.throws(()=>seedAppendResearch(options),/report scope or cutoff/);
+ fs.writeFileSync(f.researchResult,original);fs.writeFileSync(f.researchReport,report);
+ const seeded=seedAppendResearch(options);assert.equal(seeded.reportsSha256,hash(report));
+ assert.deepEqual(seedAppendResearch(options),seeded);
+ fs.writeFileSync(seeded.path,'unrelated retained draft');
+ assert.throws(()=>seedAppendResearch(options),/pending report conflicts/);
+ assert.equal(fs.readFileSync(seeded.path,'utf8'),'unrelated retained draft');
 });

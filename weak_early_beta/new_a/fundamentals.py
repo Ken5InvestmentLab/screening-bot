@@ -75,9 +75,13 @@ def approved_recovery_source(repo):
 def _recovery_owner(repo, runtime, day, started_at, recovery_sha256):
     lock = runtime / "fundamental-recovery.lock"
     _check(HEX.fullmatch(recovery_sha256 or "") and lock.resolve() == lock
-           and lock.stat().st_size <= 2048 and file_sha(lock) == recovery_sha256,
+           and lock.stat().st_size <= 4096 and file_sha(lock) == recovery_sha256,
            "completed fundamental recovery owner changed")
     recovery = read(lock)
+    if recovery.get("schema") == "NEW_A_APPEND_FUNDAMENTAL_RECOVERY_V1":
+        from .fundamental_append_recovery import verify_owner
+        return verify_owner(repo, runtime, day, started_at, recovery)
+    _check(lock.stat().st_size <= 2048, "completed fundamental recovery owner changed")
     _check(recovery.get("schema") == "NEW_A_COMPLETED_FUNDAMENTAL_RECOVERY_V1"
            and recovery.get("day") == day and recovery.get("original_daily_started_at") == started_at
            and recovery.get("source_commit") == approved_recovery_source(repo)

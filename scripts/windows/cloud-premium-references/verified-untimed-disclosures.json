@@ -330,5 +330,49 @@
     "verificationNote": "公式IR配信データの資料ID・11/24掲載日、原本表紙の会社/事業年度/提出日とEDINET提出記録16:48を照合。原本25頁の新株予約権による潜在株式1,180,371株/発行済9,877,197株/11.95%と113頁の期末未行使残高を確認。最新材料の代替ではなく、発行済権利と公表基準日の残高を説明する資本資料としてのみ使用する。公式IRデータの00:00は公表時刻に使わない。",
     "contentSha256": "4c073991ab4aa9847dda43a954e8eeb5ac8e4cb32777e1e5023c280893cbfc64",
     "reviewedOn": "2026-11-27"
+  },
+  {
+    "symbolCode": "1878",
+    "label": "2026-11-09 2027年3月期 第2四半期 決算発表 質疑応答(時刻記載なし)",
+    "url": "https://www.kentaku.co.jp/ir/library/nfiles/2026/kessanQA20272Q.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.kentaku.co.jp/ir/news/2026/",
+    "verificationNote": "公式IRニュース2026年11月9日欄の質疑応答掲載とIRライブラリの実PDFリンクを照合。通常Edgeで取得した公式一括ZIPの同名原本全2頁を実読し、表題の2027年3月期第2四半期・決算発表質疑応答と一致を確認。下期費用増、利益予想修正、価格対応、投資採算等の最新経営説明として使う。掲載日は日付精度で保持し、公表時刻やZIP記録時刻を推定しない。",
+    "contentSha256": "f199b4703dd89cc237c01862963fef3ebb2ea1d09becfb5ed183eecb06790611",
+    "reviewedOn": "2026-12-01"
+  },
+  {
+    "symbolCode": "1878",
+    "label": "2026-11-05 2027年3月期 第2四半期決算説明会スクリプト(時刻記載なし)",
+    "url": "https://www.kentaku.co.jp/ir/library/nfiles/2026/script20272Q.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.kentaku.co.jp/ir/news/2026/",
+    "verificationNote": "公式IRニュース2026年11月5日欄のスクリプト掲載とIRライブラリの実PDFリンクを照合。通常Edgeで取得した公式一括ZIPの同名原本全35頁を実読し、表紙の大東建託株式会社・2027年3月期第2四半期決算説明会と書き起こし本文の対応を確認。受注、費用見通し、開発・海外事業を説明する資料として使い、後日公表の10月月次も併せて評価する。表紙の10月30日と開催時間15:30–17:02はイベント情報であり、11月5日の公表時刻に転用しない。",
+    "contentSha256": "d45291a375369689319385d180f65fa8a08d2c5fdac1ed654ab33b14b9822449",
+    "reviewedOn": "2026-12-01"
+  },
+  {
+    "symbolCode": "1878",
+    "label": "2026-10-30 2027年3月期 第2四半期決算説明会資料(時刻記載なし)",
+    "url": "https://www.kentaku.co.jp/ir/library/nfiles/2026/kessan20272Q.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.kentaku.co.jp/ir/news/2026/",
+    "verificationNote": "公式IRニュース2026年10月30日欄の説明会資料掲載とIRライブラリの実PDFリンクを照合。通常Edgeで取得した公式一括ZIPの同名原本全65頁を実読し、表紙の2027年3月期第2四半期決算説明会、業績・主要指標・通期見通し・株主還元を確認。短信と同じ決算の利益増減要因やセグメント計画の一次補足として使う。実績・計画・目標とソラスト売却の税効果を区別し、掲載日だけを保持して時刻を補わない。",
+    "contentSha256": "b54eba80dbea56319d2acf7e3b1c9ace2f8ad9ffd74565d248084d69690a9e44",
+    "reviewedOn": "2026-12-01"
+  },
+  {
+    "symbolCode": "1878",
+    "label": "2026-11-04 月次業績レポート【10月】(時刻記載なし)",
+    "url": "https://www.kentaku.co.jp/ir/library/monthly-report/__icsFiles/afieldfile/2026/11/04/202610.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.kentaku.co.jp/ir/news/2026/",
+    "verificationNote": "公式IRニュース2026年11月4日欄の10月度業績速報と公式月次ページの実PDF出力リンクを照合。通常Edgeのリンク保存で取得した原本全2頁を実読し、両頁の2026/11/4、月次業績レポート【10月】と10月受注33,754百万円・前年比85.5%、管理1,365,117戸等を公式HTML表示と照合。最新の受注・賃貸管理実績として使い、10月30日説明会時点の受注説明を更新する。公表時刻は不明のままとし、保存時刻から推定しない。",
+    "contentSha256": "29574a3f35aa38c9ba7dff7119c469a8fdba0af8a75ccfd5d7d5e653add84474",
+    "reviewedOn": "2026-12-01"
   }
 ]

@@ -1,7 +1,7 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `819a85fedd000917b5e8d61a62bfc3ae2bd87749`. Worker SHA-256:
+Premium worker from `9e61e1e2ccd9c0f698318f792b8e20341108b66d`. Worker SHA-256:
 `0b99defd65c6453b2ee4df0953c6bab066c5d5cc691759ce099d549361eb4ee4`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
@@ -47,3 +47,11 @@ current balance without treating an old observation as a current quantity.
 Wrong, impossible, missing or conflicting assessment dates fail closed.
 Individual date-only publication review remains required and is bound to the
 exact issuer as well as URL and label; this change adds no inventory entries.
+
+The same selected Premium source now includes four individually reviewed 1878
+originals: November 9 Q&A, November 5 script, October 30 presentation and
+November 4 October monthly report. Actual issuer IR news publication dates,
+issuer library links and normal-browser original PDF bytes were reviewed and
+matched. Labels retain date-only precision; ZIP metadata, event hours and
+third-party feed clocks are not publication times. Existing thirty inventory
+entries are unchanged; no annual filing or additional source is added here.

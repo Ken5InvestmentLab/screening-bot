@@ -11,7 +11,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '819a85fedd000917b5e8d61a62bfc3ae2bd87749');
+  assert.equal(manifest.source_commit, '9e61e1e2ccd9c0f698318f792b8e20341108b66d');
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
@@ -315,4 +315,32 @@ test('date-only or proxy publications are still refused without their individual
   exactIssuer.symbolCode = reviewed.symbolCode === '1234' ? '2345' : '1234';
   assert.throws(() => capitalBuildEmbed(exactIssuer, { htmlOnly: true }),
     error => error.issues?.some(issue => issue.rule === 'assertDisclosureLinksAreDirectDisclosures'));
+});
+
+test('the four reviewed 1878 originals accept only the exact issuer, date, title and URL', () => {
+  const inventory = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'verified-untimed-disclosures.json'), 'utf8'));
+  const reviewed = inventory.filter(item => item.symbolCode === '1878');
+  assert.equal(reviewed.length, 4);
+  assert.deepEqual(reviewed.map(item => item.label.slice(0, 10)).sort(), ['2026-10-30', '2026-11-04', '2026-11-05', '2026-11-09']);
+  for (const item of reviewed) {
+    assert.equal(item.publicationDateVerified, true);
+    assert.equal(item.kind, 'issuer-file');
+    assert.equal(item.sourceUrl, 'https://www.kentaku.co.jp/ir/news/2026/');
+    assert.match(item.contentSha256, /^[a-f0-9]{64}$/);
+    assert(item.label.endsWith('(時刻記載なし)'));
+    const exact = capitalReport(); exact.symbolCode = '1878';
+    capitalField(exact, '開示リンク').value = `[${item.label}](${item.url})`;
+    assert.doesNotThrow(() => capitalBuildEmbed(exact, { htmlOnly: true }));
+    for (const [label, url, symbol] of [
+      [item.label, item.url, '1234'],
+      [item.label.replace(/^\d{4}-\d{2}-\d{2}/, '2020-01-01'), item.url, '1878'],
+      [item.label, item.url + '?unverified=1', '1878'],
+      [item.label.replace('時刻記載なし', '時刻不明'), item.url, '1878'],
+    ]) {
+      const changed = capitalReport(); changed.symbolCode = symbol;
+      capitalField(changed, '開示リンク').value = `[${label}](${url})`;
+      assert.throws(() => capitalBuildEmbed(changed, { htmlOnly: true }),
+        error => error.issues?.some(issue => issue.rule === 'assertDisclosureLinksAreDirectDisclosures'));
+    }
+  }
 });

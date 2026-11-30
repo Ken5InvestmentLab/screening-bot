@@ -46,12 +46,14 @@ FUNDAMENTAL_BATCH_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_BATCH_SUCCESSOR_SOUR
 FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_CONTINUATION_SUCCESSOR_SOURCE_REVIEW_V1"
 FREE_HISTORY_PARITY_REVIEW_SCHEMA = "NEW_A_MEMBER_FREE_HISTORY_PARITY_SUCCESSOR_SOURCE_REVIEW_V1"
 APPEND_SOURCE_REVIEW_SCHEMA = "NEW_A_MEMBER_APPEND_SOURCE_SUCCESSOR_SOURCE_REVIEW_V1"
+CANDIDATE_CARD_REVIEW_SCHEMA = "NEW_A_MEMBER_CANDIDATE_CARD_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
     FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA, FREE_HISTORY_PARITY_REVIEW_SCHEMA, APPEND_SOURCE_REVIEW_SCHEMA,
+    CANDIDATE_CARD_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -733,8 +735,26 @@ _APPEND_SOURCE_PRODUCT_PATHS = _APPEND_SOURCE_ADDITIONS | frozenset({
 })
 _APPEND_SOURCE_PRODUCT_SHA256 = "9958319db8b37fa4af676e13b69c6b79664d09cd3c3f82ea950d87b77060165a"
 
+_CANDIDATE_CARD_BASELINE = "9a17527e92dc8c5822e716b8ac6dea7f9d4bf3d5"
+_CANDIDATE_CARD_PRODUCT_PATHS = frozenset({
+    "tests/new_a_member_consistency.test.cjs", "tests/test_new_a_connection.py",
+    "weak-early-beta-gate/AGENTS.md",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/frame.html", "weak_early_beta/new_a/notifications.py",
+})
+_CANDIDATE_CARD_PRODUCT_SHA256 = "d6cb53bda43f7ff4dc7cd3b0cfc1ade5568c36a3d549810169815eecd0453269"
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _APPEND_SOURCE_BASELINE:
+    if baseline == _CANDIDATE_CARD_BASELINE:
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _CANDIDATE_CARD_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Candidate card successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _CANDIDATE_CARD_PRODUCT_PATHS) != _CANDIDATE_CARD_PRODUCT_SHA256:
+            raise ValueError("Candidate card successor differs from the reviewed bytes")
+        schema = CANDIDATE_CARD_REVIEW_SCHEMA
+    elif baseline == _APPEND_SOURCE_BASELINE:
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=_APPEND_SOURCE_ADDITIONS)
         if paths != _APPEND_SOURCE_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
             raise ValueError("Append source successor differs from the exact reviewed source scope")

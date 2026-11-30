@@ -1,5 +1,5 @@
 """取得・品質検証後の新A日次本体。通信・通知・タスク操作を持たない。"""
-import copy,datetime,hashlib,json,re,sqlite3
+import copy,datetime,hashlib,json,math,re,sqlite3
 from pathlib import Path
 from . import monitor
 
@@ -121,7 +121,7 @@ class Pipeline:
      if newly_observed_member and day<as_of:scaled['candidate']=False
      if previous and not monitor.valid(prior,True):holds[sym]={'day':day,'reason':'PRIOR_OBSERVED_ANCHOR_MISSING'};break
      if previous and prior:
-      if previous['actual_close']!=prior['actual_close']:holds[sym]={'day':day,'reason':'PRIOR_OBSERVED_CLOSE_REVISED'};break
+      if not math.isclose(previous['actual_close'],prior['actual_close'],rel_tol=0,abs_tol=1e-8):holds[sym]={'day':day,'reason':'PRIOR_OBSERVED_CLOSE_REVISED'};break
       k=previous['close']/prior['close']
       for fld in ['open','high','low','close','low20','high20']:
        if scaled.get(fld) is not None:scaled[fld]*=k

@@ -731,7 +731,7 @@ _APPEND_SOURCE_PRODUCT_PATHS = _APPEND_SOURCE_ADDITIONS | frozenset({
     "weak_early_beta/new_a/pipeline.py", "weak_early_beta/new_a/run.py",
     "tests/test_new_a_connection.py",
 })
-_APPEND_SOURCE_PRODUCT_SHA256 = "6d3a5fc04c34f8d15238f1b591226ecebdc480f3ea03c345b01bcccc90fb8025"
+_APPEND_SOURCE_PRODUCT_SHA256 = "9958319db8b37fa4af676e13b69c6b79664d09cd3c3f82ea950d87b77060165a"
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _APPEND_SOURCE_BASELINE:

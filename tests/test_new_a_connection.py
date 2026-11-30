@@ -42,6 +42,14 @@ class DailyResume(unittest.TestCase):
   self.assertEqual(self.p.db.execute('SELECT count(*) FROM symbol_days WHERE day<?',(self.day,)).fetchone()[0],0)
   self.assertEqual(self.p.db.execute('SELECT count(*) FROM missing_quote_days WHERE day<?',(self.day,)).fetchone()[0],0)
   self.assertTrue(all(e['session']==self.day for e in self.p.all_events()))
+ def test_share_basis_machine_roundoff_does_not_authorize_a_real_anchor_price_change(self):
+  self.rows[self.cal[-2]]['1111']['actual_close']+=1e-12
+  self.rows[self.cal[-2]]['2222']['actual_close']+=1e-4
+  self.rows[self.day]['2222']=bar(True)
+  result=self.run_day(target_session_only=True)
+  self.assertEqual(result['processed_symbol_sessions'],1)
+  self.assertNotIn('1111',result['held'])
+  self.assertEqual(result['held']['2222']['reason'],'PRIOR_OBSERVED_CLOSE_REVISED')
  def test_held_resume_keeps_existing_watch_age_and_pending_holding_indices(self):
   seed=copy.deepcopy(self.seed);episode=dict(symbol='1111',candidate_date=self.cal[70],episode_id=2,support=100.,resistance=110.,priority_score=20000000.,detection_count=1)
   seed['active']['1111']=copy.deepcopy(episode);seed['watches']['1111|2']={'episode':copy.deepcopy(episode),'start_index':70}

@@ -455,6 +455,12 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(member._effective_off(effective_off, MEMBER_BINDING['database_id'],
                          dict(deployment,build_input_sha256=previous['build_input_sha256']), handover,
                          source_review_schema=member.PREMIUM_RUNTIME_REVIEW_SCHEMA), row)
+        self.assertEqual(member._effective_off(effective_off, MEMBER_BINDING['database_id'],
+                         dict(deployment,build_input_sha256=previous['build_input_sha256']), handover,
+                         source_review_schema=member.APPEND_SOURCE_REVIEW_SCHEMA), row)
+        with self.assertRaisesRegex(ValueError, "successor deployment"):
+            member._effective_off(effective_off, MEMBER_BINDING['database_id'], deployment, handover,
+                                  source_review_schema=member.APPEND_SOURCE_REVIEW_SCHEMA)
         self.assertEqual(member._effective_off(effective_off, MEMBER_BINDING['database_id'], deployment, handover,
                          source_review_schema=member.FUNDAMENTAL_RETENTION_REVIEW_SCHEMA), row)
         self.assertEqual(member._effective_off(effective_off, MEMBER_BINDING['database_id'],

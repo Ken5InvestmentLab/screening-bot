@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `9e61e1e2ccd9c0f698318f792b8e20341108b66d`. Worker SHA-256:
-`0b99defd65c6453b2ee4df0953c6bab066c5d5cc691759ce099d549361eb4ee4`. The prompt, quality examples and
+Premium worker from `de104067eb6aefe70794f96ce94d7586311a6fff`. Worker SHA-256:
+`95fbef84d14ba4397e15c4acfa054fb31940ccb0d58f37fb96497462c6c9b694`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -55,3 +55,16 @@ issuer library links and normal-browser original PDF bytes were reviewed and
 matched. Labels retain date-only precision; ZIP metadata, event hours and
 third-party feed clocks are not publication times. Existing thirty inventory
 entries are unchanged; no annual filing or additional source is added here.
+
+Explicit host-supplied browser source evidence is an alternate read-only
+transport only for actual HTTP403 during a full HTML-only dry-run. It never
+converts that response into HTTP200 or authorizes Discord delivery. The host
+command pins the external proof path and SHA; proof and original PDF files
+remain outside the model claim workspace. The exact claim, alert, issuer,
+cutoff, URLs/labels, reviewed original hashes and page counts, eligible
+inventory SHA and cache-disabled observations within fifteen minutes are
+required. Missing, changed, future or stale evidence fails closed. The old
+thirty entries remain unchanged; only the same four reviewed 1878 originals
+are eligible. The shared browser-source-readback.mjs dependency is copied
+byte-for-byte beside the isolated worker and included in runtime fingerprints.
+Normal GET results, source/freshness/full-batch checks and no-send guards remain.

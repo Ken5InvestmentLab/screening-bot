@@ -11,7 +11,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '9e61e1e2ccd9c0f698318f792b8e20341108b66d');
+  assert.equal(manifest.source_commit, 'de104067eb6aefe70794f96ce94d7586311a6fff');
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
@@ -107,6 +107,8 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         assert.equal(createHash('sha256').update(fs.readFileSync(args[2])).digest('hex'),
           JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'COPY_MANIFEST.json'))).files['PREMIUM_CLOUD_WORKER.mjs'].sha256);
         assert(fs.existsSync(path.join(path.dirname(args[2]), 'verified-untimed-disclosures.json')));
+        assert.equal(createHash('sha256').update(fs.readFileSync(path.join(path.dirname(args[2]), 'browser-source-readback.mjs'))).digest('hex'),
+          JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'COPY_MANIFEST.json'))).files['browser-source-readback.mjs'].sha256);
         const input = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1]));
         calls.push('legacy:' + input.reports.map(r => r.symbolCode).join(','));
         if (input.reports.some(r => r.alertId === secondAlert.alertId && !repaired)) {
@@ -181,6 +183,46 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
     'model-repair-one', 'python-check-all', 'audited-html-only:2345', 'legacy:1234,2345', 'finish',
   ]);
   assert.equal(received.imported, 2);
+
+  // This fixture checks host-option custody; the shared module separately
+  // validates the original PDFs and rejects forged or expired source records.
+  const hostProof = path.join(repo, 'host-owned-readback.json');
+  const hostBytes = JSON.stringify({ isolatedFixture: 'fixed host input' });
+  fs.writeFileSync(hostProof, hostBytes);
+  const hostSha = createHash('sha256').update(hostBytes).digest('hex');
+  options.browserSourceReadback = { path: hostProof, sha256: hostSha };
+  const ordinaryStep = options.runStep;
+  options.runStep = async (exe, args, childOptions) => {
+    const result = await ordinaryStep(exe, args, childOptions);
+    if (!args.includes('post')) return result;
+    assert.equal(args[args.indexOf('--browser-source-readback') + 1], hostProof);
+    assert.equal(args[args.indexOf('--browser-source-readback-sha256') + 1], hostSha);
+    const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'COPY_MANIFEST.json')));
+    return { stdout: JSON.stringify({ ...JSON.parse(result.stdout), browserSourceReadback: {
+      claimId, sha256: hostSha, inventorySha256: manifest.files['verified-untimed-disclosures.json'].sha256,
+      runtime: { host_browser_source_readback_sha256: hostSha,
+        'worker.mjs': manifest.files['PREMIUM_CLOUD_WORKER.mjs'].sha256,
+        'browser-source-readback.mjs': manifest.files['browser-source-readback.mjs'].sha256,
+        'verified-untimed-disclosures.json': manifest.files['verified-untimed-disclosures.json'].sha256 },
+      transports: [], httpResults: [],
+    } }) };
+  };
+  calls.length = 0;
+  assert.equal((await runNewAFundamentalStage(options)).imported, 2);
+  assert(calls.includes('finish'));
+  options.invokeAnalysis = async (exe, args, childOptions) => {
+    const exit = await initialInvoke(exe, args, childOptions);
+    if (childOptions.input.includes('実行環境の読み書き確認だけ')) fs.writeFileSync(hostProof, 'changed after the host pinned it');
+    return exit;
+  };
+  calls.length = 0;
+  await assert.rejects(runNewAFundamentalStage(options), error => error.cloudFundamentalHeld === true
+    && /Host browser evidence changed/.test(error.cause?.message));
+  assert(!calls.includes('finish'));
+  options.invokeAnalysis = initialInvoke;
+  options.runStep = ordinaryStep;
+  delete options.browserSourceReadback;
+  calls.length = 0;
 
   const retained = path.join(repo, '.cache', 'weak_early_beta', 'new-a-private', 'fundamentals', 'verified', `${today}.json`);
   fs.mkdirSync(path.dirname(retained), { recursive: true });

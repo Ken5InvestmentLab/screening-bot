@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { loadBrowserSourceReadback } from "./browser-source-readback.mjs";
 
 const WORKER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(WORKER_DIR, "..");
@@ -175,6 +176,11 @@ async function post(opts) {
   if (!inputPath) throw new Error("post requires --input <path>");
   const dryRun = opts["dry-run"] === true;
   if (!dryRun && (opts["local-only"] || opts["html-only"])) throw new Error("local/HTML validation cannot deliver");
+  const hasBrowserEvidence = Object.hasOwn(opts, "browser-source-readback") || Object.hasOwn(opts, "browser-source-readback-sha256");
+  if (hasBrowserEvidence && (!dryRun || opts["html-only"] !== true || opts["local-only"]
+    || typeof opts["browser-source-readback"] !== "string" || typeof opts["browser-source-readback-sha256"] !== "string")) {
+    throw new Error("host browser source evidence requires both explicit path/SHA options on a full HTML-only dry-run");
+  }
   const statePath = env("PREMIUM_STATE_PATH") || DEFAULT_STATE_PATH;
   const inputBytes = fs.readFileSync(path.resolve(inputPath));
   const reports = sortReportsByImpact(normalizeReports(JSON.parse(inputBytes.toString("utf8").replace(/^\uFEFF/, ""))));
@@ -183,11 +189,17 @@ async function post(opts) {
   const release = dryRun ? () => {} : acquireDeliveryLock(statePath);
   try {
   const state = opts["local-only"] ? { posted: {}, claims: Object.fromEntries(reports.map(r => [r.alertId, { claimId: "local-validation" }])) } : loadState(statePath);
+  const browserReadback = hasBrowserEvidence ? loadBrowserSourceReadback({
+    file: opts["browser-source-readback"], sha256: opts["browser-source-readback-sha256"],
+    privateWorkspace: path.dirname(path.resolve(inputPath)), reports, state,
+    inventoryPath: path.join(WORKER_DIR, "verified-untimed-disclosures.json"),
+  }) : null;
   const receipt = opts["validation-receipt"] ? readJson(path.resolve(opts["validation-receipt"])) : null;
   if (receipt) assertValidationReceipt(receipt, inputBytes, state, reports);
   const prepared = await prepareReportBatch(reports, state, {
     localOnly: opts["local-only"] === true, htmlOnly: opts["html-only"] === true,
     requireComplete: opts["local-only"] !== true,
+    browserReadback,
   });
   if (receipt) {
     const expected = receipt.results.filter(r => r.dryRun && !r.skipped);
@@ -200,6 +212,12 @@ async function post(opts) {
     const result = { ok: true, posted: 0, localOnly: opts["local-only"] === true,
       htmlOnly: opts["html-only"] === true, results: [...prepared.skipped,
         ...prepared.ready.map(item => ({ alertId: item.report.alertId, dryRun: true, payload: item.payload }))] };
+    if (browserReadback) {
+      browserReadback.assertUnchanged();
+      result.browserSourceReadback = { ...browserReadback.fingerprint,
+        runtime: runtimeFingerprints(browserReadback), inputSha256: sha256(inputBytes),
+        transports: browserReadback.transports, httpResults: browserReadback.httpResults };
+    }
     if (opts.receipt) {
       if (opts["local-only"] || opts["html-only"]) throw new Error("only a full Discord dry-run can authorize delivery");
       writeJson(path.resolve(opts.receipt), { ...result, schema: "PREMIUM_FULL_VALIDATION_V1", validatedAt: new Date().toISOString(),
@@ -255,10 +273,13 @@ async function post(opts) {
 
 function sha256(bytes) { return crypto.createHash("sha256").update(bytes).digest("hex"); }
 
-function runtimeFingerprints() {
-  return Object.fromEntries([fileURLToPath(import.meta.url), path.join(WORKER_DIR, "delivery-guard.mjs"),
+function runtimeFingerprints(browserReadback = null) {
+  const result = Object.fromEntries([fileURLToPath(import.meta.url), path.join(WORKER_DIR, "delivery-guard.mjs"),
+    path.join(WORKER_DIR, "browser-source-readback.mjs"),
     path.join(WORKER_DIR, "verified-untimed-disclosures.json")].filter(file => fs.existsSync(file))
     .map(file => [path.basename(file), sha256(fs.readFileSync(file))]));
+  if (browserReadback) result.host_browser_source_readback_sha256 = browserReadback.fingerprint.sha256;
+  return result;
 }
 
 function payloadIdentity(payload) {
@@ -274,7 +295,7 @@ function batchOwnership(state, reports) {
 
 export function assertValidationReceipt(receipt, inputBytes, state, reports, now = Date.now()) {
   const age = now - Date.parse(receipt.validatedAt);
-  if (receipt.schema !== "PREMIUM_FULL_VALIDATION_V1" || receipt.ok !== true || receipt.localOnly || receipt.htmlOnly ||
+  if (receipt.schema !== "PREMIUM_FULL_VALIDATION_V1" || receipt.ok !== true || receipt.localOnly || receipt.htmlOnly || receipt.browserSourceReadback ||
       !Number.isFinite(age) || age < 0 || age > 300_000 || receipt.inputSha256 !== sha256(inputBytes) ||
       JSON.stringify(receipt.runtime) !== JSON.stringify(runtimeFingerprints()) ||
       JSON.stringify(receipt.ownership) !== JSON.stringify(batchOwnership(state, reports))) {
@@ -283,7 +304,9 @@ export function assertValidationReceipt(receipt, inputBytes, state, reports, now
 }
 
 export async function prepareReportBatch(reports, state, { localOnly = false, htmlOnly = false,
-  requireComplete = false, checkFreshness = assertNoNewerIrbankDisclosureMiss, checkUrls = verifyDisclosureUrls } = {}) {
+  requireComplete = false, checkFreshness = assertNoNewerIrbankDisclosureMiss, checkUrls = verifyDisclosureUrls,
+  browserReadback = null } = {}) {
+  if (browserReadback && (!htmlOnly || localOnly)) throw new Error("browser source transport is limited to full HTML-only validation");
   const ready = [], skipped = [], repairTargets = [];
   if (requireComplete) {
     const owners = new Set(reports.map(r => state.claims?.[r.alertId]?.claimId).filter(Boolean));
@@ -313,7 +336,7 @@ export async function prepareReportBatch(reports, state, { localOnly = false, ht
     if (!localOnly) {
       try { await checkFreshness(report, claim, { analysisCutoff: htmlOnly ? report.analysisCutoff : null }); }
       catch (error) { issues.push({ rule: "freshness", message: error.message }); }
-      try { await checkUrls(report, { cache: urlCache }); }
+      try { await checkUrls(report, { cache: urlCache, browserReadback }); }
       catch (error) { issues.push(...(error.issues || [{ rule: "directUrls", message: error.message }])); }
     }
     if (issues.length) repairTargets.push({ alertId: report.alertId, symbolCode: report.symbolCode, issues });
@@ -328,10 +351,11 @@ export async function prepareReportBatch(reports, state, { localOnly = false, ht
     error.validAlertIds = ready.map(item => item.report.alertId);
     throw error;
   }
+  browserReadback?.assertUnchanged();
   return { ready, skipped };
 }
 
-export async function verifyDisclosureUrls(report, { cache = new Map(), fetchImpl = fetch } = {}) {
+export async function verifyDisclosureUrls(report, { cache = new Map(), fetchImpl = fetch, browserReadback = null } = {}) {
   const value = (report.fields || []).find(f => f.name === "開示リンク")?.value || "";
   const urls = [...new Set([...String(value).matchAll(/\]\((https?:\/\/[^)]+)\)/g)].map(m => m[1]))];
   const issues = [];
@@ -341,13 +365,21 @@ export async function verifyDisclosureUrls(report, { cache = new Map(), fetchImp
         const parsed = new URL(url);
         if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("expected public HTTPS URL");
         const response = await fetchImpl(url, { signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "Mozilla/5.0" } });
-        try { if (!response.ok) throw new Error(`HTTP ${response.status}`); }
+        try {
+          return { httpStatus: response.status, issue: response.ok ? null
+            : { rule: "directUrls", url, message: `disclosure URL is unreachable: HTTP ${response.status}` } };
+        }
         finally { await response.body?.cancel(); }
-        return null;
-      } catch (error) { return { rule: "directUrls", url, message: `disclosure URL is unreachable: ${error.message}` }; }
+      } catch (error) { return { httpStatus: null, issue: { rule: "directUrls", url, message: `disclosure URL is unreachable: ${error.message}` } }; }
     })());
-    const issue = await cache.get(url);
-    if (issue) issues.push(issue);
+    const result = await cache.get(url);
+    if (browserReadback) browserReadback.recordHttp(report, url, result.httpStatus, result.issue?.message || null);
+    if (result.issue) {
+      if (result.httpStatus === 403 && browserReadback) {
+        try { browserReadback.verify403(report, url, result.httpStatus); }
+        catch (error) { issues.push({ ...result.issue, message: result.issue.message + "; " + error.message }); }
+      } else issues.push(result.issue);
+    }
   }
   if (issues.length) { const error = new Error("unreachable disclosure URLs"); error.issues = issues; throw error; }
 }

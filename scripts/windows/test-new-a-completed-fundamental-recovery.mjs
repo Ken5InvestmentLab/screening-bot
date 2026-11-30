@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { recoverCompletedFundamentals, recoverAppendFundamentals, seedAppendResearch } from './new-a-completed-fundamental-recovery.mjs';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 function fixture(t) {
@@ -50,6 +51,20 @@ test('failed research remains held with the same claim and can never restart det
  const folder=path.join(f.runtime,'fundamental-recovery');
  const result=JSON.parse(fs.readFileSync(path.join(folder,fs.readdirSync(folder)[0],'result.json')));
  assert.equal(result.status,'HELD');assert.equal(result.detectionExecuted,false);assert.equal(result.notificationsSent,0);
+});
+
+test('host browser evidence is fixed, transient and passed through the completed recovery without editing config',async t=>{
+ const f=fixture(t),file=path.join(f.repo,'host-proof.json');fs.writeFileSync(file,'isolated host fixture');
+ const evidence={path:file,sha256:hash(fs.readFileSync(file))};
+ const config=path.join(f.repo,'.cache/weak_early_beta/daily-runner.config.json'),before=fs.readFileSync(config);
+ const result=await recoverCompletedFundamentals({repo:f.repo,date:'2026-11-24',loadEnvironment:()=>({}),
+  browserSourceReadback:evidence,runStep:async()=>({stdout:'a'.repeat(40)}),runAnalysis:async options=>{
+   assert.deepEqual(options.browserSourceReadback,evidence);
+   assert.deepEqual(options.config.browserSourceReadback,evidence);
+   assert(Object.isFrozen(options.config)&&Object.isFrozen(options.config.browserSourceReadback));
+   return {ok:true,imported:3,posted:0};
+  }});
+ assert.equal(result.ok,true);assert.deepEqual(fs.readFileSync(config),before);
 });
 test('another recovery owner or active daily runner blocks before analysis',async t=>{
  const f=fixture(t);let calls=0;
@@ -99,12 +114,18 @@ function appendFixture(t) {
 
 test('independent append recovery uses explicit Python admission, retained claim and an analysis-only lease',async t=>{
  const f=appendFixture(t),original=[f.daily,f.outbox,f.snapshot,f.owner,f.member].map(p=>hash(fs.readFileSync(p)));
+ const hostFile=path.join(f.repo,'host-browser-proof.json');fs.writeFileSync(hostFile,'isolated host proof');
+ const evidence={path:hostFile,sha256:hash(fs.readFileSync(hostFile))};
+ const configPath=path.join(f.repo,'.cache/weak_early_beta/daily-runner.config.json'),oldConfig=fs.readFileSync(configPath);
  let calls=0;
  const result=await recoverAppendFundamentals({repo:f.repo,date:'2026-11-24',appendCompletion:f.completion,
+  browserSourceReadback:evidence,
   researchClaim:f.researchClaim,loadEnvironment:()=>({}),runStep:async(exe,args,options)=>{
    assert(args.includes('--research-claim'));return f.admit(exe,args,options);
   },runAnalysis:async options=>{
    calls++;assert.equal(options.expectedCount,3);assert.equal(fs.existsSync(path.join(f.runtime,'daily.lock')),false);
+   assert.deepEqual(options.browserSourceReadback,evidence);assert.deepEqual(options.config.browserSourceReadback,evidence);
+   assert(Object.isFrozen(options.config.browserSourceReadback));
    assert.equal(hash(fs.readFileSync(path.join(f.runtime,'fundamental-recovery.lock'))),options.completedRecoverySha256);
    assert(fs.readFileSync(path.join(path.dirname(f.claim),'pending-reports.json')).equals(fs.readFileSync(f.researchReport)));
    return {ok:true,status:'COMPLETE',imported:3,posted:0};
@@ -114,6 +135,33 @@ test('independent append recovery uses explicit Python admission, retained claim
  assert.deepEqual([f.daily,f.outbox,f.snapshot,f.owner,f.member].map(p=>hash(fs.readFileSync(p))),original);
  assert.equal(fs.existsSync(path.join(f.runtime,'fundamental-recovery.lock')),false);
  assert.equal(JSON.parse(fs.readFileSync(f.daily)).ok,false);
+ assert.deepEqual(fs.readFileSync(configPath),oldConfig);
+});
+
+test('malformed, changed or in-claim browser proof is refused before append admission or analysis',async t=>{
+ const f=appendFixture(t),file=path.join(f.repo,'host-proof.json');fs.writeFileSync(file,'fixed owner input');
+ const inside=path.join(path.dirname(f.claim),'model-proof.json');fs.writeFileSync(inside,'model input');
+ const big=path.join(f.repo,'oversized-proof.json');fs.writeFileSync(big,'x'.repeat(256*1024+1));
+ let admissions=0,analyses=0;
+ const options={repo:f.repo,date:'2026-11-24',appendCompletion:f.completion,loadEnvironment:()=>({}),
+  runStep:async()=>{admissions++;throw Error('must not admit');},runAnalysis:async()=>{analyses++;}};
+ for(const browserSourceReadback of [{},{path:file},{path:'relative.json',sha256:'0'.repeat(64)},
+  {path:file,sha256:'0'.repeat(64)},{path:inside,sha256:hash(fs.readFileSync(inside))},
+  {path:big,sha256:hash(fs.readFileSync(big))}]) {
+  await assert.rejects(recoverAppendFundamentals({...options,browserSourceReadback}),/Host browser source evidence/);
+ }
+ assert.equal(admissions,0);assert.equal(analyses,0);assert(!fs.existsSync(f.claim));
+ assert(!fs.existsSync(path.join(f.runtime,'fundamental-recovery.lock')));
+});
+
+test('CLI requires the explicit browser path and SHA pair before accessing a real recovery',()=>{
+ const script=path.join(import.meta.dirname,'new-a-completed-fundamental-recovery.mjs');
+ for(const flags of [['--browser-source-readback',path.resolve('fixture-proof.json')],
+  ['--browser-source-readback-sha256','0'.repeat(64)],
+  ['--browser-source-readback',path.resolve('fixture-proof.json'),'--browser-source-readback-sha256','invalid']]) {
+  const child=spawnSync(process.execPath,[script,'--date','2026-11-24',...flags],{encoding:'utf8',timeout:30000});
+  assert.notEqual(child.status,0);assert.match(child.stderr,/both its absolute path and fixed SHA256/);
+ }
 });
 
 test('append admission refusal never invokes analysis or changes the original stopped receipt',async t=>{

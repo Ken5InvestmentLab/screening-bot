@@ -8,14 +8,15 @@ import {
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': '8d839c0232597e64aa00e41bfaff261b84f08e524e1b13a90748ec32c99652eb',
-  'verified-untimed-disclosures.json': '4d44146c826bdf24e3ba55a6c0fcd653087a56b28e0631361ad161b89deeee7c',
+  'COPY_MANIFEST.json': 'f366a0483600db27bd0fa2f040f0612751fbf6577f4848abe4e55c75c2b78d0f',
+  'verified-untimed-disclosures.json': '27f364be26d4d57207b68596246a7732bc280fd0926892e4ab15c28103ff529b',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': 'a5da617d30b3f0ea0c40a0cf4bb07d94c81d70945c0f98669478aa1e05dff1c7',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
-  'PREMIUM_CLOUD_WORKER.mjs': '0b99defd65c6453b2ee4df0953c6bab066c5d5cc691759ce099d549361eb4ee4',
-  'SOURCE_COMPANION_REVIEW.md': '53f764f3f8eb5626f389025bd4e02a636a32f093c32d6778d736bbf6971b2a8f',
+  'PREMIUM_CLOUD_WORKER.mjs': '95fbef84d14ba4397e15c4acfa054fb31940ccb0d58f37fb96497462c6c9b694',
+  'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
+  'SOURCE_COMPANION_REVIEW.md': 'aec25603fb11f3b5addda14261668fea9829fd2c8a04640c45aac98abc0ddd6b',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -76,6 +77,28 @@ function writeJson(file, value) {
   } finally {
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
   }
+}
+
+function pinHostBrowserReadback(value, claimDir) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'object' || typeof value.path !== 'string' || !path.isAbsolute(value.path)
+      || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)) {
+    throw new Error('Host browser evidence requires its explicit absolute path and fixed SHA256');
+  }
+  const file = path.resolve(value.path);
+  if (fs.realpathSync(file) !== file || file === claimDir || file.startsWith(claimDir + path.sep)) {
+    throw new Error('Host browser evidence must stay outside the private claim workspace');
+  }
+  const pinned = Object.freeze({ path: file, sha256: value.sha256 });
+  const assertUnchanged = () => {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > 256 * 1024
+        || sha256(fs.readFileSync(file)) !== pinned.sha256 || fs.realpathSync(file) !== file) {
+      throw new Error('Host browser evidence changed; retain the fixed expected SHA256 and claim');
+    }
+  };
+  assertUnchanged();
+  return { ...pinned, assertUnchanged };
 }
 
 function checkedReferences() {
@@ -181,7 +204,7 @@ export async function verifyPremiumDirectUrls(reports, fetchImpl = fetch) {
 }
 
 export async function runPremiumResearch({ claim, claimPath, reportPath, config, repo, runDir, env, runStep,
-  invokeAnalysis, checkDirectUrls }) {
+  invokeAnalysis, checkDirectUrls, browserSourceReadback = null }) {
   if (!config.fundamentalConfigPath) throw new Error('Configured Cloud fundamental runtime is required');
   const fundamentalConfigPath = fs.realpathSync(path.resolve(config.fundamentalConfigPath));
   if (!fundamentalConfigPath.startsWith(fs.realpathSync(repo) + path.sep)) {
@@ -192,6 +215,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     throw new Error('Cloud fundamental configuration targets another daily checkout');
   }
   const claimDir = path.dirname(claimPath);
+  const browserEvidence = pinHostBrowserReadback(browserSourceReadback ?? config.browserSourceReadback, claimDir);
   const attempt = randomUUID();
   const claimHash = sha256(readOwnedBytes(claimPath));
   const assertClaim = () => {
@@ -326,15 +350,38 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
       fs.copyFileSync(references.find(file => file.endsWith('PREMIUM_CLOUD_WORKER.mjs')), legacyWorker);
       fs.copyFileSync(references.find(file => file.endsWith('verified-untimed-disclosures.json')),
         path.join(legacyDirectory, 'verified-untimed-disclosures.json'));
+      fs.copyFileSync(references.find(file => file.endsWith('browser-source-readback.mjs')),
+        path.join(legacyDirectory, 'browser-source-readback.mjs'));
       const legacyStateHash = sha256(readOwnedBytes(state));
       const legacyEnv = { ...childEnv, PREMIUM_STATE_PATH: state };
       const checkLegacy = async (input, alerts, suffix) => {
         const log = path.join(validationDir, `legacy-${pass}-${suffix}`);
-        const result = await runStep(config.nodePath, ['--import', pathToFileURL(references.find(file => file.endsWith('PREMIUM_NO_SEND_PRELOAD.mjs'))).href, legacyWorker, 'post', '--input', input, '--dry-run', '--html-only'], {
+        browserEvidence?.assertUnchanged();
+        const browserArgs = browserEvidence ? ['--browser-source-readback', browserEvidence.path,
+          '--browser-source-readback-sha256', browserEvidence.sha256] : [];
+        const result = await runStep(config.nodePath, ['--import', pathToFileURL(references.find(file => file.endsWith('PREMIUM_NO_SEND_PRELOAD.mjs'))).href, legacyWorker, 'post', '--input', input, '--dry-run', '--html-only', ...browserArgs], {
           cwd: legacyDirectory, env: legacyEnv, capture: true, timeoutMs: 300_000, log,
         });
         const receipt = JSON.parse(result.stdout);
         assertClaim();
+        browserEvidence?.assertUnchanged();
+        if (browserEvidence) {
+          if (receipt.browserSourceReadback?.sha256 !== browserEvidence.sha256
+              || receipt.browserSourceReadback?.claimId !== claim.claimId
+              || receipt.browserSourceReadback?.runtime?.host_browser_source_readback_sha256 !== browserEvidence.sha256
+              || receipt.browserSourceReadback?.runtime?.['worker.mjs'] !== REFERENCE_FILES['PREMIUM_CLOUD_WORKER.mjs']
+              || receipt.browserSourceReadback?.runtime?.['browser-source-readback.mjs'] !== REFERENCE_FILES['browser-source-readback.mjs']
+              || receipt.browserSourceReadback?.runtime?.['verified-untimed-disclosures.json'] !== REFERENCE_FILES['verified-untimed-disclosures.json']
+              || receipt.browserSourceReadback?.inventorySha256 !== REFERENCE_FILES['verified-untimed-disclosures.json']
+              || !Array.isArray(receipt.browserSourceReadback?.transports)
+              || !Array.isArray(receipt.browserSourceReadback?.httpResults)
+              || receipt.browserSourceReadback.transports.some(item => item.httpStatus !== 403
+                || item.status !== 'BROWSER_UI_DOWNLOAD_VERIFIED' || item.evidenceSha256 !== browserEvidence.sha256
+                || item.platform_signature_claimed !== false)) {
+            throw new Error('Full shared HTML validation did not retain the exact host browser-source fingerprint');
+          }
+          writeJson(path.join(validationDir, `browser-source-${pass}-${suffix}.json`), receipt.browserSourceReadback);
+        }
         if (sha256(readOwnedBytes(state)) !== legacyStateHash) throw new Error('Legacy dry-run changed its isolated state');
         if (receipt.ok !== true || receipt.posted !== 0 || receipt.results?.length !== alerts.length ||
             alerts.some(alert => !receipt.results.some(item => item.alertId === alert.alertId && item.dryRun === true && !item.skipped))) {
@@ -377,6 +424,7 @@ export async function runNewAFundamentalStage({
   invokeAnalysis = command,
   checkDirectUrls = verifyPremiumDirectUrls,
   completedRecoverySha256 = null,
+  browserSourceReadback = null,
 }) {
   const payload = ['--runtime', runtime, '--date', today, '--owner-start', startedAt];
   if (completedRecoverySha256 !== null) {
@@ -428,6 +476,7 @@ export async function runNewAFundamentalStage({
       try {
         reportHash = await runPremiumResearch({
           claim, claimPath, reportPath, config, repo, runDir, env, runStep, invokeAnalysis, checkDirectUrls,
+          browserSourceReadback,
         });
       } catch (error) {
         throw new FundamentalResearchHeldError(error);

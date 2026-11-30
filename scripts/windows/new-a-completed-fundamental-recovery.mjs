@@ -11,6 +11,20 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
 const check=(ok,reason)=>{if(!ok)throw new Error(reason);};
 
+function hostBrowserConfig(config, value, claimDir) {
+  if(value===null)return config;
+  check(value&&typeof value==='object'&&typeof value.path==='string'&&path.isAbsolute(value.path)
+    &&typeof value.sha256==='string'&&/^[a-f0-9]{64}$/.test(value.sha256),
+    'Host browser source evidence requires an explicit absolute path and fixed SHA256');
+  const file=path.resolve(value.path);
+  check(fs.realpathSync(file)===file&&file!==claimDir&&!file.startsWith(claimDir+path.sep),
+    'Host browser source evidence must be outside the private claim workspace');
+  const stat=fs.lstatSync(file);
+  check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<=256*1024
+    &&hash(fs.readFileSync(file))===value.sha256,'Host browser source evidence differs from its fixed SHA256');
+  return Object.freeze({...config,browserSourceReadback:Object.freeze({path:file,sha256:value.sha256})});
+}
+
 function boundedResearchBytes(file) {
   check(path.isAbsolute(file)&&fs.realpathSync(file)===file,'Research input must be an exact local file');
   const stat=fs.lstatSync(file);
@@ -50,7 +64,7 @@ export function seedAppendResearch({researchClaim,claimPath}) {
 }
 
 export async function recoverCompletedFundamentals({repo,date,runStep,runAnalysis=runNewAFundamentalStage,
-  loadEnvironment=loadFundamentalEnvironment}) {
+  loadEnvironment=loadFundamentalEnvironment,browserSourceReadback=null}) {
   repo=fs.realpathSync(repo);
   check(/^\d{4}-\d{2}-\d{2}$/.test(date),'An exact completed session is required');
   const config=read(path.join(repo,'.cache/weak_early_beta/daily-runner.config.json'));
@@ -67,6 +81,7 @@ export async function recoverCompletedFundamentals({repo,date,runStep,runAnalysi
   const claim=read(claimFile);
   check(Number.isSafeInteger(claim.claimedCount)&&claim.claimedCount>0
     &&claim.claimedCount===daily.selectorRows,'The retained analysis claim does not match completed detections');
+  const analysisConfig=hostBrowserConfig(config,browserSourceReadback,path.dirname(claimFile));
   const fconfig=read(config.fundamentalConfigPath),env=loadEnvironment(fconfig);
   const work=path.join(runtime,'fundamental-recovery',new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID());
   fs.mkdirSync(work,{recursive:true});
@@ -89,8 +104,9 @@ export async function recoverCompletedFundamentals({repo,date,runStep,runAnalysi
     claimSha256:lease.claim_sha256,startedAt:new Date().toISOString(),work,ok:false,
     detectionExecuted:false,notificationsSent:0,productionPublished:false};
   try {
-    const receipt=await runAnalysis({config,repo,runtime,today:date,startedAt:daily.startedAt,runDir:work,env,
-      runStep:step,expectedCount:claim.claimedCount,completedRecoverySha256:leaseSha});
+    const receipt=await runAnalysis({config:analysisConfig,repo,runtime,today:date,startedAt:daily.startedAt,runDir:work,env,
+      runStep:step,expectedCount:claim.claimedCount,completedRecoverySha256:leaseSha,
+      browserSourceReadback:analysisConfig.browserSourceReadback??null});
     check(hash(fs.readFileSync(claimFile))===lease.claim_sha256&&hash(fs.readFileSync(dailyFile))===lease.completed_daily_sha256,
       'The retained claim or original daily result changed during recovery');
     result={...result,ok:true,receipt,completedAt:new Date().toISOString()};
@@ -108,7 +124,7 @@ export async function recoverCompletedFundamentals({repo,date,runStep,runAnalysi
 // The independently completed append is distinct from the original stopped runner.
 // Python verifies its complete evidence and both D1 primaries before creating a claim.
 export async function recoverAppendFundamentals({repo,date,appendCompletion,researchClaim=null,runStep,
-  runAnalysis=runNewAFundamentalStage,loadEnvironment=loadFundamentalEnvironment}) {
+  runAnalysis=runNewAFundamentalStage,loadEnvironment=loadFundamentalEnvironment,browserSourceReadback=null}) {
   repo=fs.realpathSync(repo);
   check(/^\d{4}-\d{2}-\d{2}$/.test(date)&&path.isAbsolute(appendCompletion),
     'An exact append session and absolute completion evidence are required');
@@ -117,6 +133,9 @@ export async function recoverAppendFundamentals({repo,date,appendCompletion,rese
   const runtime=fs.realpathSync(config.runtimeDir),root=path.join(repo,'.cache/weak_early_beta/new-a-private');
   check(runtime.startsWith(repo+path.sep)&&!fs.existsSync(path.join(runtime,'daily.lock')),
     'An active daily runner prevents append analysis recovery');
+  const currentRun=read(path.join(root,'latest-run.json'));
+  const claimDir=path.join(root,'runs',date,currentRun.source_sha256,'live','fundamental-analysis');
+  const analysisConfig=hostBrowserConfig(config,browserSourceReadback,claimDir);
   const fconfig=read(config.fundamentalConfigPath),env=loadEnvironment(fconfig);
   const work=path.join(runtime,'fundamental-recovery',new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID());
   fs.mkdirSync(work,{recursive:true});
@@ -148,8 +167,9 @@ export async function recoverAppendFundamentals({repo,date,appendCompletion,rese
       &&Number.isSafeInteger(prepared.claimedCount)&&prepared.claimedCount>0,
       'Append admission claim or stopped runner differs');
     if(researchClaim!==null)result.researchSeed=seedAppendResearch({researchClaim,claimPath});
-    const receipt=await runAnalysis({config,repo,runtime,today:date,startedAt:prepared.startedAt,runDir:work,env,
-      runStep:step,expectedCount:prepared.claimedCount,completedRecoverySha256:leaseSha});
+    const receipt=await runAnalysis({config:analysisConfig,repo,runtime,today:date,startedAt:prepared.startedAt,runDir:work,env,
+      runStep:step,expectedCount:prepared.claimedCount,completedRecoverySha256:leaseSha,
+      browserSourceReadback:analysisConfig.browserSourceReadback??null});
     check(receipt.ok===true&&receipt.status==='COMPLETE'&&receipt.imported===prepared.claimedCount&&receipt.posted===0,
       'Append analysis did not confirm exact HTML-only import');
     for(const [file,pin] of [[claimPath,lease.claim_sha256],[dailyFile,prepared.pins.stopped_daily_sha256],
@@ -173,9 +193,16 @@ export async function recoverAppendFundamentals({repo,date,appendCompletion,rese
 }
 
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
-  const {values}=parseArgs({options:{date:{type:'string'},'append-completion':{type:'string'},'research-claim':{type:'string'}}});
+  const {values}=parseArgs({options:{date:{type:'string'},'append-completion':{type:'string'},'research-claim':{type:'string'},
+    'browser-source-readback':{type:'string'},'browser-source-readback-sha256':{type:'string'}}});
   if(values['research-claim']&&!values['append-completion'])throw new Error('A research claim requires explicit append completion evidence');
   const options={repo:path.resolve(import.meta.dirname,'../..'),date:values.date};
+  if(values['browser-source-readback']!==undefined||values['browser-source-readback-sha256']!==undefined) {
+    check(typeof values['browser-source-readback']==='string'&&path.isAbsolute(values['browser-source-readback'])
+      &&/^[a-f0-9]{64}$/.test(values['browser-source-readback-sha256']||''),
+      'Host browser evidence requires both its absolute path and fixed SHA256');
+    options.browserSourceReadback={path:values['browser-source-readback'],sha256:values['browser-source-readback-sha256']};
+  }
   (values['append-completion']
     ?recoverAppendFundamentals({...options,appendCompletion:values['append-completion'],researchClaim:values['research-claim']??null})
     :recoverCompletedFundamentals(options))

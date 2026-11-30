@@ -776,6 +776,45 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Append fundamental recovery successor differs from the exact reviewed source scope"):
                 review.review_member_release_source(self.repo, baseline, self.commit("Unrelated UI change"))
 
+    def test_capital_cutoff_rejects_unpinned_product_unreviewed_scope_bytes_and_auth(self):
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n', review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        paths = review._CAPITAL_CUTOFF_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        self.write("weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html", b"unchanged help")
+        for name in sorted(paths):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Approved append-analysis source")
+        for name in sorted(paths):
+            self.write(name, b"reviewed " + name.encode())
+        candidate = self.commit("Reviewed exact claim cutoff")
+        product_sha = review._product_digest(self.repo, candidate, review._CAPITAL_CUTOFF_PRODUCT_PATHS)
+        with patch.object(review, "_CAPITAL_CUTOFF_BASELINE", baseline):
+            with patch.object(review, "_CAPITAL_CUTOFF_PRODUCT_SHA256", None):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review.review_member_release_source(self.repo, baseline, candidate)
+            with patch.object(review, "_CAPITAL_CUTOFF_PRODUCT_SHA256", product_sha):
+                result = review.review_member_release_source(self.repo, baseline, candidate)
+                self.assertEqual(result["schema"], review.CAPITAL_CUTOFF_REVIEW_SCHEMA)
+                self.assertEqual(result["member_audience"], "tiered")
+                self.assertTrue(result["owner_only_gate_preserved"])
+                self.write(review.ENTRY, b"unreviewed authorization")
+                with self.assertRaisesRegex(ValueError, "existing Discord or owner authorization"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Changed auth"))
+                self.write(review.ENTRY, review.git(self.repo, "show", f"{candidate}:{review.ENTRY}"))
+                name = "scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs"
+                self.write(name, b"unreviewed cutoff bypass")
+                with self.assertRaisesRegex(ValueError, "Capital cutoff successor differs from the reviewed bytes"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Changed worker bytes"))
+                self.write(name, review.git(self.repo, "show", f"{candidate}:{name}"))
+                self.write(review.CONFIG, config.replace(b'"tiered"', b'"role_only"'))
+                with self.assertRaisesRegex(ValueError, "approved Worker configuration"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Changed audience"))
+                self.write(review.CONFIG, config)
+                self.write("weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html", b"unreviewed UI")
+                with self.assertRaisesRegex(ValueError, "Capital cutoff successor differs from the exact reviewed source scope"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Unrelated UI"))
+
     def test_append_source_rejects_unreviewed_scope_or_bytes_and_retains_auth(self):
         config = json.dumps(self.config, indent=2).encode().replace(
             b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n', review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)

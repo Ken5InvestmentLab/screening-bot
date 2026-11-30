@@ -744,6 +744,38 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Candidate card successor differs from the exact reviewed source scope"):
                 review.review_member_release_source(self.repo, baseline, self.commit("Unrelated UI change"))
 
+    def test_append_fundamental_recovery_rejects_unreviewed_scope_bytes_and_auth(self):
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n', review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        paths = review._APPEND_FUNDAMENTAL_RECOVERY_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        self.write("weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html", b"unchanged help")
+        for name in sorted(paths - review._APPEND_FUNDAMENTAL_RECOVERY_ADDITIONS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Approved member generation")
+        for name in sorted(paths):
+            self.write(name, b"reviewed " + name.encode())
+        candidate = self.commit("Reviewed append-only analysis recovery")
+        product_sha = review._product_digest(self.repo, candidate, review._APPEND_FUNDAMENTAL_RECOVERY_PRODUCT_PATHS)
+        with (patch.object(review, "_APPEND_FUNDAMENTAL_RECOVERY_BASELINE", baseline),
+              patch.object(review, "_APPEND_FUNDAMENTAL_RECOVERY_PRODUCT_SHA256", product_sha)):
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            self.write(review.ENTRY, b"unreviewed authentication")
+            with self.assertRaisesRegex(ValueError, "existing Discord or owner authorization"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Changed authentication"))
+            self.write(review.ENTRY, review.git(self.repo, "show", f"{candidate}:{review.ENTRY}"))
+            name = "weak_early_beta/new_a/fundamental_append_recovery.py"
+            self.write(name, b"unreviewed completion bypass")
+            with self.assertRaisesRegex(ValueError, "Append fundamental recovery successor differs from the reviewed bytes"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Changed recovery guard"))
+            self.write(name, review.git(self.repo, "show", f"{candidate}:{name}"))
+            self.write("weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html", b"unreviewed UI")
+            with self.assertRaisesRegex(ValueError, "Append fundamental recovery successor differs from the exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Unrelated UI change"))
+
     def test_append_source_rejects_unreviewed_scope_or_bytes_and_retains_auth(self):
         config = json.dumps(self.config, indent=2).encode().replace(
             b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n', review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)

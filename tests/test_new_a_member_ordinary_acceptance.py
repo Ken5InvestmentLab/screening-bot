@@ -395,6 +395,8 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(member.MEMBER_SUCCESSORS[member.FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA],member.FREE_HISTORY_PARITY_REVIEW_SCHEMA)
         self.assertEqual(member.MEMBER_SUCCESSORS[member.FREE_HISTORY_PARITY_REVIEW_SCHEMA],member.APPEND_SOURCE_REVIEW_SCHEMA)
         self.assertEqual(member.MEMBER_SUCCESSORS[member.APPEND_SOURCE_REVIEW_SCHEMA],member.CANDIDATE_CARD_REVIEW_SCHEMA)
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.CANDIDATE_CARD_REVIEW_SCHEMA],
+                         member.APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA)
         schema = FUNDAMENTAL_POPUP_REVIEW_SCHEMA
         self.assertEqual(member.MEMBER_SUCCESSORS[JOURNAL_REVIEW_SCHEMA], schema)
         previous = dict(self.deployment, source_commit=self.old_source,
@@ -465,6 +467,12 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(member._effective_off(effective_off, MEMBER_BINDING['database_id'],
                          dict(deployment,build_input_sha256=previous['build_input_sha256']), handover,
                          source_review_schema=member.APPEND_SOURCE_REVIEW_SCHEMA), row)
+        self.assertEqual(member._effective_off(effective_off, MEMBER_BINDING['database_id'],
+                         dict(deployment,build_input_sha256=previous['build_input_sha256']), handover,
+                         source_review_schema=member.APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA), row)
+        with self.assertRaisesRegex(ValueError, "successor deployment"):
+            member._effective_off(effective_off, MEMBER_BINDING['database_id'], deployment, handover,
+                                  source_review_schema=member.APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA)
         with self.assertRaisesRegex(ValueError, "successor deployment"):
             member._effective_off(effective_off, MEMBER_BINDING['database_id'], deployment, handover,
                                   source_review_schema=member.APPEND_SOURCE_REVIEW_SCHEMA)

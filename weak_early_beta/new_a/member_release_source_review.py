@@ -66,8 +66,8 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     PREMIUM_LEGACY_REVIEW_SCHEMA,
     FREE_COMPLETED_ANALYTICS_REVIEW_SCHEMA, SETTLED_PRICE_REVIEW_SCHEMA, APPROVAL_TIMEOUT_REVIEW_SCHEMA,
 })
-_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premium縺ｮ繧｢繧ｯ繧ｻ繧ｹ讓ｩ繧定ｳｼ蜈･縺吶ｋ</a>'.encode()
-_NEW_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premium繧｢繧ｯ繧ｻ繧ｹ讓ｩ繧定ｳｼ蜈･縺吶ｋ</a>'.encode()
+_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premiumのアクセス権を購入する</a>'.encode()
+_NEW_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premiumアクセス権を購入する</a>'.encode()
 _SUCCESSOR_REVIEW_PATHS = frozenset({
     "weak_early_beta/new_a/member_release_source_review.py",
     "weak_early_beta/new_a/member_ordinary_acceptance.py",

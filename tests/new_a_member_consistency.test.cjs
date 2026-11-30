@@ -133,6 +133,22 @@ const loader = fs.readFileSync(path.join(assets, 'member-loader.js'), 'utf8');
 const settings = fs.readFileSync(path.join(assets, 'member-settings.js'), 'utf8');
 const presenter = { require: require('node:module').createRequire(path.join(assets, 'member-presentation.js')), module: { exports:{} }, TextEncoder };
 vm.runInNewContext(fs.readFileSync(path.join(assets, 'member-presentation.js'), 'utf8'), presenter);
+
+test('candidate messages distinguish prospective rejection from conditional plans and unknown data', () => {
+  const message = presenter.module.exports.entryPlanMessage;
+  for (const [status, reason] of [['CAPACITY','保有枠'],['CASH_INSUFFICIENT','資金'],
+    ['DUPLICATE_HELD','同じ銘柄'],['PRICE_CAP','株価の上限'],['VERIFIED_RESTRICTED','整理銘柄']]) {
+    assert.equal(message(status).title, '仮想保有は見送り予定');
+    assert.ok(message(status).reason.includes(reason));
+  }
+  assert.match(message('PLANNED_CONDITIONAL').title, /条件つき/);
+  assert.match(message('PLANNED_CONDITIONAL').reason, /残資金.*他の候補.*見送ります/);
+  assert.match(message('DAILY_CAP_STANDBY').reason, /先順位.*開始対象になることがあります/);
+  for (const status of ['UNCONFIRMED','HALTED_UNRESOLVED','SIGNAL_PRICE_UNVERIFIED','unknown']) {
+    assert.match(message(status).title, /未確認/);
+    assert.doesNotMatch(message(status).title, /見送り予定/);
+  }
+});
 const {
   fundamentalItem, fundamentalMarkup, fundamentalSelector, referencePayload, referenceHistory,
   referenceHistoryIndex, matchingHistory, settledHistoryPage, holdingProfitTotal, referenceHistoryTable, historyContent, freeHistoryRows,

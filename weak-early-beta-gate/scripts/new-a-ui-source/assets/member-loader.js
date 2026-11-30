@@ -176,6 +176,17 @@
       if (card.dataset.referenceKind === 'ENTRY_CANDIDATE') {
         const label = card.querySelector(':scope > .badge');
         if (label) label.classList.add('cloud-transition', 'cloud-transition--entry-candidate');
+        let note = card.querySelector(':scope > [data-entry-plan]');
+        if (!note) {
+          note = document.createElement('p');
+          note.className = 'note';
+          note.dataset.entryPlan = 'UNCONFIRMED';
+          card.insertBefore(note, card.querySelector(':scope > .cloud-stock-detail'));
+        }
+        const message = g.NewAMemberPresentation.entryPlanMessage(note.dataset.entryPlan);
+        const title = document.createElement('strong');
+        title.textContent = message.title;
+        note.replaceChildren(title, document.createElement('br'), document.createTextNode(message.reason));
       }
       if (card.dataset.referenceKind === 'OTHER') {
         const labels = Array.from(card.querySelectorAll('.cloud-transition')).map(label => label.textContent.trim());

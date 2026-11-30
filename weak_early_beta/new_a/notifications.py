@@ -268,7 +268,7 @@ def _opening_field(openings, attached, names=None):
     ]
     if attached:
         lines.append(f"全{len(rows)}銘柄は添付CSV")
-    return {"name": "終了後に確認した始値（日足始値）", "value": "\n".join(lines)}
+    return {"name": "本日の始値（取引終了後に確認）", "value": "\n".join(lines)}
 
 def _stock_label(symbol, names):
     company = names.get(symbol)
@@ -315,11 +315,13 @@ def _entry_field(entries, attached, names=None):
         if symbol not in plans:
             return label
         row = plans[symbol]
-        label += '　' + _plan_label(row)
+        icon = ('🟢' if row['status'] == 'PLANNED_CONDITIONAL' else '🟡' if row['status'] == 'DAILY_CAP_STANDBY'
+                else '⏸' if _plan_label(row).startswith('見送り予定') else '❔')
+        label = '**' + label + '**\n' + icon + ' ' + _plan_label(row)
         if row['status'] == 'PLANNED_CONDITIONAL':
             label += f"／始値{_format_opening_price(row['max_opening_yen'])}円以下"
         return label
-    shown = "\n".join(planned_line(symbol) for symbol in (symbols[:3] if attached else symbols))
+    shown = "\n\n".join(planned_line(symbol) for symbol in (symbols[:3] if attached else symbols))
     if attached:
         shown += f"（全{len(symbols)}銘柄は添付CSV）"
     if "shared_order" in entries:
@@ -339,15 +341,13 @@ def _entry_field(entries, attached, names=None):
         priority = (f"利益優先：優先順で1日最大{daily_cap}件" if daily_cap is not None
                     else "利益優先：候補の優先順で判定")
         return {
-            "name": f"翌取引日の仮想保有開始候補（{entries['session']}）",
-            "value": (f"{shown}\n"
-                      f"注文額の条件：始値{limit}（{shares:,}株・1注文{cap_text}）\n"
-                      f"{cash_rule}、同時保有枠（最大{max_positions:,}銘柄）に空きがあり、"
-                      "同じ銘柄を仮想保有中でないこと\n"
-                      "当日の有効な日足と正の出来高があり、高値と安値が異なること\n"
+            "name": f"🟦 仮想保有開始候補｜{entries['session']}",
+            "value": (f"{shown}\n\n**開始条件**\n"
+                      f"・{shares:,}株・1注文{cap_text}まで（始値{limit}）\n"
+                      f"・{cash_rule}・保有枠（最大{max_positions:,}銘柄）以内／同じ銘柄の重複なし\n"
+                      "・有効な日足・正の出来高・高値と安値の差を確認\n"
                       f"{priority}"
-                      + ("\n利益優先の前日終了時点の予定です。当日終了分の保有枠は開始判定に再利用しません。"
-                         "後順位は先順位の開始後の残資金で判定します。" if plan else "")),
+                      + ("\n※利益優先の試算です。始値や先順位の開始後の残資金で予定が変わります。" if plan else "")),
         }
     # Pending entries staged before the order rule retained their original text.
     return {
@@ -386,7 +386,7 @@ def _batch(snapshot, rows, report_url, company_names=None):
         total = len({payload["symbol"] for _, payload, _ in rows if payload.get("kind") != SUMMARY})
         fields.append({"name": "新規検出", "value": f"{total}銘柄", "inline": True})
     embed = {
-        "title": "天底極致 Cloud 2.0 日次検出" + ("（遅延実行）" if delayed else ""),
+        "title": f"天底極致 Cloud 2.0｜{date}" + ("（遅延実行）" if delayed else ""),
         "url": urljoin(report_url, "weak_early_beta_latest.html"),
         "fields": fields,
         "color": 0x5B8DEF,
@@ -409,8 +409,8 @@ def _batch(snapshot, rows, report_url, company_names=None):
     attachment = _attachment(date, chart_links, entries, openings) if attach_details else None
     if chart_links:
         lines = [_stock_link(symbol, company_names or {}) for symbol, _ in chart_links]
-        heading = f"**検出一覧（{len(symbols)}銘柄）**\n仕込み候補・監視開始（未約定）\n"
-        description = heading + " ・ ".join(lines)
+        heading = f"🔎 **監視開始（{len(symbols)}銘柄）**\n"
+        description = heading + "\n".join(lines)
         other_chars = len(embed["title"]) + len(FOOTER_PREFIX) + 64 + sum(
             len(field["name"]) + len(field["value"]) for field in fields
         )
@@ -419,7 +419,7 @@ def _batch(snapshot, rows, report_url, company_names=None):
             description = heading + "全銘柄のチャートリンクは添付CSVをご覧ください。\n" + " ・ ".join(lines[:8])
         embed["description"] = description
     payload = {"content": "", "embeds": [embed], "allowed_mentions": {"parse": []}}
-    if openings is not None:
+    if symbols or entries or openings is not None:
         payload["components"] = [{"type": 1, "components": [{
             "type": 2, "style": 5, "label": "Cloudダッシュボードで試算を確認", "url": embed["url"],
         }]}]

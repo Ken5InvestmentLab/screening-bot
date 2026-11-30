@@ -296,6 +296,21 @@ function lockedPage(mode) {
 const movementTone = {
   WATCH_STARTED: 'watch-start', WATCH_TERMINAL: 'watch-end', HOLD_STARTED: 'hold-start', HOLD_ENDED: 'hold-end',
 };
+function entryPlanMessage(status) {
+  if (status === 'PLANNED_CONDITIONAL') return {
+    title: '開始予定（始値などの条件つき）',
+    reason: '始値・出来高などの条件と残資金で確定します。他の候補の成立状況によっては見送ります。',
+  };
+  if (status === 'DAILY_CAP_STANDBY') return {
+    title: '仮想保有は見送り予定（補欠候補）',
+    reason: '1日の開始上限に達する見込みのため。先順位の候補が見送られた場合は、開始対象になることがあります。',
+  };
+  const reasons = { CAPACITY: '保有枠に空きがないため', CASH_INSUFFICIENT: '資金が不足しているため',
+    DUPLICATE_HELD: '同じ銘柄をすでに仮想保有しているため', PRICE_CAP: '株価の上限を超えているため',
+    VERIFIED_RESTRICTED: '整理銘柄・上場廃止の対象になっているため' };
+  if (Object.hasOwn(reasons, status)) return { title: '仮想保有は見送り予定', reason: '理由：' + reasons[status] };
+  return { title: '仮想保有の予定は未確認', reason: '判定に必要なデータを確認できていません。' };
+}
 function movementBadge(state) {
   return '<span class="cloud-transition cloud-transition--' + (state === 'ENTRY_CANDIDATE' ? 'entry-candidate' : movementTone[state]) + '">'
     + states[state] + '</span>';
@@ -414,6 +429,6 @@ function view({mode,access,asOf,presets,selected,rows,chartRows,personal,dashboa
 }
 g.NewAMemberPresentation={metrics,chart,history,view,lockedPage,freeHome,freeHistoryRows,operatingLevel,wholeYen,referencePayload,referenceHistory,
   referenceHistoryIndex,matchingHistory,settledHistoryRows,settledHistoryPage,holdingProfitTotal,referenceHistoryTable,historyContent,sortReferenceCards,
-  fundamentalItem,fundamentalSelector,fundamentalMarkup};
+  fundamentalItem,fundamentalSelector,fundamentalMarkup,entryPlanMessage};
 if(typeof module!=='undefined')module.exports=g.NewAMemberPresentation;
 })(globalThis);

@@ -218,6 +218,8 @@ class BatchedDiscord(unittest.TestCase):
             self.assertEqual(self.call()["external_sends"], 1)
         embed=self.posts[0][0]["embeds"][0]
         self.assertIn("[0000 監視の会社](https://jp.tradingview.com/chart/",embed["description"])
+        self.assertIn('🔎 **監視開始', embed['description'])
+        self.assertNotIn('未約定', embed['description'])
         self.assertIn("[2345 候補の会社](https://jp.tradingview.com/chart/",embed["fields"][-1]["value"])
         self.assertIn('[5000 決済の会社](https://jp.tradingview.com/chart/?symbol=TSE%3A5000)　1,234.5円',
                       '\n'.join(field['value'] for field in embed['fields']))
@@ -330,14 +332,14 @@ class BatchedDiscord(unittest.TestCase):
         embed = self.posts[0][0]["embeds"][0]
         self.assertIn("[1111]", embed["description"])
         next_open = embed["fields"][-1]
-        self.assertEqual(next_open["name"], "翌取引日の仮想保有開始候補（2026-06-03）")
+        self.assertEqual(next_open["name"], "🟦 仮想保有開始候補｜2026-06-03")
         self.assertIn("[2345](https://jp.tradingview.com/chart/", next_open["value"])
         self.assertIn("[417A](https://jp.tradingview.com/chart/", next_open["value"])
-        self.assertIn("注文額の条件：始値5,000円以下（100株・1注文50万円）", next_open["value"])
-        self.assertIn("残資金内、同時保有枠（最大10銘柄）に空き", next_open["value"])
+        self.assertIn("100株・1注文50万円まで（始値5,000円以下）", next_open["value"])
+        self.assertIn("残資金内・保有枠（最大10銘柄）以内", next_open["value"])
         self.assertNotIn("手数料込み", next_open["value"])
-        self.assertIn("同じ銘柄を仮想保有中でない", next_open["value"])
-        self.assertIn("正の出来高があり、高値と安値が異なる", next_open["value"])
+        self.assertIn("同じ銘柄の重複なし", next_open["value"])
+        self.assertIn("正の出来高・高値と安値の差", next_open["value"])
         self.assertIn("利益優先：優先順で1日最大3件", next_open["value"])
         self.assertEqual(self.call()["external_sends"], 0)
         self.assertEqual(self.post.call_count, 1)
@@ -370,7 +372,10 @@ class BatchedDiscord(unittest.TestCase):
         self.assertIn('2345](https://jp.tradingview.com/chart/', value)
         self.assertIn('開始予定（始値などの条件つき）／始値5,000円以下', value)
         self.assertIn('見送り予定：保有枠不足', value)
-        self.assertIn('当日終了分の保有枠は開始判定に再利用しません', value)
+        self.assertIn('始値や先順位の開始後の残資金で予定が変わります', value)
+        self.assertIn('**[2345]', value)
+        self.assertIn('🟢 開始予定', value)
+        self.assertIn('⏸ 見送り予定：保有枠不足', value)
         self.assertEqual(self.call()['external_sends'], 0)
 
     def test_zero_watches_with_candidates_still_has_one_completion_batch(self):
@@ -439,7 +444,7 @@ class BatchedDiscord(unittest.TestCase):
             self.call(dry_run=True)
         self.assertEqual(self.call()["external_sends"], 1)
         field = self.posts[0][0]["embeds"][0]["fields"][-1]
-        self.assertEqual(field["name"], "翌取引日の仮想保有開始候補（2026-06-03）")
+        self.assertEqual(field["name"], "🟦 仮想保有開始候補｜2026-06-03")
         self.assertIn("手数料込みで残資金内", field["value"])
 
     def test_existing_uncertain_evening_batch_uses_exact_history_without_resending(self):
@@ -547,11 +552,11 @@ class BatchedDiscord(unittest.TestCase):
         calendar.assert_called_once()
         message = self.posts[0][0]
         fields = {field["name"]: field["value"] for field in message["embeds"][0]["fields"]}
-        self.assertEqual(fields["終了後に確認した始値（日足始値）"],
+        self.assertEqual(fields["本日の始値（取引終了後に確認）"],
                          "[5001](https://jp.tradingview.com/chart/?symbol=TSE%3A5001)　1,271.5円\n"
                          "[5002](https://jp.tradingview.com/chart/?symbol=TSE%3A5002)　始値保留\n"
                          "[5003](https://jp.tradingview.com/chart/?symbol=TSE%3A5003)　始値保留")
-        self.assertIn("2345", fields["翌取引日の仮想保有開始候補（2026-06-03）"])
+        self.assertIn("2345", fields["🟦 仮想保有開始候補｜2026-06-03"])
         self.assertNotIn("713158963", json.dumps(message, ensure_ascii=False))
         button = message["components"][0]["components"][0]
         self.assertEqual(button, {
@@ -570,7 +575,7 @@ class BatchedDiscord(unittest.TestCase):
             symbol = f"{idx:04}"
             url = chart_components(symbol)[0]["components"][0]["url"]
             trial = [*lines, f"[{symbol}]({url})"]
-            heading = f"**検出一覧（{len(trial)}銘柄）**\n仕込み候補・監視開始（未約定）\n"
+            heading = f"🔎 **監視開始（{len(trial)}銘柄）**\n"
             if len(heading + " ・ ".join(trial)) > 4096:
                 break
             lines = trial

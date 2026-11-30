@@ -277,8 +277,8 @@ def acquire_and_validate(args):
             except BaseException as error:
                 archive.mark("failed", error=f"{type(error).__name__}: {error}")
                 raise
-            if finite and archive.sequence != archive.manifest["requests"]:
-                raise ValueError("fixed source replay did not consume every original request")
+            if (finite or retained) and archive.sequence != archive.manifest["requests"]:
+                raise ValueError("retained source replay did not consume every original request")
             archive.mark("source_validated")
             source_revision = raw.attrs.get("source_revision_receipt", {})
             raw, acquisition_exclusions = preserve_delisted_history(

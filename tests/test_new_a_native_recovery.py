@@ -3,6 +3,29 @@ from contextlib import closing
 from pathlib import Path
 from weak_early_beta.new_a.native_recovery import inspect,NATIVE_EXIT
 class NativeRecoveryTests(unittest.TestCase):
+ def reviewed_fixture(self):
+  from weak_early_beta.new_a.native_recovery import REVIEWED_8303_ERROR
+  self.mutate(self.child,code=1)
+  phases=[{'identity':'CLOUD_DAILY_PHASE_V1','stage':'corporate-action-normalization','event':e} for e in ['started','finished']]
+  phases.append({'identity':'CLOUD_DAILY_PHASE_V1','stage':'live-acquisition','event':'failed'})
+  (self.folder/'detect-1.stderr').write_text('\n'.join(json.dumps(p) for p in phases)+'\nERROR: '+REVIEWED_8303_ERROR+'\n')
+  manifest=json.loads(self.manifest.read_text());manifest.update(status='failed',error='CorporateActionError: '+REVIEWED_8303_ERROR);manifest['context']['tickers']=['8303.T'];self.write(self.manifest,manifest)
+  request={'kind':'batch','tickers':['8303.T']};key=hashlib.sha256(json.dumps(request,sort_keys=True).encode()).hexdigest()[:20]
+  next_packet=self.archive/f'00001-{key}.pkl';self.packet.rename(next_packet);self.receipt.unlink();self.packet=next_packet;self.receipt=next_packet.with_suffix('.json')
+  self.write(self.receipt,{'request':request,'sha256':hashlib.sha256(self.packet.read_bytes()).hexdigest()})
+ def test_exact_reviewed_8303_failure_reuses_only_hash_verified_original_parts(self):
+  self.reviewed_fixture();before={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in self.repo.rglob('*') if p.is_file()}
+  proof=self.run_inspect();self.assertEqual(proof['schema'],'CLOUD_REVIEWED_SOURCE_REPLAY_V1');self.assertFalse(proof['network_fallback']);self.assertEqual(proof['requests'],1)
+  self.assertEqual(before,{str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in self.repo.rglob('*') if p.is_file()})
+  self.active_fixture();self.assertEqual(self.inspect_active()['schema'],'CLOUD_REVIEWED_SOURCE_REPLAY_V1')
+ def test_reviewed_8303_cannot_replay_corrupt_parts_or_a_different_failure(self):
+  self.reviewed_fixture();self.packet.write_bytes(b'corrupt');self.assertRejected()
+ def test_reviewed_8303_failure_after_source_write_is_not_replayed(self):
+  self.reviewed_fixture()
+  with (self.folder/'detect-1.stderr').open('a') as f:f.write(json.dumps({'identity':'CLOUD_DAILY_PHASE_V1','stage':'source-cache-write','event':'started'})+'\n')
+  self.assertRejected()
+ def test_reviewed_8303_manifest_reason_is_mandatory(self):
+  self.reviewed_fixture();self.mutate(self.manifest,error='other failure');self.assertRejected()
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.repo=Path(self.temp.name);self.runtime=self.repo/'runtime';self.runtime.mkdir();self.date='2026-11-17';self.start='2026-11-17T08:00:24.610Z'
   self.folder=self.runtime/('daily-'+self.start.replace(':','-').replace('.','-'));self.folder.mkdir();self.archive=self.folder/'acquisition-1';self.archive.mkdir()

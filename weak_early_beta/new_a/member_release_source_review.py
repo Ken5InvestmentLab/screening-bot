@@ -66,8 +66,8 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     PREMIUM_LEGACY_REVIEW_SCHEMA,
     FREE_COMPLETED_ANALYTICS_REVIEW_SCHEMA, SETTLED_PRICE_REVIEW_SCHEMA, APPROVAL_TIMEOUT_REVIEW_SCHEMA,
 })
-_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premiumのアクセス権を購入する</a>'.encode()
-_NEW_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premiumアクセス権を購入する</a>'.encode()
+_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premium縺ｮ繧｢繧ｯ繧ｻ繧ｹ讓ｩ繧定ｳｼ蜈･縺吶ｋ</a>'.encode()
+_NEW_PURCHASE_LABEL = '<a class="member-purchase" href="/purchase">Premium繧｢繧ｯ繧ｻ繧ｹ讓ｩ繧定ｳｼ蜈･縺吶ｋ</a>'.encode()
 _SUCCESSOR_REVIEW_PATHS = frozenset({
     "weak_early_beta/new_a/member_release_source_review.py",
     "weak_early_beta/new_a/member_ordinary_acceptance.py",
@@ -700,6 +700,11 @@ def _check_role_only_successor(repo, candidate, paths):
 
 _FREE_HISTORY_PARITY_BASELINE = "e63c93847c23fdd949a46a0d68e7277545c4ca07"
 _FREE_HISTORY_PARITY_PRODUCT_PATHS = frozenset({
+    'tests/test_new_a_native_recovery.py',
+    'tests/test_weak_early_beta_retained_off_session_actions.py',
+    'weak_early_beta/new_a/native_recovery.py',
+    'weak_early_beta/new_a/source.py',
+    'weak_early_beta/reviewed_off_session_actions.py',
     'tests/new_a_member_worker.test.cjs',
     'tests/new_a_member_consistency.test.cjs',
     'tests/new_a_role_presentation_candidate.test.cjs',
@@ -715,7 +720,7 @@ _FREE_HISTORY_PARITY_PRODUCT_PATHS = frozenset({
     'weak-early-beta-gate/src/new-a-role-facade.ts',
     'weak_early_beta/new_a/member_reference_publication.py',
 })
-_FREE_HISTORY_PARITY_PRODUCT_SHA256 = "4d0b53b7e0ba4ff70b002a7ef864a45b8a22a2cf9fb6718507ed46b9e671c8c8"
+_FREE_HISTORY_PARITY_PRODUCT_SHA256 = "acef63571b62b852c9f81b65c7b93e725c36a9b5934ad557803c27fc932688b6"
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _FREE_HISTORY_PARITY_BASELINE:

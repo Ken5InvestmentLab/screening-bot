@@ -51,8 +51,10 @@ def retain_reviewed_off_session_actions(previous: pd.DataFrame | None, current: 
                                         *, basis_asof: pd.Timestamp) -> tuple[pd.DataFrame, list[dict]]:
     """Authorize only the pinned seed or its source-quality-verified descendants.
 
-    Inputs are never mutated. Only the raw off-session journal can change;
-    ordinary normalization and source-revision validation still run afterwards.
+    Inputs are never mutated. A verified prior identity may also retain its
+    unchanged quarantined history when the provider returns only the next day.
+    That new session is skipped, not priced from the old history. Ordinary
+    normalization and source-revision validation still run afterwards.
     """
     from .corporate_actions import (
         ACTION_SOURCE, ACTUAL_COLUMNS, BASIS_COLUMNS, OHLC, PRICE_BASIS, VERSION,
@@ -149,6 +151,25 @@ def retain_reviewed_off_session_actions(previous: pd.DataFrame | None, current: 
         reject("current action journal conflicts")
     now["date"] = _dates(now.date)
     provider_date = pd.Timestamp(EVENT["effective_date"])
+    skipped = None
+    # A one-session response is not evidence that the old identity/action has
+    # disappeared. Preserve only authenticated old rows, without admitting the
+    # new quote or making up an execution price. A later full response still
+    # goes through the ordinary source-revision and frozen-decision checks.
+    snapshot = _dates([basis_asof])[0]
+    if (len(now) == 1 and not current_events and now.date.iloc[0] == snapshot
+            and 0 < (snapshot - old.date.max()).days <= 7
+            and old.date.max() >= pd.Timestamp("2025-12-17")):
+        skipped = {"schema": "CLOUD_REVIEWED_8303_TRUNCATED_HISTORY_SKIP_V1",
+                   "session": f"{snapshot:%Y-%m-%d}", "providerRows": 1,
+                   "providerRawSha256": _raw_fingerprint(now),
+                   "retainedPriorRawSha256": _raw_fingerprint(old),
+                   "newSessionAdmitted": False}
+        columns = ["symbol", "date", *OHLC, "volume", "split_ratio",
+                   "provider_repaired", "off_session_actions"]
+        current = pd.concat([current.loc[~current.symbol.eq("8303")], old[columns]], ignore_index=True)
+        now = current.loc[current.symbol.eq("8303")].copy()
+        declared = True
     for group in (old, now):
         if not group.date.min() < provider_date < group.date.max() or group.date.eq(provider_date).any():
             reject("event is not bracketed by unpriced history")
@@ -171,7 +192,9 @@ def retain_reviewed_off_session_actions(previous: pd.DataFrame | None, current: 
              "currentBounds": _bounds(verified), "providerEvent": EVENT,
              "legalEffectiveDate": CATALOG["legalEffectiveDate"],
              "primarySourceURLs": CATALOG["primarySourceURLs"], "originalJournal": [EVENT],
-             "noPriceEdits": True, "actionStatus": "provider-declared" if declared else "retained",
+             "noPriceEdits": True, "actionStatus": "provider-declared" if declared and not skipped else "retained",
              "rawOHLCVBeforeSha256": before_hash,
              "rawOHLCVAfterSha256": after_hash}
+    if skipped:
+        audit["skippedProviderHistory"] = skipped
     return result, [copy.deepcopy(audit)]

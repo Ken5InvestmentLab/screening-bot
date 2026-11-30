@@ -38,6 +38,59 @@ def carry(old, raw):
 
 
 class RetainedOffSessionActionTests(unittest.TestCase):
+    def test_single_new_session_without_history_is_skipped_without_repricing_or_releasing_identity(self):
+        old, full = fixtures()
+        short = full.iloc[-1:].copy()
+        other = short.assign(symbol='1234')
+        raw = pd.concat([short, other], ignore_index=True)
+        original_old, original_raw = copy.deepcopy(old), copy.deepcopy(raw)
+        result, audit = carry(old, raw)
+        kept = result.loc[result.symbol.eq('8303')]
+        columns = ['date', *OHLC, 'volume', 'split_ratio']
+        pd.testing.assert_frame_equal(kept[columns].reset_index(drop=True), old[columns].reset_index(drop=True))
+        pd.testing.assert_frame_equal(result.loc[result.symbol.eq('1234')].reset_index(drop=True),
+                                      other.reset_index(drop=True))
+        self.assertFalse(kept.date.eq(short.date.iloc[0]).any())
+        normalized = normalize_daily(result, basis_asof=raw.date.max())
+        self.assertFalse(normalized.loc[normalized.symbol.eq('8303'), 'source_usable'].any())
+        self.assertEqual(audit[0]['actionStatus'], 'retained')
+        self.assertFalse(audit[0]['skippedProviderHistory']['newSessionAdmitted'])
+        self.assertEqual(audit[0]['skippedProviderHistory']['session'], '2026-10-27')
+        validate_source_revision(old, normalized)
+        pd.testing.assert_frame_equal(old, original_old)
+        pd.testing.assert_frame_equal(raw, original_raw)
+
+    def test_repeated_short_history_keeps_frozen_rows_and_full_history_can_return(self):
+        old, raw = fixtures()
+        short = raw.iloc[-1:].copy()
+        result, audit = carry(old, short)
+        previous = normalize_daily(result, basis_asof=short.date.max())
+        previous.attrs = {'source_sha256':'3'*64, retained.PRIOR_AUDIT_ATTR:{'dailySha256':'3'*64,'actions':audit}}
+        short['date'] = pd.Timestamp('2026-10-28')
+        result, audit = carry(previous, short)
+        self.assertEqual(result.date.max(), old.date.max())
+        self.assertEqual(audit[0]['skippedProviderHistory']['session'], '2026-10-28')
+        previous = normalize_daily(result, basis_asof=short.date.max())
+        previous.attrs = {'source_sha256':'4'*64, retained.PRIOR_AUDIT_ATTR:{'dailySha256':'4'*64,'actions':audit}}
+        raw.loc[raw.date.idxmax(),'date'] = pd.Timestamp('2026-10-29')
+        result, audit = carry(previous, raw)
+        self.assertEqual(result.date.max(), pd.Timestamp('2026-10-29'))
+        self.assertNotIn('skippedProviderHistory', audit[0])
+        validate_source_revision(previous, normalize_daily(result))
+
+    def test_short_history_does_not_waive_lineage_actions_or_bounded_session_rules(self):
+        for kind in ['wrong_source','split','event','old','too_late','multiple']:
+            old, raw = fixtures()
+            short = raw.iloc[-1:].copy()
+            if kind == 'wrong_source': old.attrs['source_sha256']='0'*64
+            elif kind == 'split': short['split_ratio']=2.
+            elif kind == 'event': short['off_session_actions']=json.dumps([{**retained.EVENT,'ratio':1e-7}])
+            elif kind == 'old': short['date']=old.date.max()
+            elif kind == 'too_late': short['date']=old.date.max()+pd.Timedelta(days=8)
+            else: short=pd.concat([short,short.assign(date=pd.Timestamp('2026-10-28'))],ignore_index=True)
+            with self.subTest(kind=kind),self.assertRaises(CorporateActionError):
+                carry(old,short)
+
     def test_seed_retains_journal_only_preserves_inputs_and_quarantine(self):
         old, raw = fixtures()
         originals = [copy.deepcopy(frame) for frame in (old, raw)]

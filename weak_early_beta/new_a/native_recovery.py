@@ -1,7 +1,8 @@
 """Read-only proof for the existing once-only same-JST-day detection retry.
 
-Only a native crash before source validation may reuse unfinished acquisition
-packets. No state/locks/receipts are repaired here, and no provider fallback,
+Only a native crash or the exact reviewed 8303 truncation failure before source
+validation may reuse unfinished acquisition packets. No state/locks/receipts
+are repaired here, and no provider fallback,
 database write, publication or notification is performed.
 """
 from __future__ import annotations
@@ -10,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 NATIVE_EXIT=0xC0000005
+REVIEWED_8303_ERROR='reviewed off-session retention rejected for 8303: event is not bracketed by unpriced history'
 def sha(path):
     h=hashlib.sha256()
     with Path(path).open('rb') as f:
@@ -24,7 +26,7 @@ def inside(root,path):
     return path
 
 def inspect(repo,runtime,prior,date,source_sha,*,active_run=None):
-    """Return None for non-native failures; reject incomplete native evidence."""
+    """Return None for other failures; reject incomplete retained-source evidence."""
     repo=Path(repo).resolve();runtime=inside(repo,runtime)
     check(prior.get('identity')=='WEAK_EARLY_CLOUD_DAILY_V1' and prior.get('date')==date
           and prior.get('ok') is False and prior.get('completedAt') and prior.get('stage')=='detection',
@@ -75,7 +77,11 @@ def inspect_source_evidence(repo,runtime,prior,date,source_sha):
     children=sorted(folder.glob('detect-*.process.json'))
     if not children:return None
     child_file=children[-1];child=read(child_file)
-    if child.get('code') not in [NATIVE_EXIT,NATIVE_EXIT-2**32]:return None
+    native = child.get('code') in [NATIVE_EXIT,NATIVE_EXIT-2**32]
+    stderr_file=folder/(child_file.name.removesuffix('.process.json')+'.stderr')
+    stderr=stderr_file.read_text(encoding='utf-8',errors='replace')
+    reviewed = child.get('code')==1 and ('ERROR: '+REVIEWED_8303_ERROR) in stderr.splitlines()
+    if not native and not reviewed:return None
     check(child.get('identity')=='CLOUD_CHILD_PROCESS_V1' and child.get('status')=='exited'
           and child.get('completedAt') and isinstance(child.get('pid'),int),'native child is not terminal')
     check(prior.get('new_a',{}).get('entry')=='new-a-verified-daily-v1','not the approved New A entry')
@@ -86,12 +92,17 @@ def inspect_source_evidence(repo,runtime,prior,date,source_sha):
     check(re.fullmatch(r'detect-[1-3]',stem) is not None,'unexpected detection attempt')
     check((folder/(stem+'.stdout')).stat().st_size==0,'detection output needs separate reconciliation')
     phases=[]
-    for line in (folder/(stem+'.stderr')).read_text(encoding='utf-8',errors='replace').splitlines():
+    for line in stderr.splitlines():
         try:item=json.loads(line)
         except ValueError:continue
         if isinstance(item,dict) and item.get('identity')=='CLOUD_DAILY_PHASE_V1':phases.append(item)
-    check(phases and phases[-1].get('stage')=='corporate-action-normalization'
-          and phases[-1].get('event')=='started','source-only native failure is unproven')
+    if native:
+        check(phases and phases[-1].get('stage')=='corporate-action-normalization'
+              and phases[-1].get('event')=='started','source-only native failure is unproven')
+    else:
+        check(phases and phases[-1].get('stage')=='live-acquisition' and phases[-1].get('event')=='failed'
+              and any(p.get('stage')=='corporate-action-normalization' and p.get('event')=='finished' for p in phases),
+              'reviewed 8303 failure stage differs')
     check(not any(p.get('stage') in ['source-cache-write','cache-read-and-validation','source-quality'] for p in phases),
           'cache or pipeline may already have advanced')
     entries=prior.get('acquisitionEvidence',[]);attempt=int(stem.split('-')[1])
@@ -100,19 +111,26 @@ def inspect_source_evidence(repo,runtime,prior,date,source_sha):
     archive=inside(folder,selected[0]['directory']);check(archive==folder/f'acquisition-{attempt}','unexpected archive location')
     manifest_path=inside(archive,archive/'manifest.json');manifest=read(manifest_path)
     context=manifest.get('context',{})
-    check(manifest.get('identity')=='CLOUD_ACQUISITION_V1' and manifest.get('status')=='acquiring'
+    check(manifest.get('identity')=='CLOUD_ACQUISITION_V1' and manifest.get('status')==('acquiring' if native else 'failed')
           and context.get('date')==date and context.get('previousSourceSha256')==source_sha,
           'acquisition date/status/previous source changed')
     check(isinstance(context.get('tickers'),list) and context['tickers'] and len(context['tickers'])==len(set(context['tickers']))
           and isinstance(context.get('period'),str),'universe/period missing')
+    if reviewed:
+        check(context['period']=='5y' and '8303.T' in context['tickers']
+              and manifest.get('error')=='CorporateActionError: '+REVIEWED_8303_ERROR,
+              'reviewed 8303 acquisition reason or universe differs')
     source=repo/'.cache/weak_early_beta/tse_daily.csv';quality=read(source.with_suffix('.source-quality.json'))
     check(quality.get('identity')=='CLOUD_SOURCE_QUALITY_V1' and quality.get('daily_sha256')==source_sha
           and sha(source)==source_sha,'prior cache/quality changed')
-    inventory=[];count=manifest.get('requests')
+    inventory=[];count=manifest.get('requests');reviewed_request_seen=False
     check(isinstance(count,int) and 0<count<=1000,'bounded retained request count required')
     for sequence in range(1,count+1):
         receipts=list(archive.glob(f'{sequence:05d}-*.json'));check(len(receipts)==1,'missing or ambiguous receipt')
         receipt=inside(archive,receipts[0]);saved=read(receipt);request=saved.get('request')
+        if isinstance(request,dict) and (request.get('ticker')=='8303.T'
+                or '8303.T' in request.get('tickers',[])):
+            reviewed_request_seen=True
         key=hashlib.sha256(json.dumps(request,sort_keys=True).encode()).hexdigest()[:20]
         check(receipt.stem==f'{sequence:05d}-{key}','request identity changed')
         packet_sha=None
@@ -120,6 +138,7 @@ def inspect_source_evidence(repo,runtime,prior,date,source_sha):
             packet=inside(archive,receipt.with_suffix('.pkl'));check(packet.is_file(),'packet is missing');packet_sha=sha(packet)
             check(packet_sha==saved.get('sha256'),'packet hash changed')
         inventory.append({'receipt':receipt.name,'receiptSha256':sha(receipt),'packetSha256':packet_sha})
+    check(not reviewed or reviewed_request_seen,'reviewed 8303 response is absent')
     private=repo/'.cache/weak_early_beta/new-a-private';db=private/'daily-live.sqlite'
     if db.exists():
         with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True)) as connection:
@@ -145,7 +164,8 @@ def inspect_source_evidence(repo,runtime,prior,date,source_sha):
     # A normal source-stage crash cannot have created target-day bundle/outbox.
     runs=private/'runs'
     if runs.exists():check(not any(date in p.name for p in runs.iterdir()),'target-day artifact exists')
-    return {'schema':'CLOUD_NATIVE_SOURCE_REPLAY_V1','date':date,'original_run_id':prior['startedAt'],
+    return {'schema':'CLOUD_NATIVE_SOURCE_REPLAY_V1' if native else 'CLOUD_REVIEWED_SOURCE_REPLAY_V1',
+            'date':date,'original_run_id':prior['startedAt'],
             'directory':str(archive),'previous_source_sha256':source_sha,'requests':count,
             'manifest_sha256':sha(manifest_path),'child_receipt_sha256':sha(child_file),
             'stderr_sha256':sha(folder/(stem+'.stderr')),

@@ -122,6 +122,19 @@ class AppendSourceTests(unittest.TestCase):
         pd.testing.assert_frame_equal(result.iloc[:2][list(ACTUAL_COLUMNS)],self.old[list(ACTUAL_COLUMNS)])
         self.assertEqual(result.iloc[-1].actual_close,105)
 
+    def test_frozen_missing_symbol_and_new_day_share_one_roundtrip_date_format(self):
+        from io import StringIO
+        old = pd.concat([self.old,self.old.assign(symbol="5678")],ignore_index=True)
+        old["basis_asof"] = pd.to_datetime(old["basis_asof"]).dt.strftime("%Y-%m-%d")
+        old.attrs["source_sha256"] = "a" * 64
+        result = append_session(old,self.raw,"2026-11-30")
+        self.assertTrue(pd.api.types.is_datetime64_dtype(result.basis_asof))
+        buffer=StringIO();result.to_csv(buffer,index=False,date_format="%Y-%m-%d");buffer.seek(0)
+        restored=normalize_daily(pd.read_csv(buffer,parse_dates=["date"],dtype={"symbol":str}))
+        self.assertEqual(set(restored.basis_asof),{pd.Timestamp("2026-11-27"),pd.Timestamp("2026-11-30")})
+        pd.testing.assert_frame_equal(restored.loc[restored.date.lt(pd.Timestamp("2026-11-30")),list(ACTUAL_COLUMNS)].reset_index(drop=True),
+                                      old[list(ACTUAL_COLUMNS)],check_dtype=False)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,13 @@ from ..corporate_actions import (
 )
 
 
+def canonicalize_append_basis(frame):
+    """Use one date dtype when frozen and new symbol vintages share a CSV."""
+    result = frame.copy(deep=False)
+    result["basis_asof"] = _dates(pd.to_datetime(frame["basis_asof"], format="mixed", errors="raise"))
+    return result
+
+
 def append_session(previous, incoming, target, *, archive=None):
     target = _dates([target])[0]
     if previous is None or previous.empty:
@@ -141,7 +148,7 @@ def append_session(previous, incoming, target, *, archive=None):
         output.append(today)
         added += 1
         seeds.append(symbol)
-    result = pd.concat(output, ignore_index=True)
+    result = canonicalize_append_basis(pd.concat(output, ignore_index=True))
     result.attrs["source_revision_receipt"] = {
         "identity": "CLOUD_APPEND_ONLY_SOURCE_V1", "targetSession": str(target.date()),
         "previousSourceSha256": previous.attrs["source_sha256"],

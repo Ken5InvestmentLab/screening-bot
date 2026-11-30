@@ -761,19 +761,26 @@ _APPEND_FUNDAMENTAL_RECOVERY_PRODUCT_PATHS = _APPEND_FUNDAMENTAL_RECOVERY_ADDITI
 _APPEND_FUNDAMENTAL_RECOVERY_PRODUCT_SHA256 = "ed42358030ccebd414476f067793f70ac4b516202686201f8a6b2b1aba5567cc"
 
 _CAPITAL_CUTOFF_BASELINE = "86e8ccc13ad753895e7ed00e73a1a514a2b45d47"
+_CAPITAL_CUTOFF_ADDITIONS = frozenset({
+    "scripts/windows/cloud-premium-references/browser-source-readback.mjs",
+})
 _CAPITAL_CUTOFF_PRODUCT_PATHS = frozenset({
     "scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs",
     "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
     "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+    "scripts/windows/cloud-premium-references/browser-source-readback.mjs",
+    "scripts/windows/cloud-premium-references/verified-untimed-disclosures.json",
+    "scripts/windows/new-a-completed-fundamental-recovery.mjs",
+    "scripts/windows/test-new-a-completed-fundamental-recovery.mjs",
     "scripts/windows/new-a-fundamental-stage.mjs",
     "scripts/windows/test-new-a-fundamental-stage.mjs",
 })
-_CAPITAL_CUTOFF_PRODUCT_SHA256 = "27c7ce599ca299c51bb3f0a1d3bff0b6279f5b453dc27313deb2ada13a7f83f8"
+_CAPITAL_CUTOFF_PRODUCT_SHA256 = '2f8ee53404e4ab24baa501ea688b6989b14cd0018b13cce772b3938a83ff2a9d'
 
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _CAPITAL_CUTOFF_BASELINE:
-        paths = _successor_paths(repo, baseline, candidate)
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_CAPITAL_CUTOFF_ADDITIONS)
         if paths != _CAPITAL_CUTOFF_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
             raise ValueError("Capital cutoff successor differs from the exact reviewed source scope")
         if _CAPITAL_CUTOFF_PRODUCT_SHA256 is None:

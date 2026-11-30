@@ -782,7 +782,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.write(review.CONFIG, config)
         paths = review._CAPITAL_CUTOFF_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
         self.write("weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html", b"unchanged help")
-        for name in sorted(paths):
+        for name in sorted(paths - review._CAPITAL_CUTOFF_ADDITIONS):
             self.write(name, b"prior " + name.encode())
         baseline = self.commit("Approved append-analysis source")
         for name in sorted(paths):
@@ -807,6 +807,11 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Capital cutoff successor differs from the reviewed bytes"):
                     review.review_member_release_source(self.repo, baseline, self.commit("Changed worker bytes"))
                 self.write(name, review.git(self.repo, "show", f"{candidate}:{name}"))
+                helper = "scripts/windows/cloud-premium-references/browser-source-readback.mjs"
+                self.write(helper, b"unreviewed browser transport bypass")
+                with self.assertRaisesRegex(ValueError, "Capital cutoff successor differs from the reviewed bytes"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Changed browser proof verification"))
+                self.write(helper, review.git(self.repo, "show", f"{candidate}:{helper}"))
                 self.write(review.CONFIG, config.replace(b'"tiered"', b'"role_only"'))
                 with self.assertRaisesRegex(ValueError, "approved Worker configuration"):
                     review.review_member_release_source(self.repo, baseline, self.commit("Changed audience"))

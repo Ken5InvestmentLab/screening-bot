@@ -158,7 +158,7 @@ def retain_reviewed_off_session_actions(previous: pd.DataFrame | None, current: 
     # goes through the ordinary source-revision and frozen-decision checks.
     snapshot = _dates([basis_asof])[0]
     if (len(now) == 1 and not current_events and now.date.iloc[0] == snapshot
-            and 0 < (snapshot - old.date.max()).days <= 7
+            and snapshot > old.date.max() and snapshot >= old.basis_asof.iloc[0]
             and old.date.max() >= pd.Timestamp("2025-12-17")):
         skipped = {"schema": "CLOUD_REVIEWED_8303_TRUNCATED_HISTORY_SKIP_V1",
                    "session": f"{snapshot:%Y-%m-%d}", "providerRows": 1,

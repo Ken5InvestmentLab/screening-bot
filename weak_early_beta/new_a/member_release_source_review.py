@@ -720,7 +720,7 @@ _FREE_HISTORY_PARITY_PRODUCT_PATHS = frozenset({
     'weak-early-beta-gate/src/new-a-role-facade.ts',
     'weak_early_beta/new_a/member_reference_publication.py',
 })
-_FREE_HISTORY_PARITY_PRODUCT_SHA256 = "acef63571b62b852c9f81b65c7b93e725c36a9b5934ad557803c27fc932688b6"
+_FREE_HISTORY_PARITY_PRODUCT_SHA256 = "bc48f7dc3e25a8f651402cc3e247a43f6b79a8a4130ded1d88a939d34c30f1f9"
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _FREE_HISTORY_PARITY_BASELINE:

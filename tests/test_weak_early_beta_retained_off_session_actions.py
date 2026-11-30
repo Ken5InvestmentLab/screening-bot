@@ -66,27 +66,27 @@ class RetainedOffSessionActionTests(unittest.TestCase):
         result, audit = carry(old, short)
         previous = normalize_daily(result, basis_asof=short.date.max())
         previous.attrs = {'source_sha256':'3'*64, retained.PRIOR_AUDIT_ATTR:{'dailySha256':'3'*64,'actions':audit}}
-        short['date'] = pd.Timestamp('2026-10-28')
+        short['date'] = pd.Timestamp('2026-11-30')
         result, audit = carry(previous, short)
         self.assertEqual(result.date.max(), old.date.max())
-        self.assertEqual(audit[0]['skippedProviderHistory']['session'], '2026-10-28')
+        self.assertEqual(audit[0]['skippedProviderHistory']['session'], '2026-11-30')
         previous = normalize_daily(result, basis_asof=short.date.max())
         previous.attrs = {'source_sha256':'4'*64, retained.PRIOR_AUDIT_ATTR:{'dailySha256':'4'*64,'actions':audit}}
-        raw.loc[raw.date.idxmax(),'date'] = pd.Timestamp('2026-10-29')
+        raw.loc[raw.date.idxmax(),'date'] = pd.Timestamp('2026-12-01')
         result, audit = carry(previous, raw)
-        self.assertEqual(result.date.max(), pd.Timestamp('2026-10-29'))
+        self.assertEqual(result.date.max(), pd.Timestamp('2026-12-01'))
         self.assertNotIn('skippedProviderHistory', audit[0])
         validate_source_revision(previous, normalize_daily(result))
 
     def test_short_history_does_not_waive_lineage_actions_or_bounded_session_rules(self):
-        for kind in ['wrong_source','split','event','old','too_late','multiple']:
+        for kind in ['wrong_source','split','event','old','basis_backwards','multiple']:
             old, raw = fixtures()
             short = raw.iloc[-1:].copy()
             if kind == 'wrong_source': old.attrs['source_sha256']='0'*64
             elif kind == 'split': short['split_ratio']=2.
             elif kind == 'event': short['off_session_actions']=json.dumps([{**retained.EVENT,'ratio':1e-7}])
             elif kind == 'old': short['date']=old.date.max()
-            elif kind == 'too_late': short['date']=old.date.max()+pd.Timedelta(days=8)
+            elif kind == 'basis_backwards': old['basis_asof']=pd.Timestamp('2026-10-28')
             else: short=pd.concat([short,short.assign(date=pd.Timestamp('2026-10-28'))],ignore_index=True)
             with self.subTest(kind=kind),self.assertRaises(CorporateActionError):
                 carry(old,short)

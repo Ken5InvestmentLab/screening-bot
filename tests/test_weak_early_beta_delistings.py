@@ -207,6 +207,15 @@ class DelistingTests(unittest.TestCase):
         self.assertEqual(receipt['retained_rows'], 1)
         self.assertEqual(combined.date.min(), current.date.min())
 
+    def test_append_only_preserves_all_prior_delisted_rows_outside_provider_window(self):
+        previous, current = self.prices(), self.prices('9999')
+        previous.loc[0, 'date'] = pd.Timestamp('2020-10-07')
+        current.loc[0, 'date'] = pd.Timestamp('2021-10-07')
+        combined, receipt = preserve_delisted_history(previous, current, self.restrictions(),
+            '2026-10-09', 'a' * 64, preserve_full_window=True)
+        pd.testing.assert_frame_equal(combined[combined.symbol.eq('7183')].reset_index(drop=True), previous)
+        self.assertEqual(receipt['retained_rows'], len(previous))
+
     def test_same_code_relisting_releases_only_on_actual_listing_day(self):
         for as_of, should_exclude in [('2025-12-16', True), ('2025-12-17', False), ('2026-10-09', False)]:
             pages = self.responses()

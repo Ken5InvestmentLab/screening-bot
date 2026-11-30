@@ -26,7 +26,7 @@ def execute_packet(root,packet,*,files=None,manifest=None,company_names=None,set
   restrictions={symbol:list(values) for symbol,values in packet.get('restrictions',{}).items()}
   for rule in forced_exits:restrictions.setdefault(rule['symbol'],[]).append({'start':rule['confirmed_on'],'end':None,'reason':'VERIFIED_RESTRICTED'})
   packet={**packet,'restrictions':restrictions}
-  result=pipeline.run(as_of=as_of,observed_at=packet['observed_at'],calendar=calendar,rows_by_day=packet['rows_by_day'],source_hash=source_hash,quality_verified=True,universe=packet['universe'],restrictions=packet.get('restrictions'),dry_run=dry,resume_held=packet.get('resume_held',False),predecessor_source_hash=packet.get('predecessor_source_hash'),recovery_reference=packet.get('delayed_recovery'),freeze_missing_quotes=settlement_source is not None)
+  result=pipeline.run(as_of=as_of,observed_at=packet['observed_at'],calendar=calendar,rows_by_day=packet['rows_by_day'],source_hash=source_hash,quality_verified=True,universe=packet['universe'],restrictions=packet.get('restrictions'),dry_run=dry,resume_held=packet.get('resume_held',False),predecessor_source_hash=packet.get('predecessor_source_hash'),recovery_reference=packet.get('delayed_recovery'),freeze_missing_quotes=settlement_source is not None,target_session_only=packet.get('target_session_only',False))
   result['source_revision_pending']=packet['source_revision_pending'];daily={**result,'events':[e for e in pipeline.all_events() if e['session']==as_of]};daily['new_live_signals']=sum(e.get('is_new_live_signal') is True for e in daily['events']);snapshot=build_snapshot(daily,allow_live=not dry,repo=root.parents[2]);snapshot['monitor_state']=pipeline.export_current();snapshot['payload_sha256']=digest({k:v for k,v in snapshot.items() if k!='payload_sha256'})
   target=root/'runs'/as_of/source_hash/('dry' if dry else 'live');target.mkdir(parents=True,exist_ok=True)
   snapshot_file=target/'snapshot.json'
@@ -69,6 +69,7 @@ def command_daily(args,*,source_provider=None,root=None):
   missing_quote_days=pipeline.missing_quote_days() if not recovery_reference else ()
  finally:pipeline.close()
  packet=prepare_packet(source,seed,calendar,heads,as_of=as_of,observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),dry_run=isolated,missing_quote_days=missing_quote_days);packet['activation_verified']=not isolated
+ packet['target_session_only']=source.get('source_revision',{}).get('identity')=='CLOUD_APPEND_ONLY_SOURCE_V1'
  if recovery_reference:packet['delayed_recovery']=recovery_reference
  predecessor=getattr(args,'new_a_resume_held_from_source',None)
  if predecessor:packet.update(resume_held=True,predecessor_source_hash=predecessor)

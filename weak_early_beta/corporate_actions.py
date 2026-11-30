@@ -914,6 +914,7 @@ def fetch_daily(
     *,
     previous: pd.DataFrame | None = None,
     archive: AcquisitionArchive | None = None,
+    append_session: str | None = None,
 ) -> pd.DataFrame:
     """Fetch Cloud daily bars with actions, without changing legacy research IO."""
     import yfinance as yf
@@ -975,6 +976,17 @@ def fetch_daily(
             detached_events = []
             for position in np.flatnonzero((no_prices & source["stock_splits"].fillna(0).ne(0)).to_numpy()):
                 detached_events.append({"effective_date": f"{dates[position]:%Y-%m-%d}", "ratio": float(source.iloc[position]["stock_splits"]), "source": ACTION_SOURCE})
+            if append_session is not None:
+                # Historical numeric values will not be adopted. Retain their
+                # coverage start and every action, plus today's quote, without
+                # assembling a second multi-million-row replacement corpus.
+                keep = dates == _dates([append_session])[0]
+                priced_positions = np.flatnonzero(~no_prices.to_numpy())
+                if len(priced_positions):
+                    keep[priced_positions[0]] = True
+                keep |= source["stock_splits"].fillna(0).ne(0).to_numpy()
+                source = source.loc[keep]
+                no_prices = no_prices.loc[source.index]
             source = source.loc[~no_prices, [*required, "provider_repaired"]].copy()
             if source.empty:
                 if detached_events:
@@ -989,6 +1001,9 @@ def fetch_daily(
             rows.append(source.reset_index(drop=True))
     if not rows:
         raise CorporateActionError("Yahoo returned no split-aware daily rows")
+    if append_session is not None:
+        from .new_a.append_source import append_session as append_observed_session
+        return append_observed_session(previous, pd.concat(rows, ignore_index=True), append_session, archive=archive)
     from .reviewed_off_session_actions import retain_reviewed_off_session_actions
 
     raw, retained_actions = retain_reviewed_off_session_actions(

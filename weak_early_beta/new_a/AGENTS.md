@@ -59,6 +59,15 @@
 
 ## Accepted source vintages and restriction exits
 
+- Ordinary live acquisition appends only the target session to the verified
+  previous CSV/quality vintage. Ignore later vendor numeric restatements of
+  older sessions; never backfill a skipped decision or replay historical trades.
+  Declared new splits/consolidations are the exception: adjust continuous feature
+  prices/volume and share factors together, preserve exact historical actual
+  OHLCV and completed economics, and retain the action evidence. Unknown action
+  continuity stays unjudged. New securities begin with today's row only.
+  Verify `python -B -m unittest tests.test_new_a_append_source tests.test_weak_early_beta_trade_basis`.
+
 - Evening entry plans use the same canonical intents, shared account, priority and admission checks as the virtual-holding replay, without reading the unknown next-session price. State selected entries as conditional plans and show capacity/duplicate/price restrictions explicitly. Keep each staged plan immutable on delivery retry. Target-day rejected orders appear on cards with their actual status reason; never infer a rejection from an absent holding. Preserve the existing decision order: next-session exits do not free new-entry slots that morning.
 
 - A reviewed source baseline may advance only the explicitly accepted, inactive symbol heads. Preserve prior events, quotes, run receipts and missing-session decisions; never replay a quarantine gap. Apply the metadata override only in New A, retain its exact private baseline bytes, and record each later source comparison. A new revision or unknown quality issue remains blocked.

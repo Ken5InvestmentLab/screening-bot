@@ -273,7 +273,15 @@ def acquire_and_validate(args):
                               "event": "replay" if retained else "retaining", "directory": str(archive.directory)}),
                   file=sys.stderr, flush=True)
             try:
-                raw = fetch_daily(universe, args.period, previous=previous, archive=archive)
+                # Fixed historical recovery retains its original source contract.
+                # Ordinary live days freeze accepted history and add only today.
+                if finite:
+                    raw = fetch_daily(universe, args.period, previous=previous, archive=archive)
+                else:
+                    if previous is None or not matching_quality:
+                        raise ValueError("append-only live acquisition requires matching previous CSV/quality")
+                    raw = fetch_daily(universe, args.period, previous=previous, archive=archive,
+                                      append_session=tradability_date)
             except BaseException as error:
                 archive.mark("failed", error=f"{type(error).__name__}: {error}")
                 raise
@@ -281,9 +289,21 @@ def acquire_and_validate(args):
                 raise ValueError("retained source replay did not consume every original request")
             archive.mark("source_validated")
             source_revision = raw.attrs.get("source_revision_receipt", {})
+            if source_revision.get("identity") == "CLOUD_APPEND_ONLY_SOURCE_V1":
+                # Keep authentic prior evidence for untouched quarantines and
+                # reviewed restorations; do not reissue or relax those audits.
+                prior_revision = json.loads(quality_path.read_text(encoding="utf-8")).get("source_revision", {})
+                source_revision = {**prior_revision, **source_revision}
+                from ..jpx_holds import audit as audit_jpx_holds
+                source_revision["jpxHolds"] = audit_jpx_holds(raw)
+                # The merger retained the old delisted rows too. The established
+                # delisting validator appends those exact rows separately and
+                # must never mistake them for current vendor observations.
+                raw = raw.loc[~raw["symbol"].isin(delisted_codes)].copy()
             raw, acquisition_exclusions = preserve_delisted_history(
                 previous, raw, restrictions, tradability_date,
                 previous_source_sha256=previous.attrs["source_sha256"] if previous is not None else None,
+                **({"preserve_full_window": True} if source_revision.get("identity") == "CLOUD_APPEND_ONLY_SOURCE_V1" else {}),
             )
             acquisition_exclusions["excluded_universe_symbols"] = sorted(excluded_universe["code"].astype(str).tolist())
             del previous

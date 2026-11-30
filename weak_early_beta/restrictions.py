@@ -341,6 +341,7 @@ def exclude_delisted_universe(
 def preserve_delisted_history(
     previous: pd.DataFrame | None, current: pd.DataFrame,
     restrictions: list[dict[str, str]], as_of: Any, previous_source_sha256: str,
+    *, preserve_full_window: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Retain verified historical units without treating old quotes as fresh data.
 
@@ -369,7 +370,7 @@ def preserve_delisted_history(
     retained = previous[mask].copy()
     retained["basis_asof"] = pd.to_datetime(retained["basis_asof"], errors="raise")
     current_start = pd.to_datetime(current["date"], errors="raise").min()
-    if pd.notna(current_start):
+    if pd.notna(current_start) and not preserve_full_window:
         within_window = pd.to_datetime(retained["date"], errors="raise").ge(current_start)
         receipt["outside_current_window_rows"] = int((~within_window).sum())
         receipt["current_window_start"] = f"{current_start:%Y-%m-%d}"

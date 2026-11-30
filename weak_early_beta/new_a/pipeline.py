@@ -50,7 +50,7 @@ class Pipeline:
  def missing_quote_days(self):
   """Confirmed missing sessions, including holds from before the skip policy."""
   return set(self.db.execute("SELECT symbol,day FROM missing_quote_days UNION SELECT symbol,day FROM held WHERE reason='MISSING_SOURCE'"))
- def run(self,*,as_of,observed_at,calendar,rows_by_day,source_hash,quality_verified,universe,restrictions=None,dry_run=True,resume_held=False,predecessor_source_hash=None,recovery_reference=None,freeze_missing_quotes=False):
+ def run(self,*,as_of,observed_at,calendar,rows_by_day,source_hash,quality_verified,universe,restrictions=None,dry_run=True,resume_held=False,predecessor_source_hash=None,recovery_reference=None,freeze_missing_quotes=False,target_session_only=False):
   if quality_verified is not True or not re.fullmatch('[a-f0-9]{64}',source_hash):raise ValueError('verified source receipt required')
   if calendar!=sorted(set(calendar)) or as_of not in calendar:raise ValueError('verified market calendar required')
   obs=datetime.datetime.fromisoformat(observed_at.replace('Z','+00:00'));jst=datetime.timezone(datetime.timedelta(hours=9))
@@ -96,6 +96,10 @@ class Pipeline:
      if p.get('reference_exit_date') is None and p['reference_exit_index']<len(calendar):p['reference_exit_date']=calendar[p['reference_exit_index']]
     for idx in range(state['cursor']+1,calendar.index(as_of)+1):
      day=calendar[idx];r=rows_by_day.get(day,{}).get(sym)
+     if target_session_only and day<as_of:
+      # An old unobserved gap is not permission to replay past decisions.
+      # Preserve the head and omit this uncertain security from today's judgment.
+      holds[sym]={'day':as_of,'reason':'UNOBSERVED_PRIOR_SESSION'};break
      rules=restrictions.get(sym,[])
      if isinstance(rules,str):rules=[{'start':rules,'reason':'VERIFIED_DELISTED'}]
      restricted=next((v for v in rules if day>=v['start'] and (not v.get('end') or day<v['end'])),None)

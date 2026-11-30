@@ -45,12 +45,13 @@ MEMBER_READY_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLISHED_GENERATION_SUCCESSOR_SOURCE
 FUNDAMENTAL_BATCH_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_BATCH_SUCCESSOR_SOURCE_REVIEW_V1"
 FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_CONTINUATION_SUCCESSOR_SOURCE_REVIEW_V1"
 FREE_HISTORY_PARITY_REVIEW_SCHEMA = "NEW_A_MEMBER_FREE_HISTORY_PARITY_SUCCESSOR_SOURCE_REVIEW_V1"
+APPEND_SOURCE_REVIEW_SCHEMA = "NEW_A_MEMBER_APPEND_SOURCE_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
-    FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA, FREE_HISTORY_PARITY_REVIEW_SCHEMA,
+    FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA, FREE_HISTORY_PARITY_REVIEW_SCHEMA, APPEND_SOURCE_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -721,9 +722,26 @@ _FREE_HISTORY_PARITY_PRODUCT_PATHS = frozenset({
     'weak_early_beta/new_a/member_reference_publication.py',
 })
 _FREE_HISTORY_PARITY_PRODUCT_SHA256 = "bc48f7dc3e25a8f651402cc3e247a43f6b79a8a4130ded1d88a939d34c30f1f9"
+_APPEND_SOURCE_BASELINE = "19425cf6f97ec9844461a1ddc280fd00597112c1"
+_APPEND_SOURCE_ADDITIONS = frozenset({"weak_early_beta/new_a/append_source.py", "tests/test_new_a_append_source.py"})
+_APPEND_SOURCE_PRODUCT_PATHS = _APPEND_SOURCE_ADDITIONS | frozenset({
+    "weak_early_beta/new_a/source.py", "weak_early_beta/corporate_actions.py",
+    "weak_early_beta/restrictions.py", "weak_early_beta/new_a/AGENTS.md",
+    "tests/test_weak_early_beta_delistings.py",
+    "weak_early_beta/new_a/pipeline.py", "weak_early_beta/new_a/run.py",
+    "tests/test_new_a_connection.py",
+})
+_APPEND_SOURCE_PRODUCT_SHA256 = "0231f6cb610fc3e9f54b7a804a7a8932f5ab65b80c2ec3f7da16aeb76b2cc04a"
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _FREE_HISTORY_PARITY_BASELINE:
+    if baseline == _APPEND_SOURCE_BASELINE:
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_APPEND_SOURCE_ADDITIONS)
+        if paths != _APPEND_SOURCE_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Append source successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _APPEND_SOURCE_PRODUCT_PATHS) != _APPEND_SOURCE_PRODUCT_SHA256:
+            raise ValueError("Append source successor differs from the reviewed bytes")
+        schema = APPEND_SOURCE_REVIEW_SCHEMA
+    elif baseline == _FREE_HISTORY_PARITY_BASELINE:
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=("weak-early-beta-gate/src/new-a-completed-history.ts",))
         if paths != _FREE_HISTORY_PARITY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
             raise ValueError("Free history parity successor differs from the exact reviewed source scope")
@@ -1017,7 +1035,7 @@ def review_member_release_source(repo, baseline, candidate):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
         if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
-                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE}
+                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):
             raise ValueError("Cloud successor requires the existing tiered audience")
         return _member_successor(repo, baseline, candidate)

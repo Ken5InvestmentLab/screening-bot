@@ -393,6 +393,7 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(member.MEMBER_SUCCESSORS[member.HELP_LABEL_REVIEW_SCHEMA],member.FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA)
 
         self.assertEqual(member.MEMBER_SUCCESSORS[member.FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA],member.FREE_HISTORY_PARITY_REVIEW_SCHEMA)
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.FREE_HISTORY_PARITY_REVIEW_SCHEMA],member.APPEND_SOURCE_REVIEW_SCHEMA)
         schema = FUNDAMENTAL_POPUP_REVIEW_SCHEMA
         self.assertEqual(member.MEMBER_SUCCESSORS[JOURNAL_REVIEW_SCHEMA], schema)
         previous = dict(self.deployment, source_commit=self.old_source,

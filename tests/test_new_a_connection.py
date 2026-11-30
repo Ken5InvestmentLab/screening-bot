@@ -31,6 +31,17 @@ class DailyResume(unittest.TestCase):
   self.run_day();healthy=monitor.encode(self.p.read('1111'));self.rows[self.day]['2222']=bar(True);self.rows[self.day]['1111']['volume']+=1
   with self.assertRaisesRegex(ValueError,'committed input'):self.run_day(source_hash='b'*64,resume_held=True,predecessor_source_hash='a'*64)
   self.assertEqual(monitor.encode(self.p.read('1111')),healthy);self.assertEqual(self.p.read('2222')['cursor'],78)
+ def test_append_only_day_does_not_replay_any_older_unobserved_session(self):
+  old=self.p.read('2222');old['cursor']=77
+  self.p.db.execute('UPDATE symbol_heads SET state_json=?,state_hash=? WHERE symbol=?',(monitor.encode(old),monitor.digest(old),'2222'));self.p.db.commit()
+  self.rows[self.cal[-2]]['2222']=bar(True);self.rows[self.day]['2222']=bar(True)
+  result=self.run_day(target_session_only=True,freeze_missing_quotes=True)
+  self.assertEqual(result['processed_symbol_sessions'],1)
+  self.assertEqual(result['held']['2222']['reason'],'UNOBSERVED_PRIOR_SESSION')
+  self.assertEqual(self.p.read('2222')['cursor'],77)
+  self.assertEqual(self.p.db.execute('SELECT count(*) FROM symbol_days WHERE day<?',(self.day,)).fetchone()[0],0)
+  self.assertEqual(self.p.db.execute('SELECT count(*) FROM missing_quote_days WHERE day<?',(self.day,)).fetchone()[0],0)
+  self.assertTrue(all(e['session']==self.day for e in self.p.all_events()))
  def test_held_resume_keeps_existing_watch_age_and_pending_holding_indices(self):
   seed=copy.deepcopy(self.seed);episode=dict(symbol='1111',candidate_date=self.cal[70],episode_id=2,support=100.,resistance=110.,priority_score=20000000.,detection_count=1)
   seed['active']['1111']=copy.deepcopy(episode);seed['watches']['1111|2']={'episode':copy.deepcopy(episode),'start_index':70}

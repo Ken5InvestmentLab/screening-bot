@@ -53,6 +53,28 @@ def archive_path(runtime, started):
     return Path(runtime) / ("daily-" + started.replace(":", "-").replace(".", "-")) / "result.json"
 
 
+def retained_claim_profile(snapshot, presentation, claim):
+    """Regenerate one of the two exact recorded claim formats, without editing it.
+
+    Before 65ec8d382cc2b200a18a81d2f70130fa277f4b18, make_claim included
+    capital/long-material version1 at both levels and no workflow rule. Those
+    alert fields also participate in the original claimId. Compare canonical
+    JSON hashes, not Python numeric equality (True/1.0 are not version1).
+    """
+    check(isinstance(claim, dict), "retained claim must be an object")
+    current = make_claim(snapshot, presentation, claim.get("analysisStartedAt"))
+    if digest(claim) == digest(current):
+        return "premium-legacy-1fa6d89"
+    alerts = [{**alert, "capitalRiskReviewVersion": 1, "longTermMaterialReviewVersion": 1}
+              for alert in current["alerts"]]
+    legacy = {**current, "alerts": alerts, "capitalRiskReviewVersion": 1,
+              "longTermMaterialReviewVersion": 1,
+              "rules": {"destination": "html", "model": "gpt-6.1-sol", "reasoningEffort": "xhigh"},
+              "claimId": digest([snapshot["payload_sha256"], current["analysisStartedAt"], alerts])}
+    check(digest(claim) == digest(legacy), "retained claim differs from both exact recorded profiles")
+    return "capital-long-material-v1"
+
+
 def context(repo, claim_path):
     """Bind an existing claim to its actual immutable original snapshot/bundle."""
     repo = Path(repo).resolve()
@@ -76,8 +98,8 @@ def context(repo, claim_path):
     check(manifest["as_of"] == day and manifest["daily_snapshot_sha256"] == snapshot["payload_sha256"],
           "retained base bundle differs")
     rows = _rows(base, manifest)
+    retained_claim_profile(snapshot, rows, claim)
     check(type(claim.get("claimedCount")) is int and claim["claimedCount"] > 0
-          and claim == make_claim(snapshot, rows, claim.get("analysisStartedAt"))
           and instant(claim["analysisStartedAt"]) <= dt.datetime.now(dt.timezone.utc),
           "retained claim, count or original cutoff differs")
     evidence_files = {str(file): file_sha(file) for file in
@@ -230,8 +252,7 @@ def coverage(repo, *, persist=False):
         claim = owned(claim_file) if claim_file.exists() else None
         if claim is not None:
             original_manifest, _ = _manifest(snapshot_file.parent / "bundle")
-            check(claim == make_claim(snapshot, _rows(snapshot_file.parent / "bundle", original_manifest),
-                                     claim.get("analysisStartedAt")), "coverage retained claim differs")
+            retained_claim_profile(snapshot, _rows(snapshot_file.parent / "bundle", original_manifest), claim)
         if not snapshot["new_live_signals"]:
             if claim is not None:
                 check(claim["claimedCount"] == 0, "zero snapshot conflicts with a nonzero claim")

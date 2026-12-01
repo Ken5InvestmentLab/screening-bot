@@ -354,6 +354,96 @@ class RetainedBacklogTests(unittest.TestCase):
             backlog.finish(self.repo, self.runtime, prepared["leaseSha256"], file_sha(file))
         self.assertEqual(file_sha(receipt), conflict)
 
+    def legacy_v1(self, current=None):
+        """Synthetic pre-65ec8d3 wire format; original claims are never migrated."""
+        value = copy.deepcopy(current if current is not None else self.claim)
+        value.update(capitalRiskReviewVersion=1, longTermMaterialReviewVersion=1)
+        for alert in value["alerts"]:
+            alert.update(capitalRiskReviewVersion=1, longTermMaterialReviewVersion=1)
+        value["rules"] = {"destination": "html", "model": "gpt-6.1-sol", "reasoningEffort": "xhigh"}
+        value["claimId"] = digest([value["snapshotSha256"], value["analysisStartedAt"], value["alerts"]])
+        return value
+
+    def test_original_legacy_v1_claim_is_recognized_without_changing_any_bytes(self):
+        legacy = self.legacy_v1()
+        self.assertNotEqual(legacy["claimId"], self.claim["claimId"])
+        atomic_write(self.claim_path, legacy)
+        before = self.claim_path.read_bytes()
+        ctx = backlog.context(self.repo, self.claim_path)
+        self.assertEqual(backlog.retained_claim_profile(ctx["snapshot"], ctx["rows"], legacy),
+                         "capital-long-material-v1")
+        self.assertEqual(ctx["claim"], legacy)
+        self.assertEqual(backlog.coverage(self.repo)["items"][0]["status"], "RESEARCH_HELD")
+        self.assertEqual(self.claim_path.read_bytes(), before)
+
+    def test_legacy_profile_does_not_ignore_unknown_fields_rules_versions_or_original_identities(self):
+        ctx = backlog.context(self.repo, self.claim_path)
+        changes = {
+            "top-version2": lambda c: c.update(capitalRiskReviewVersion=2),
+            "top-boolean-version": lambda c: c.update(capitalRiskReviewVersion=True),
+            "top-float-version": lambda c: c.update(longTermMaterialReviewVersion=1.0),
+            "alert-mixed-version": lambda c: c["alerts"][0].update(capitalRiskReviewVersion=2),
+            "alert-boolean-version": lambda c: c["alerts"][0].update(longTermMaterialReviewVersion=True),
+            "alert-float-version": lambda c: c["alerts"][0].update(capitalRiskReviewVersion=1.0),
+            "missing-alert-version": lambda c: c["alerts"][0].pop("capitalRiskReviewVersion"),
+            "hybrid-workflow": lambda c: c["rules"].update(workflow="premium-legacy-1fa6d89"),
+            "different-model": lambda c: c["rules"].update(model="unapproved-model"),
+            "different-effort": lambda c: c["rules"].update(reasoningEffort="high"),
+            "different-destination": lambda c: c["rules"].update(destination="discord"),
+            "extra-top-field": lambda c: c.update(unreviewed=True),
+            "extra-alert-field": lambda c: c["alerts"][0].update(unreviewed=True),
+            "changed-alert-id": lambda c: c["alerts"][0].update(alertId="new-a:" + "e" * 64),
+            "changed-cutoff": lambda c: c["alerts"][0].update(analysisCutoff=self.current_day + "T10:00:00Z"),
+            "changed-source": lambda c: c.update(snapshotSha256="0" * 64),
+            "changed-generated-at": lambda c: c.update(generatedAt=self.current_day + "T10:00:00Z"),
+            "false-zero": lambda c: c.update(claimedCount=0),
+            "float-count": lambda c: c.update(claimedCount=1.0),
+            "boolean-count": lambda c: c.update(claimedCount=True),
+        }
+        for name, change in changes.items():
+            with self.subTest(name=name):
+                candidate = self.legacy_v1()
+                change(candidate)
+                # Even a self-consistent altered legacy ID cannot authorize a
+                # changed profile/alert: regenerate against the original source.
+                candidate["claimId"] = digest([candidate["snapshotSha256"], candidate["analysisStartedAt"], candidate["alerts"]])
+                with self.assertRaises(ValueError):
+                    backlog.retained_claim_profile(ctx["snapshot"], ctx["rows"], candidate)
+        candidate = self.legacy_v1(); candidate["claimId"] = "f" * 64
+        with self.assertRaises(ValueError):
+            backlog.retained_claim_profile(ctx["snapshot"], ctx["rows"], candidate)
+
+    def test_current_profile_and_zero_claim_remain_exact_not_python_numeric_equivalence(self):
+        ctx = backlog.context(self.repo, self.claim_path)
+        self.assertEqual(backlog.retained_claim_profile(ctx["snapshot"], ctx["rows"], self.claim),
+                         "premium-legacy-1fa6d89")
+        wrong = copy.deepcopy(self.claim); wrong["claimedCount"] = 1.0
+        with self.assertRaises(ValueError):
+            backlog.retained_claim_profile(ctx["snapshot"], ctx["rows"], wrong)
+        run = read(self.root / "latest-run.json")
+        snapshot = read(run["snapshot_file"])
+        manifest, _ = backlog._manifest(Path(run["bundle_directory"]))
+        rows = backlog._rows(Path(run["bundle_directory"]), manifest)
+        zero = make_claim(snapshot, rows, self.current_day + "T08:15:00Z")
+        for candidate in (zero, self.legacy_v1(zero)):
+            self.assertEqual(candidate["claimedCount"], 0)
+            backlog.retained_claim_profile(snapshot, rows, candidate)
+            for invalid in (False, 0.0):
+                wrong = copy.deepcopy(candidate); wrong["claimedCount"] = invalid
+                with self.assertRaises(ValueError):
+                    backlog.retained_claim_profile(snapshot, rows, wrong)
+
+    def test_legacy_context_still_rejects_a_changed_original_source_snapshot(self):
+        atomic_write(self.claim_path, self.legacy_v1())
+        file = self.claim_path.parent.parent / "snapshot.json"
+        snapshot = read(file)
+        snapshot["source_sha256"] = "e" * 64
+        snapshot.pop("payload_sha256")
+        snapshot["payload_sha256"] = digest(snapshot)
+        atomic_write(file, snapshot)
+        with self.assertRaises(ValueError):
+            backlog.context(self.repo, self.claim_path)
+
 
 if __name__ == "__main__":
     unittest.main()

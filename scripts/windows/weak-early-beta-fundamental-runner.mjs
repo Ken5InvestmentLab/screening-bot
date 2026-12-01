@@ -20,6 +20,7 @@ export const CLOUD_LEGACY_REPORT_CONTRACT = [
     { role: 'irbank_or_tdnet', checked: true, url: 'https://example.com/disclosures', checkedUrls: ['https://example.com/disclosures'], result: '実際に行った開示一覧と公表日時の照合記録' },
   ] }),
   '各記録のurlは確認したhttps URLとし、disclosuresには採用資料ごとのtitle、publishedAt、url、contentReviewed:trueを保存します。開示リンクのURLはdisclosuresと一致させます。開示がない場合は確認根拠をnoMaterialDisclosureReasonに記録します。',
+  '表示用の「開示リンク」と「Sources」の各リンクは、1件1行の `[資料・ページのタイトル](https://...)` 形式に統一します。見えているタイトル、日付・時刻、URL、件数と順番は変えず、裸URLや「タイトル — URL」の形は出力しません。すでに埋め込み式のリンクとリンクのない注記はそのままにします。',
   'alertId、signalDate、analysisCutoffは不変claimの値と文字列まで一致させ、auditStatusは監査を通過した場合だけpassにしてください。',
 ].join('\n');
 const CLOUD_REPORT_CONTRACT = [CLOUD_LEGACY_REPORT_CONTRACT,

@@ -830,7 +830,7 @@ _FUNDAMENTAL_RELIABILITY_PRODUCT_PATHS = frozenset({
     'weak_early_beta/new_a/AGENTS.md',
     'weak_early_beta/new_a/fundamental_backlog.py',
 })
-_FUNDAMENTAL_RELIABILITY_PRODUCT_SHA256 = None
+_FUNDAMENTAL_RELIABILITY_PRODUCT_SHA256 = 'f25fd8be2cadb8ee101be43a410e33ddf5ce9b0f61b0a68ed04b51a808a0140a'
 
 
 def _member_successor(repo, baseline, candidate):

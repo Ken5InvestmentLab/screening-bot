@@ -7,7 +7,8 @@ type Part = { index: number; bytes: number; sha256: string };
 type Variant = { item: string; bytes: number; sha256: string; parts: Part[] };
 type Index = { schema: string; source: ReadyPointer; variants: Variant[] };
 
-const schema = 'NEW_A_MEMBER_REFERENCE_V3';
+const schema = 'NEW_A_MEMBER_REFERENCE_V4';
+const previousSchema = 'NEW_A_MEMBER_REFERENCE_V3';
 const legacySchema = 'NEW_A_MEMBER_REFERENCE_V2';
 const dataItems = new Set(['data.dashboard', 'data.analytics', ...[
   'defensive', 'medium', 'return_priority',
@@ -183,17 +184,24 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
     let boundIdentity = identity(source) + '\n' + selectedSchema;
     const session = db.withSession('first-primary');
     const select = (bound: string) => session.prepare(`
-      SELECT m.digest, m.json, ready.json AS ready FROM private_projection_manifest m
+      SELECT m.digest, CASE WHEN length(CAST(m.json AS BLOB)) <= ? THEN m.json END AS json,
+      CASE WHEN length(CAST(ready.json AS BLOB)) <= 128 THEN ready.json END AS ready
+      FROM private_projection_manifest m
       JOIN private_projection_part ready ON ready.identity=m.identity AND ready.kind='analytics' AND ready.idx=?
       JOIN private_projection_ready published ON published.singleton=1 AND published.identity=?
-      WHERE m.identity=? AND length(CAST(m.json AS BLOB)) <= ? AND length(CAST(ready.json AS BLOB)) <= 128
-    `).bind(readyIndex, identity(source), bound, maxMarker).first<{ digest: string; json: string; ready: string }>();
+      WHERE m.identity=?
+    `).bind(maxMarker, readyIndex, identity(source), bound).first<{ digest: string; json: string | null; ready: string | null }>();
     let selected = await select(boundIdentity);
-    if (!selected && !completedHistoryRequest(item)) {
-      selectedSchema = legacySchema; boundIdentity = identity(source) + '\n' + selectedSchema;
+    // A namespace without its READY marker is still staging. Once READY exists,
+    // invalid bytes must fail closed instead of selecting an older display.
+    const fallbacks = completedHistoryRequest(item) ? [previousSchema] : [previousSchema, legacySchema];
+    for (const fallback of fallbacks) {
+      if (selected) break;
+      selectedSchema = fallback; boundIdentity = identity(source) + '\n' + selectedSchema;
       selected = await select(boundIdentity);
     }
     if (!selected) return null;
+    valid(typeof selected.json === 'string' && typeof selected.ready === 'string');
     valid(hash.test(selected.digest) && selected.ready === JSON.stringify({ digest: selected.digest }));
     valid(await sha256(encoder.encode(selected.json)) === selected.digest);
     const manifest = JSON.parse(selected.json) as Index;

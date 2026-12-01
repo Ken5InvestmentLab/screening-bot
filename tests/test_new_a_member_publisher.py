@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from weak_early_beta.new_a import member_publication
+from weak_early_beta.new_a import member_publication, member_reference_publication
 from weak_early_beta.new_a.member_reference_publication import DATA_VARIANTS, SCHEMA as REFERENCE_SCHEMA, VARIANTS, READY_INDEX
 from weak_early_beta.new_a.files import atomic_write, file_sha, private_root, read
 from weak_early_beta.new_a.member_publisher import import_member_projection, read_member_marker
@@ -512,6 +512,41 @@ class MemberPublisherTest(unittest.TestCase):
         replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
         self.assertEqual(replay, {**result, "same_generation_replay": True})
 
+    def test_same_owner_v4_reference_is_additive_and_preserves_v3_bytes_and_marker(self):
+        self.ingest()
+        owner_before = self.read_owner()
+        member_before = read_member_marker(self.member)
+        original = {"source": source(4), "variants": {
+            **{item: "<section>old reference</section>" for item in VARIANTS},
+            **{item: "[{},{},{}]" if item == "data.analytics" else "[]" for item in DATA_VARIANTS},
+        }}
+        with patch.object(member_reference_publication, "SCHEMA", "NEW_A_MEMBER_REFERENCE_V3"):
+            member_reference_publication.import_member_reference(self.member, original, source(4), self.read_owner)
+        old_identity = encode(source(4)) + "\nNEW_A_MEMBER_REFERENCE_V3"
+        def retained_v3():
+            return (self.member.query("SELECT * FROM private_projection_manifest WHERE identity=?", (old_identity,)),
+                    self.member.query("SELECT * FROM private_projection_part WHERE identity=? ORDER BY kind,idx", (old_identity,)))
+        old_bytes = retained_v3()
+        updated = copy.deepcopy(original)
+        updated["variants"]["dashboard.return_priority"] = "<section>new assets display</section>"
+        result = member_reference_publication.import_member_reference(self.member, updated, source(4), self.read_owner)
+        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V4")
+        self.assertEqual(result["source"], source(4))
+        self.assertEqual(retained_v3(), old_bytes)
+        self.assertEqual(self.read_owner(), owner_before)
+        self.assertEqual(read_member_marker(self.member), member_before)
+        new_identity = encode(source(4)) + "\n" + REFERENCE_SCHEMA
+        manifest, = self.member.query("SELECT json FROM private_projection_manifest WHERE identity=?", (new_identity,))
+        self.assertEqual(json.loads(manifest["json"])["schema"], REFERENCE_SCHEMA)
+        self.assertEqual(len(self.member.query(
+            "SELECT json FROM private_projection_part WHERE identity=? AND kind='analytics' AND idx=?",
+            (new_identity, READY_INDEX))), 1)
+        changed_again = copy.deepcopy(updated)
+        changed_again["variants"]["dashboard.return_priority"] = "<section>replacement rejected</section>"
+        with self.assertRaisesRegex(ValueError, "manifest readback differs"):
+            member_reference_publication.import_member_reference(self.member, changed_again, source(4), self.read_owner)
+        self.assertEqual(retained_v3(), old_bytes)
+
     def test_publication_rejects_mismatched_owner_revision_or_run_date_before_build(self):
         root, _, observer, builder = self.publication_fixture()
         for name, fields in (
@@ -602,7 +637,7 @@ class CompletedReferencePrivacyTests(unittest.TestCase):
     def test_completed_reference_preserves_original_selector_in_new_immutable_namespace(self):
         validate,value,row=self.fixture()
         manifest,parts=validate(value,source(20))
-        self.assertEqual(json.loads(manifest)["schema"],"NEW_A_MEMBER_REFERENCE_V3")
+        self.assertEqual(json.loads(manifest)["schema"],REFERENCE_SCHEMA)
         self.assertIn("7.2026-11-01.0010","".join(parts))
         self.assertNotIn("PRIVATE_CURRENT_STOCK","".join(parts))
 

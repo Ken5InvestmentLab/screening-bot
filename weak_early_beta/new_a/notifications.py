@@ -8,6 +8,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -179,7 +180,7 @@ def _summary_details(root, snapshot):
     openings = [event for event in same_observation if event["kind"] == "REFERENCE_OPEN"]
     state = snapshot.get("monitor_state", {})
     pending = [row for row in state.get("pending_references", []) if row.get("reference_entry_date") == date]
-    if not (candidates or openings or pending):
+    if not (candidates or openings or pending or eligible(snapshot)):
         return {}
     observed = datetime.datetime.fromisoformat(snapshot["observed_at"])
     day = datetime.date.fromisoformat(date)
@@ -198,10 +199,10 @@ def _summary_details(root, snapshot):
         result = _closing_openings(snapshot, openings, pending, index, calendar[index - 1].isoformat())
         if result is not None:
             details["closing_openings"] = result
+    next_date = calendar[index + 1].isoformat() if index + 1 < len(calendar) else ""
     if candidates:
         if index + 1 >= len(calendar):
             raise ValueError("verified next market session required for entry candidates")
-        next_date = calendar[index + 1].isoformat()
         if any(event.get("reference_entry_date") != next_date
                or not re.fullmatch(r"[0-9A-Z]{4}", event["symbol"]) for event in candidates):
             raise ValueError("entry candidate differs from the verified next market session")
@@ -212,11 +213,16 @@ def _summary_details(root, snapshot):
             "shared_order": _shared_trial_order_rule(),
             "fixed_zero_cost": True,
         }
-        plan = _verified_entry_plan(root, snapshot, next_date)
-        if plan is not None:
+    plan = _verified_entry_plan(root, snapshot, next_date)
+    if plan is not None:
+        if candidates and plan.get("available") is True:
             if {row['symbol'] for row in plan['rows']} != {event['symbol'] for event in candidates}:
                 raise ValueError('entry plan candidates differ from the daily snapshot')
-            details["next_session_entries"]["entry_plan"] = plan
+            details["next_session_entries"]["entry_plan"] = {
+                key: value for key, value in plan.items() if key != "portfolio_assets"
+            }
+        if "portfolio_assets" in plan:
+            details["portfolio_assets"] = _verified_assets(plan["portfolio_assets"], snapshot)
     return details
 
 
@@ -236,9 +242,57 @@ def _verified_entry_plan(root, snapshot, next_date):
             or plan.get('snapshot_sha256') != snapshot['payload_sha256']
             or type(plan.get('available')) is not bool or not isinstance(plan.get('rows'), list)):
         raise ValueError('entry plan generation differs')
-    if plan['available'] is False:
+    if plan['available'] is False and "portfolio_assets" not in plan:
         return None
     return plan
+
+
+def _verified_assets(assets, snapshot):
+    expected = {"schema", "as_of", "snapshot_sha256", "period", "initial_cash_yen", "resolved",
+                "cash_yen", "holdings_value_yen", "total_assets_yen"}
+    if (not isinstance(assets, dict) or set(assets) != expected
+            or assets["schema"] != "NEW_A_PORTFOLIO_ASSETS_V1"
+            or assets["as_of"] != snapshot["as_of"]
+            or assets["snapshot_sha256"] != snapshot["payload_sha256"]
+            or type(assets["resolved"]) is not bool):
+        raise ValueError("portfolio assets differ from the verified live snapshot")
+    period = assets["period"]
+    if period is not None:
+        if (not isinstance(period, list) or len(period) != 2
+                or any(not isinstance(day, str) for day in period)):
+            raise ValueError("invalid portfolio assets period")
+        try:
+            if any(datetime.date.fromisoformat(day).isoformat() != day for day in period) or period[0] > period[1]:
+                raise ValueError("invalid portfolio assets period")
+        except ValueError:
+            raise ValueError("invalid portfolio assets period") from None
+    def amount(value):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    initial = assets["initial_cash_yen"]
+    if initial is not None and (not amount(initial) or initial <= 0):
+        raise ValueError("invalid portfolio initial capital")
+    values = [assets[key] for key in ("cash_yen", "holdings_value_yen", "total_assets_yen")]
+    if assets["resolved"]:
+        if (period is None or period[1] != snapshot["as_of"] or initial is None
+                or not all(amount(value) for value in values)):
+            raise ValueError("portfolio asset totals do not reconcile")
+        tolerance = sys.float_info.epsilon * max(1, *(abs(value) for value in values)) * 2 * 4
+        if abs(values[0] + values[1] - values[2]) > tolerance:
+            raise ValueError("portfolio asset totals do not reconcile")
+    elif any(value is not None for value in values):
+        raise ValueError("unresolved portfolio assets must not contain confirmed amounts")
+    return assets
+
+
+def _asset_field(assets):
+    if assets["resolved"] is not True:
+        return {"name": "合計資産", "value": "**未確定**\n価格・資産の内訳を確認できないため、資産額は未確定です。"}
+    # Match Intl.NumberFormat's whole-yen half-up display without changing the totals.
+    def yen(value):
+        whole = math.floor(value)
+        return f"{whole + (value - whole >= .5):,}円"
+    return {"name": "合計資産", "value": f"**{yen(assets['total_assets_yen'])}**\n"
+            f"株式資産（時価）{yen(assets['holdings_value_yen'])} · 現金資産 {yen(assets['cash_yen'])}"}
 
 
 def _plan_label(row):
@@ -392,6 +446,9 @@ def _batch(snapshot, rows, report_url, company_names=None):
         "color": 0x5B8DEF,
     }
     summary = next((payload for _, payload, _ in pending if payload.get("kind") == SUMMARY), {})
+    assets = summary.get("portfolio_assets")
+    if assets is not None:
+        fields.append(_asset_field(_verified_assets(assets, snapshot)))
     entries = summary.get("next_session_entries")
     entry_field = lambda details, attached: _entry_field(details, attached, company_names)
     opening_field = lambda details, attached: _opening_field(details, attached, company_names)

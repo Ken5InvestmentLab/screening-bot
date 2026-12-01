@@ -892,3 +892,156 @@ test('reference views require tier-bound sessions and Free receives only aggrega
   storage.prepare("UPDATE private_projection_part SET json='{}' WHERE identity=? AND kind='analytics' AND idx=2").run(identity);
   assert.equal((await fetchReference(route)).status, 503);
 });
+
+// Immutable same-owner V4 references retain the existing V3 publication.
+{
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { test } = require('node:test');
+const { modules } = require('./helpers/cloud-worker-modules.cjs');
+
+const reference = modules().load('new-a-member-reference');
+const digest = text => createHash('sha256').update(text).digest('hex');
+const source = { status: 'READY', dataset_id: 'a-' + '1'.repeat(24), revision: 24,
+  as_of: '2026-12-01', source_version: '2'.repeat(64) };
+const sourceIdentity = JSON.stringify(source);
+const dashboard = 'dashboard.return_priority';
+const completed = 'history.closed.return_priority.1';
+
+function fixture(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('PRAGMA foreign_keys=ON');
+  db.exec(fs.readFileSync(path.resolve(__dirname,
+    '../weak-early-beta-gate/member-migrations/0001_new_a_member_storage.sql'), 'utf8'));
+  db.prepare('INSERT INTO private_projection_manifest VALUES (?,?,?)')
+    .run(sourceIdentity, 'f'.repeat(64), '{}');
+  db.prepare('INSERT INTO private_projection_ready VALUES (1,?,?)').run(sourceIdentity, 'f'.repeat(64));
+  const binding = { withSession(constraint) {
+    assert.equal(constraint, 'first-primary');
+    return { prepare(sql) { return { bind(...args) {
+      return { first: async () => db.prepare(sql).get(...args) ?? null,
+        all: async () => ({ results: db.prepare(sql).all(...args) }) };
+    } }; } };
+  } };
+  const reader = reference.createMemberReferenceReader(binding);
+  const keys = ['dashboard', 'analytics'].flatMap(page =>
+    ['defensive', 'medium', 'return_priority'].map(preset => page + '.' + preset));
+  keys.push('data.dashboard', 'data.analytics', ...[
+    'defensive', 'medium', 'return_priority'].map(preset => 'data.chart.' + preset),
+    completed, 'history.closed.return_priority.index');
+  function add(schema, label, ready = true, alter = () => {}) {
+    const identity = sourceIdentity + '\n' + schema;
+    const chunks = [];
+    const variants = keys.map((item, index) => {
+      const markup = item.startsWith('data.') ? (item === 'data.analytics' ? '[{},{},{}]' : '[]')
+        : item === completed ? JSON.stringify({ page: 1, rows: [{ symbol: '1234', label }] })
+        : item.endsWith('.index') ? '{"names":[],"rows":[]}'
+        : '<section>' + label + ':' + item + '</section>';
+      const json = JSON.stringify({ markup });
+      chunks.push(json);
+      return { item, bytes: Buffer.byteLength(markup), sha256: digest(markup),
+        parts: [{ index, bytes: Buffer.byteLength(json), sha256: digest(json) }] };
+    });
+    const value = { schema, source: { ...source }, variants };
+    alter(value);
+    const manifest = JSON.stringify(value);
+    const hash = digest(manifest);
+    db.prepare('INSERT INTO private_projection_manifest VALUES (?,?,?)').run(identity, hash, manifest);
+    const insert = db.prepare("INSERT INTO private_projection_part VALUES (?,'analytics',?,?)");
+    for (const [index, json] of chunks.entries()) insert.run(identity, index, json);
+    const activate = () => insert.run(identity, 10_000, JSON.stringify({ digest: hash }));
+    if (ready) activate();
+    return { identity, hash, activate, chunks };
+  }
+  const rows = identity => ({
+    manifest: db.prepare('SELECT * FROM private_projection_manifest WHERE identity=?').get(identity),
+    parts: db.prepare('SELECT * FROM private_projection_part WHERE identity=? ORDER BY kind,idx').all(identity),
+  });
+  return { db, reader, add, rows };
+}
+
+test('same owner keeps V3 during V4 staging then selects complete V4 without mutating V3', async t => {
+  const f = fixture(t);
+  f.add('NEW_A_MEMBER_REFERENCE_V2', 'v2');
+  assert.match(await f.reader(source, dashboard), /v2:/);
+  const v3 = f.add('NEW_A_MEMBER_REFERENCE_V3', 'v3', false);
+  assert.match(await f.reader(source, dashboard), /v2:/);
+  v3.activate();
+  assert.match(await f.reader(source, dashboard), /v3:/);
+  const retained = f.rows(v3.identity);
+  const ownerMarker = f.db.prepare('SELECT * FROM private_projection_ready').get();
+  const v4 = f.add('NEW_A_MEMBER_REFERENCE_V4', 'v4-assets', false);
+  assert.match(await f.reader(source, dashboard), /v3:/);
+  assert.deepEqual(f.rows(v3.identity), retained);
+  v4.activate();
+  assert.match(await f.reader(source, dashboard), /v4-assets:/);
+  assert.deepEqual(f.rows(v3.identity), retained);
+  assert.deepEqual(f.db.prepare('SELECT * FROM private_projection_ready').get(), ownerMarker);
+});
+
+test('READY V4 corruption fails closed instead of hiding it behind valid V3', async t => {
+  const changes = {
+    'wrong marker': (f, v4) => f.db.prepare(
+      "UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000")
+      .run(JSON.stringify({ digest: 'e'.repeat(64) }), v4.identity),
+    'wrong manifest hash': (f, v4) => f.db.prepare(
+      'UPDATE private_projection_manifest SET digest=? WHERE identity=?').run('d'.repeat(64), v4.identity),
+    'broken chunk': (f, v4) => f.db.prepare(
+      "UPDATE private_projection_part SET json='{}' WHERE identity=? AND idx=2").run(v4.identity),
+    'missing chunk': (f, v4) => f.db.prepare(
+      'DELETE FROM private_projection_part WHERE identity=? AND idx=2').run(v4.identity),
+    'oversized manifest': (f, v4) => f.db.prepare(
+      'UPDATE private_projection_manifest SET json=? WHERE identity=?')
+      .run(JSON.stringify({ padding: 'x'.repeat(70_000) }), v4.identity),
+    'oversized ready marker': (f, v4) => f.db.prepare(
+      'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
+      .run(JSON.stringify({ digest: v4.hash, padding: 'x'.repeat(128) }), v4.identity),
+  };
+  for (const [name, corrupt] of Object.entries(changes)) await t.test(name, async t => {
+    const f = fixture(t);
+    f.add('NEW_A_MEMBER_REFERENCE_V3', 'valid-v3');
+    const v4 = f.add('NEW_A_MEMBER_REFERENCE_V4', 'v4');
+    corrupt(f, v4);
+    await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
+  });
+});
+
+test('V4 remains tied to exact source generation and complete variant inventory', async t => {
+  for (const [name, alter] of [
+    ['wrong owner revision', value => value.source.revision++],
+    ['missing dashboard variant', value => { value.variants = value.variants.filter(row => row.item !== dashboard); }],
+  ]) await t.test(name, async t => {
+    const f = fixture(t);
+    f.add('NEW_A_MEMBER_REFERENCE_V3', 'valid-v3');
+    f.add('NEW_A_MEMBER_REFERENCE_V4', 'v4', true, alter);
+    await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
+  });
+  const f = fixture(t);
+  f.add('NEW_A_MEMBER_REFERENCE_V4', 'v4');
+  assert.equal(await f.reader({ ...source, revision: source.revision + 1 }, dashboard), null);
+  f.db.prepare('DELETE FROM private_projection_ready').run();
+  assert.equal(await f.reader(source, dashboard), null);
+});
+
+test('completed references preserve V3 availability and never fall back to V2', async t => {
+  const f = fixture(t);
+  f.add('NEW_A_MEMBER_REFERENCE_V2', 'v2');
+  assert.equal(await f.reader(source, completed), null);
+  const v3 = f.add('NEW_A_MEMBER_REFERENCE_V3', 'v3');
+  const retained = f.rows(v3.identity);
+  assert.match(await f.reader(source, completed), /v3/);
+  const v4 = f.add('NEW_A_MEMBER_REFERENCE_V4', 'v4', false);
+  assert.match(await f.reader(source, completed), /v3/);
+  v4.activate();
+  assert.match(await f.reader(source, completed), /v4/);
+  assert.deepEqual(f.rows(v3.identity), retained);
+  assert.equal(await f.reader(source, 'history.closed.return_priority.201'), null);
+  assert.equal(reference.isMemberFreeReference(dashboard), false);
+  assert.equal(reference.isMemberFreeReference(completed), true);
+});
+
+}

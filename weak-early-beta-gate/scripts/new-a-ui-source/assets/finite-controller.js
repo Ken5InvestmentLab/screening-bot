@@ -204,10 +204,39 @@
    '<section class="panel" aria-labelledby="analytics-yearly"><h2 id="analytics-yearly">年別純損益</h2>'+annualBars(r.yearly)+'<details class="cloud-table-details"><summary>年次表</summary>'+table([['year','年'],['markedNetProfit','純損益',yen],['fills','仮想買付件数',number]],r.yearly,'yearly')+'</details></section>'+
    '<section class="panel" aria-labelledby="analytics-export"><h2 id="analytics-export">CSV</h2><div class="cloud-meta"><button id="new-a-export-summary" class="settings-secondary" type="button">集計</button><button id="new-a-export-trades" class="settings-secondary" type="button">明細</button><button id="new-a-export-daily" class="settings-secondary" type="button">日次</button></div></section>';
  }
+ function portfolioAssets(model,asOf){
+  const validDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)
+   &&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+  const period=Array.isArray(model?.period)&&model.period.length===2&&model.period.every(validDay)
+   &&model.period[0]<=model.period[1]?[...model.period]:null;
+  const initial=model?.metrics?.initialCash;
+  const summary={period,initialCash:Number.isFinite(initial)&&initial>0?initial:null,resolved:false,cash:null,stocks:null,total:null};
+  const last=model?.daily?.at(-1);
+  if(!period||asOf&&period[1]!==asOf||model.resolved!==true||last?.date!==period[1]
+   ||last.unresolved!==false||last.stale_marks!==0)return summary;
+  const {cash,holdings_value:stocks,equity_diagnostic:total}=last;
+  const positions=Object.values(model.open_positions||{});
+  const sameMoney=(a,b,terms=2)=>Math.abs(a-b)<=Number.EPSILON*Math.max(1,Math.abs(a),Math.abs(b))*Math.max(2,terms)*4;
+  if(![cash,stocks,total].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=0)
+   ||!sameMoney(cash+stocks,total)||last.positions!==positions.length
+   ||positions.some(p=>typeof p.last_mark!=='number'||!Number.isFinite(p.last_mark)||p.last_mark<0)
+   ||!sameMoney(positions.reduce((sum,p)=>sum+p.last_mark,0),stocks,positions.length))return summary;
+  return {...summary,resolved:true,cash,stocks,total};
+ }
+ const portfolioYen=value=>value.toLocaleString('ja-JP',{maximumFractionDigits:0})+'円';
+ function portfolioMarkup(summary){
+  return '<div class="cloud-portfolio-assets" aria-label="仮想資産"><p class="cloud-portfolio-total"><span>合計資産</span><strong>'
+   +(summary.resolved?portfolioYen(summary.total):'未確定')+'</strong></p><p class="cloud-portfolio-breakdown note"><span>株式資産（時価） '
+   +(summary.resolved?portfolioYen(summary.stocks):'未確定')+'</span><span>現金資産 '+(summary.resolved?portfolioYen(summary.cash):'未確定')+'</span></p></div>';
+ }
  function renderHoldings(d,{rows=[],calendar=[],details,performance,model=d.dashboard_year||d.result,asOf}={}){
   const byIdentity=new Map(rows.map(r=>[r.identity,r]));
-  if(!model||asOf&&model.period?.[1]!==asOf)return '<section class="panel" id="new-a-model-holdings"><h2>現在の仮想保有</h2><p class="note">対象日時点の仮想保有は未確定です。</p></section>';
-  if(model.resolved===false)return '<section class="panel" id="new-a-model-holdings"><h2>仮想保有</h2><p class="note">未確認の価格があるため、現在の仮想保有は確定していません。</p></section>';
+   const assets=portfolioAssets(model,asOf),summary=portfolioMarkup(assets);
+   const period='<span class="note">試算対象期間 '+esc(assets.period?.join(' 〜 ')||'未確認')+'</span>'
+    +'<span class="note">当初資金 '+(assets.initialCash===null?'未確認':portfolioYen(assets.initialCash))+'</span>';
+   const pending='<div class="cloud-section-head"><h2>現在の仮想保有</h2><div class="cloud-meta cloud-portfolio-period">'+period+'</div></div>'+summary;
+   if(!model||asOf&&model.period?.[1]!==asOf)return '<section class="panel" id="new-a-model-holdings">'+pending+'<p class="note">対象日時点の仮想保有は未確定です。</p></section>';
+   if(model.resolved===false)return '<section class="panel" id="new-a-model-holdings">'+pending+'<p class="note">未確認の価格があるため、現在の仮想保有は確定していません。</p></section>';
   const holdings=Object.entries(model.open_positions||{}).sort(([a],[b])=>a.localeCompare(b));
   const offset=calendar.indexOf(model.period?.[0]);
   const display=holdings.map(([symbol,p])=>{
@@ -216,9 +245,8 @@
    return {stock:row?.companyName?row.companyName+' ('+symbol+')':symbol,entry:p.entry_date,exit:scheduled||'未確認',performance:performance?.(p,symbol)||'未確認',details:details?.({...p,symbol})||''};
   });
   const holdingsTable='<div class="table-wrap"><table class="scenario-table" data-finite-table="holdings"><thead><tr><th scope="col">銘柄</th><th scope="col">評価損益</th><th scope="col">仮想買付日</th><th scope="col">仮想決済予定日</th></tr></thead><tbody>'+display.map(r=>'<tr><td data-label="銘柄">'+esc(r.stock)+r.details+'</td><td data-label="評価損益">'+r.performance+'</td><td data-label="仮想買付日">'+esc(r.entry)+'</td><td data-label="仮想決済予定日">'+esc(r.exit)+'</td></tr>').join('')+'</tbody></table></div>';
-  const periodLabel=model===d.dashboard_year?model.period[0].slice(0,4)+'年の独立試算':'対象日';
   const decision=model.trial_policy?trialLabel(model.trial_policy):exitLabel(d.preferences?.exit_endpoint,null,model.exit_policy);
-  return '<section class="panel" id="new-a-model-holdings" aria-labelledby="new-a-holdings-heading"><div class="cloud-section-head"><h2 id="new-a-holdings-heading">現在の仮想保有</h2><div class="cloud-meta"><span class="badge">'+holdings.length+'銘柄</span><span class="note">'+esc(periodLabel)+' · '+esc(model.period?.[1]||'未確認')+'</span></div></div><p class="note">'+esc(decision)+'</p>'+(display.length?holdingsTable:'<p class="cloud-empty">仮想保有なし</p>')+'</section>';
+   return '<section class="panel" id="new-a-model-holdings" aria-labelledby="new-a-holdings-heading"><div class="cloud-section-head"><h2 id="new-a-holdings-heading">現在の仮想保有</h2><div class="cloud-meta cloud-portfolio-period"><span class="badge">'+holdings.length+'銘柄</span>'+period+'</div></div><p class="note">'+esc(decision)+'</p>'+summary+(display.length?holdingsTable:'<p class="cloud-empty">仮想保有なし</p>')+'</section>';
  }
  function csv(records){const keys=[...new Set(records.flatMap(Object.keys))];const cell=v=>{const s=v===null||v===undefined?'':typeof v==='object'?JSON.stringify(v):String(v);return '"'+(/^[=+@\-\t\r]/.test(s)&&typeof v!=='number'?"'":'')+s.replaceAll('"','""')+'"';};return '\ufeff'+[keys.map(cell).join(','),...records.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n')+'\r\n';}
  function exportsFor(d,kind,keys=null){if(!d)throw Error('適用済み結果がありません。');const prefix={request_id:d.request_id,source_version:d.source_version,view_kind:d.view_kind,measurement:'過去検証',resolved:d.result.resolved,...d.preferences,...(d.result.exit_policy?{exit_policy:d.result.exit_policy}:{}),...(d.result.trial_policy?{trial_preset:d.trial_preset,trial_policy:d.result.trial_policy}:{})};const orders=new Map(d.result.orders.map(r=>[key(r),r])),trades=new Map(d.result.trades.map(r=>[key(r),r]));let rows=kind==='daily'?d.result.daily:kind==='summary'?[d.result.metrics]:d.result.watches.map(w=>({...w,...orders.get(key(w)),...trades.get(key(w))}));if(keys&&kind==='trades')rows=rows.filter(r=>keys.has(key(r)));return csv(rows.map(r=>({...prefix,...r})));}
@@ -235,6 +263,6 @@
   }
   return records;
  }
- const api={BASE,validate,canonical,key,createController,render,exportsFor,table,esc,number,yen,pct,status,exitLabel,TRIAL_PRESETS,trialLabel,renderHoldings,historyRecords};
+ const api={BASE,validate,canonical,key,createController,render,exportsFor,table,esc,number,yen,pct,status,exitLabel,TRIAL_PRESETS,trialLabel,portfolioAssets,renderHoldings,historyRecords};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;global.AFinite=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

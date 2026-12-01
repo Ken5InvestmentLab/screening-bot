@@ -796,7 +796,7 @@ _PORTFOLIO_ASSETS_PRODUCT_PATHS = _PORTFOLIO_ASSETS_ADDITIONS | frozenset({
     "weak_early_beta/new_a/notifications.py",
 })
 # Pin the independently reviewed product bytes in a subsequent commit.
-_PORTFOLIO_ASSETS_PRODUCT_SHA256 = None
+_PORTFOLIO_ASSETS_PRODUCT_SHA256 = "b14ed4733f94716cd8a0265a3651f677c41adddcb8b8f3e3e3d4477b28e36b1d"
 
 
 def _member_successor(repo, baseline, candidate):

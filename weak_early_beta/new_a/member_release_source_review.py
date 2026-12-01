@@ -50,6 +50,7 @@ CANDIDATE_CARD_REVIEW_SCHEMA = "NEW_A_MEMBER_CANDIDATE_CARD_SUCCESSOR_SOURCE_REV
 APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA = "NEW_A_MEMBER_APPEND_FUNDAMENTAL_RECOVERY_SUCCESSOR_SOURCE_REVIEW_V1"
 CAPITAL_CUTOFF_REVIEW_SCHEMA = "NEW_A_MEMBER_CAPITAL_CUTOFF_SUCCESSOR_SOURCE_REVIEW_V1"
 PORTFOLIO_ASSETS_REVIEW_SCHEMA = "NEW_A_MEMBER_PORTFOLIO_ASSETS_SUCCESSOR_SOURCE_REVIEW_V1"
+FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_RELIABILITY_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -57,7 +58,7 @@ SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_R
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
     FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA, FREE_HISTORY_PARITY_REVIEW_SCHEMA, APPEND_SOURCE_REVIEW_SCHEMA,
     CANDIDATE_CARD_REVIEW_SCHEMA, APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA, CAPITAL_CUTOFF_REVIEW_SCHEMA,
-    PORTFOLIO_ASSETS_REVIEW_SCHEMA,
+    PORTFOLIO_ASSETS_REVIEW_SCHEMA, FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -798,9 +799,51 @@ _PORTFOLIO_ASSETS_PRODUCT_PATHS = _PORTFOLIO_ASSETS_ADDITIONS | frozenset({
 # Pin the independently reviewed product bytes in a subsequent commit.
 _PORTFOLIO_ASSETS_PRODUCT_SHA256 = "b14ed4733f94716cd8a0265a3651f677c41adddcb8b8f3e3e3d4477b28e36b1d"
 
+# Final product paths and bytes must be independently reviewed before selection.
+_FUNDAMENTAL_RELIABILITY_BASELINE = "001830228b0cb2a83e623a6d8ab1aff3171843d4"
+_FUNDAMENTAL_RELIABILITY_ADDITIONS = frozenset({
+    'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs',
+    'scripts/windows/new-a-fundamental-backlog-recovery.mjs',
+    'scripts/windows/task-entry-arbitration.mjs',
+    'scripts/windows/test-new-a-fundamental-backlog-recovery.mjs',
+    'tests/test_new_a_fundamental_backlog.py',
+    'weak_early_beta/new_a/fundamental_backlog.py',
+})
+_FUNDAMENTAL_RELIABILITY_PRODUCT_PATHS = frozenset({
+    'scripts/windows/cloud-premium-references/AGENTS.md',
+    'scripts/windows/cloud-premium-references/AUTOMATION_PROMPT.md',
+    'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
+    'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs',
+    'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md',
+    'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs',
+    'scripts/windows/new-a-fundamental-backlog-recovery.mjs',
+    'scripts/windows/new-a-fundamental-stage.mjs',
+    'scripts/windows/task-entry-arbitration.mjs',
+    'scripts/windows/test-new-a-fundamental-backlog-recovery.mjs',
+    'scripts/windows/test-new-a-fundamental-stage.mjs',
+    'scripts/windows/test-new-a-runner.mjs',
+    'scripts/windows/weak-early-beta-daily-runner.mjs',
+    'scripts/windows/weak-early-beta-fundamental-runner.mjs',
+    'scripts/windows/weak-early-beta-launch-preflight.mjs',
+    'scripts/windows/weak-early-beta-task-entry.mjs',
+    'tests/test_new_a_fundamental_backlog.py',
+    'weak_early_beta/new_a/AGENTS.md',
+    'weak_early_beta/new_a/fundamental_backlog.py',
+})
+_FUNDAMENTAL_RELIABILITY_PRODUCT_SHA256 = None
+
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _PORTFOLIO_ASSETS_BASELINE:
+    if baseline == _FUNDAMENTAL_RELIABILITY_BASELINE:
+        if not _FUNDAMENTAL_RELIABILITY_PRODUCT_PATHS or _FUNDAMENTAL_RELIABILITY_PRODUCT_SHA256 is None:
+            raise ValueError("Fundamental reliability reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_FUNDAMENTAL_RELIABILITY_ADDITIONS)
+        if paths != _FUNDAMENTAL_RELIABILITY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Fundamental reliability successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _FUNDAMENTAL_RELIABILITY_PRODUCT_PATHS) != _FUNDAMENTAL_RELIABILITY_PRODUCT_SHA256:
+            raise ValueError("Fundamental reliability successor differs from the reviewed bytes")
+        schema = FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA
+    elif baseline == _PORTFOLIO_ASSETS_BASELINE:
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=_PORTFOLIO_ASSETS_ADDITIONS)
         if paths != _PORTFOLIO_ASSETS_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
             raise ValueError("Portfolio assets successor differs from the exact reviewed source scope")
@@ -1133,7 +1176,7 @@ def review_member_release_source(repo, baseline, candidate):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
         if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
-                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE}
+                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):
             raise ValueError("Cloud successor requires the existing tiered audience")
         return _member_successor(repo, baseline, candidate)

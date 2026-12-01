@@ -8,15 +8,16 @@ import {
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': 'f366a0483600db27bd0fa2f040f0612751fbf6577f4848abe4e55c75c2b78d0f',
+  'COPY_MANIFEST.json': '0c7d995230448a294e09339488297d079891219f604363ffea472405cfceec91',
   'verified-untimed-disclosures.json': '27f364be26d4d57207b68596246a7732bc280fd0926892e4ab15c28103ff529b',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
-  'AUTOMATION_PROMPT.md': 'a5da617d30b3f0ea0c40a0cf4bb07d94c81d70945c0f98669478aa1e05dff1c7',
+  'AUTOMATION_PROMPT.md': '48cb062849fc2170a9428b390e935a0f75797466c53b341ba0416a09edad7b50',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
-  'PREMIUM_CLOUD_WORKER.mjs': '95fbef84d14ba4397e15c4acfa054fb31940ccb0d58f37fb96497462c6c9b694',
+  'PREMIUM_CLOUD_WORKER.mjs': 'e19d0069661d305173d29a41b9b265c12c2e8ec28325be6a1291c69913796f1c',
+  'issuer-date-evidence.mjs': 'f4106fe83fe5be6452599163f474b891c257df87ebe367dd214f6c5751fe2a57',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': 'aec25603fb11f3b5addda14261668fea9829fd2c8a04640c45aac98abc0ddd6b',
+  'SOURCE_COMPANION_REVIEW.md': 'd1335f3fd251ca41f6bfcb18055d6d1be76d999d9a1dc55d5070578ecc980045',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -99,6 +100,24 @@ function pinHostBrowserReadback(value, claimDir) {
   };
   assertUnchanged();
   return { ...pinned, assertUnchanged };
+}
+
+function pinHostIssuerDates(value, claimDir) {
+  if (value === null || value === undefined) return null;
+  if (typeof value?.path !== 'string' || !path.isAbsolute(value.path) || !/^[a-f0-9]{64}$/.test(value.sha256 || '')) {
+    throw new Error('Host issuer publication evidence requires an explicit absolute path and fixed SHA256');
+  }
+  const file = path.resolve(value.path), expected = value.sha256;
+  const assertUnchanged = () => {
+    const stat = fs.lstatSync(file);
+    if (fs.realpathSync(file) !== file || file === claimDir || file.startsWith(claimDir + path.sep)
+      || !stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > 1024 * 1024
+      || sha256(fs.readFileSync(file)) !== expected) {
+      throw new Error('Host issuer publication evidence changed; retain the fixed SHA256 and claim');
+    }
+  };
+  assertUnchanged();
+  return { path: file, sha256: expected, assertUnchanged };
 }
 
 function checkedReferences() {
@@ -204,7 +223,7 @@ export async function verifyPremiumDirectUrls(reports, fetchImpl = fetch) {
 }
 
 export async function runPremiumResearch({ claim, claimPath, reportPath, config, repo, runDir, env, runStep,
-  invokeAnalysis, checkDirectUrls, browserSourceReadback = null }) {
+  invokeAnalysis, checkDirectUrls, browserSourceReadback = null, issuerDateEvidence = null }) {
   if (!config.fundamentalConfigPath) throw new Error('Configured Cloud fundamental runtime is required');
   const fundamentalConfigPath = fs.realpathSync(path.resolve(config.fundamentalConfigPath));
   if (!fundamentalConfigPath.startsWith(fs.realpathSync(repo) + path.sep)) {
@@ -216,12 +235,18 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   }
   const claimDir = path.dirname(claimPath);
   const browserEvidence = pinHostBrowserReadback(browserSourceReadback ?? config.browserSourceReadback, claimDir);
+  const issuerDates = pinHostIssuerDates(issuerDateEvidence ?? config.issuerDateEvidence, claimDir);
   const attempt = randomUUID();
   const claimHash = sha256(readOwnedBytes(claimPath));
   const assertClaim = () => {
     if (sha256(readOwnedBytes(claimPath)) !== claimHash) throw new Error('Owned Cloud fundamental claim changed');
+    browserEvidence?.assertUnchanged();
+    issuerDates?.assertUnchanged();
   };
   const references = checkedReferences();
+  const { resolveIssuerDateEvidence } = await import(pathToFileURL(references.find(file => file.endsWith('issuer-date-evidence.mjs'))).href);
+  const reviewedUntimed = readJson(references.find(file => file.endsWith('verified-untimed-disclosures.json')));
+  const normalizeLabel = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   const childEnv = safeChildEnvironment(fundamentalConfig);
   const invocation = codexInvocation(fundamentalConfig, [
     '--search', '-a', 'never', 'exec',
@@ -276,7 +301,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const reports = fs.existsSync(prior) ? indexedRows(readModelFile(prior, env), 'reports', claim.alerts, 'alertId') : new Map();
   const draftContract = [
     'コピーしたAUTOMATION_PROMPT.mdとFUNDAMENTAL_EXAMPLES.mdの分析手順・7項目の書式をそのまま適用します。各社の公式IR一覧、IRBANK・TDnet相当の一覧、採用原本を実際に開いてから全件を執筆してください。',
-    '11/2版の手順を使い、後から追加されたdisclosureAuditPath、disclosureEvidence、audit-disclosures、research-*、公式一覧全件の機械的監査や時刻分類の追加工程を要求しません。採用資料の事実確認、最新重要資料、希薄化確認と直接リンク到達確認は行います。',
+    '11/2版の手順を使い、disclosureAuditPath、disclosureEvidence、audit-disclosures、research-*、公式一覧全件の機械的監査は要求しません。個別の公表日だけの原本に限り、コピーしたshared guide通り実際に読んだ原本hashとpublicationRecord等のlocatorを残し、hostが個別に照合します。採用資料の事実確認、最新重要資料、希薄化確認と直接リンク到達確認は維持します。',
     'Cloud保存に必要なalertId、symbolCode、signalDate、analysisCutoffは不変claimに一致させ、sourceChecksとdisclosuresは実際に確認した情報から作ります。公表時刻不明の当日開示は確定できるまで保留し、時刻を推測しません。',
     CLOUD_LEGACY_REPORT_CONTRACT,
     `トップレベルは {"claimId":"${claim.claimId}","reports":[…]} です。各分析に既存の日本語項目をすべて入れてください。`,
@@ -298,6 +323,19 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const validateBatch = async pass => {
     const failures = [];
     saveBatch(claim, reports, pendingFile);
+    let validationIssuerDates = issuerDates;
+    if (!validationIssuerDates && claim.alerts.every(alert => reports.has(alert.alertId))) {
+      try {
+        validationIssuerDates = await resolveIssuerDateEvidence({ reports: [...reports.values()],
+          state: { posted: {}, claims: Object.fromEntries(claim.alerts.map(alert => [alert.alertId, { ...alert, claimId: claim.claimId }])) },
+          privateWorkspace: claimDir, outputDirectory: path.join(runDir, 'issuer-publication-evidence'),
+          skipVerified: (report, label, url) => reviewedUntimed.some(item => item.publicationDateVerified === true
+            && item.symbolCode === report.symbolCode && item.url === url && normalizeLabel(item.label) === normalizeLabel(label)) });
+      } catch (error) {
+        if (!Array.isArray(error.repairTargets)) throw error;
+        failures.push(...error.repairTargets);
+      }
+    }
     const pyCheck = await runStep(config.pythonPath, ['-B', '-c', PYTHON_DRAFT_CHECK, claimPath, pendingFile], {
       cwd: repo, env: childEnv, capture: true, timeoutMs: 60_000, log: path.join(validationDir, `python-validated-${pass}`),
     });
@@ -352,19 +390,39 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
         path.join(legacyDirectory, 'verified-untimed-disclosures.json'));
       fs.copyFileSync(references.find(file => file.endsWith('browser-source-readback.mjs')),
         path.join(legacyDirectory, 'browser-source-readback.mjs'));
+      fs.copyFileSync(references.find(file => file.endsWith('issuer-date-evidence.mjs')),
+        path.join(legacyDirectory, 'issuer-date-evidence.mjs'));
       const legacyStateHash = sha256(readOwnedBytes(state));
       const legacyEnv = { ...childEnv, PREMIUM_STATE_PATH: state };
       const checkLegacy = async (input, alerts, suffix) => {
         const log = path.join(validationDir, `legacy-${pass}-${suffix}`);
         browserEvidence?.assertUnchanged();
+        validationIssuerDates?.assertUnchanged();
         const browserArgs = browserEvidence ? ['--browser-source-readback', browserEvidence.path,
           '--browser-source-readback-sha256', browserEvidence.sha256] : [];
-        const result = await runStep(config.nodePath, ['--import', pathToFileURL(references.find(file => file.endsWith('PREMIUM_NO_SEND_PRELOAD.mjs'))).href, legacyWorker, 'post', '--input', input, '--dry-run', '--html-only', ...browserArgs], {
+        const issuerArgs = validationIssuerDates ? ['--issuer-date-evidence', validationIssuerDates.path,
+          '--issuer-date-evidence-sha256', validationIssuerDates.sha256] : [];
+        const result = await runStep(config.nodePath, ['--import', pathToFileURL(references.find(file => file.endsWith('PREMIUM_NO_SEND_PRELOAD.mjs'))).href, legacyWorker, 'post', '--input', input, '--dry-run', '--html-only', ...browserArgs, ...issuerArgs], {
           cwd: legacyDirectory, env: legacyEnv, capture: true, timeoutMs: 300_000, log,
         });
         const receipt = JSON.parse(result.stdout);
         assertClaim();
         browserEvidence?.assertUnchanged();
+        validationIssuerDates?.assertUnchanged();
+        if (validationIssuerDates) {
+          if (receipt.issuerDateEvidence?.sha256 !== validationIssuerDates.sha256 || receipt.issuerDateEvidence?.claimId !== claim.claimId
+            || receipt.issuerDateEvidence?.schema !== 'PREMIUM_INDIVIDUAL_ISSUER_DATE_EVIDENCE_V1'
+            || !Array.isArray(receipt.issuerDateEvidence.documents) || !receipt.issuerDateEvidence.documents.length
+            || !Array.isArray(receipt.issuerDateObservations)
+            || receipt.issuerDateEvidence.documents.some(document => !receipt.issuerDateObservations.some(observation =>
+              observation.alertId === document.alertId && observation.url === document.url
+              && observation.documentSha256 === document.documentSha256
+              && observation.verificationMethod === 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH'))) {
+            throw new Error('Full shared HTML validation did not retain the exact host issuer publication fingerprint');
+          }
+          writeJson(path.join(validationDir, `issuer-date-${pass}-${suffix}.json`), {
+            ...receipt.issuerDateEvidence, freshObservations: receipt.issuerDateObservations });
+        }
         if (browserEvidence) {
           if (receipt.browserSourceReadback?.sha256 !== browserEvidence.sha256
               || receipt.browserSourceReadback?.claimId !== claim.claimId
@@ -425,6 +483,7 @@ export async function runNewAFundamentalStage({
   checkDirectUrls = verifyPremiumDirectUrls,
   completedRecoverySha256 = null,
   browserSourceReadback = null,
+  issuerDateEvidence = null,
 }) {
   const payload = ['--runtime', runtime, '--date', today, '--owner-start', startedAt];
   if (completedRecoverySha256 !== null) {
@@ -476,7 +535,7 @@ export async function runNewAFundamentalStage({
       try {
         reportHash = await runPremiumResearch({
           claim, claimPath, reportPath, config, repo, runDir, env, runStep, invokeAnalysis, checkDirectUrls,
-          browserSourceReadback,
+          browserSourceReadback, issuerDateEvidence,
         });
       } catch (error) {
         throw new FundamentalResearchHeldError(error);

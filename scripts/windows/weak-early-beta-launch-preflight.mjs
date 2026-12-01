@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadDailyConfig, npmInvocation } from './weak-early-beta-daily-runner.mjs';
+import { assertNoFundamentalOwner } from './task-entry-arbitration.mjs';
 
 const runnerRepo = fileURLToPath(new URL('../../', import.meta.url));
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -68,9 +69,10 @@ export async function launchPreflight(configFile, {
     throw new Error('Unexpected Cloud origin');
   }
   if (git('status', '--porcelain=v1', '--untracked-files=all')) throw new Error('Daily checkout is not clean');
-  const locks = [path.join(config.runtimeDir, 'daily.lock'),
+  assertNoFundamentalOwner(config.runtimeDir);
+  const locks = ['daily.lock', 'fundamental-recovery.lock', 'fundamental-correction.lock'].map(name => path.join(config.runtimeDir, name)).concat([
     ...['.cache/weak_early_beta/exit-reminder-runner.lock', '.cache/weak_early_beta/exit-reminder.lock',
-      'weak_early_beta/state/exit-reminder.lock', 'weak_early_beta/state/daily_runtime/daily.lock'].map(p => path.join(repo, p))];
+      'weak_early_beta/state/exit-reminder.lock', 'weak_early_beta/state/daily_runtime/daily.lock'].map(p => path.join(repo, p))]);
   if (locks.some(file => fs.existsSync(file))) throw new Error('A Cloud daily or reminder lock exists');
   if (platform === 'win32') {
     const active = command('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',

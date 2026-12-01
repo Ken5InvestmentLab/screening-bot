@@ -20,6 +20,7 @@ export const CLOUD_LEGACY_REPORT_CONTRACT = [
     { role: 'irbank_or_tdnet', checked: true, url: 'https://example.com/disclosures', checkedUrls: ['https://example.com/disclosures'], result: '実際に行った開示一覧と公表日時の照合記録' },
   ] }),
   '各記録のurlは確認したhttps URLとし、disclosuresには採用資料ごとのtitle、publishedAt、url、contentReviewed:trueを保存します。開示リンクのURLはdisclosuresと一致させます。開示がない場合は確認根拠をnoMaterialDisclosureReasonに記録します。',
+  '公表日だけの個別会社IR原本は、analysisCutoffの日本時間の日付より前の日付だけを採用できます。publishedAtはYYYY-MM-DD、publishedAtPrecisionはdate_onlyとし、原本全頁のcontentSha256・reviewedPageCount、publicationSourceUrlとpublicationRecord（実日付row/fieldとexact anchorのlocator）を保存します。コピーしたPremium手順書のIndividual official publication datesに従ってください。当日の時刻不明資料、PDF作成時刻、提出日から公表時刻を推測しません。実時刻が分かる資料をdate_onlyへ落としません。hostが個別原HTMLとPDFを独立取得し、同じclaim/cutoffに束縛して照合します。',
   'alertId、signalDate、analysisCutoffは不変claimの値と文字列まで一致させ、auditStatusは監査を通過した場合だけpassにしてください。',
 ].join('\n');
 const CLOUD_REPORT_CONTRACT = [CLOUD_LEGACY_REPORT_CONTRACT,

@@ -47,6 +47,17 @@
   cache; keep its detection snapshot and SENT outbox unchanged, and do not
   rerun research or notifications. An identical attached report is a no-op;
   conflicting existing analysis must fail instead of being overwritten.
+- Check `python -B -m weak_early_beta.new_a.fundamental_backlog coverage` before
+  calling research complete. A zero-count claim needs no verified receipt;
+  unknown/query-failed coverage is not zero. Retained older claims use
+  `scripts/windows/new-a-fundamental-backlog-recovery.mjs --claim <original>`;
+  manual origins additionally require their original completion path and fixed
+  SHA. Normal accepted activation authorizes idle scheduled recovery; historical
+  native observations establish origin provenance, not new permission. Keep
+  original claims/drafts/cutoffs and both recovery/arbitration leases. Unknown
+  finish outcomes require exact same-receipt reconciliation, never another draft
+  or lock takeover. `VERIFIED_NOT_PUBLISHED` still requires normal publication
+  and a fresh coverage check; neither SENT records nor daily results are edited.
 - An editorial correction to an already published analysis uses the explicit
   `correct-fundamentals` command with exact reviewed bytes. Retain its original
   seven-field report, cutoff, source links and immutable analysis receipts in

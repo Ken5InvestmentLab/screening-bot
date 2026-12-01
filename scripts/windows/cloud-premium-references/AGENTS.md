@@ -19,3 +19,13 @@ the full `post --dry-run --html-only` with the no-send preload. Never fan a
 failed full batch out into per-company HTTP validation retries. Copy the
 reviewed untimed inventory beside the isolated worker. Premium delivery
 receipts and its real sender do not apply to Cloud's HTML-only path.
+
+Date-only issuer disclosures use the shared individual row/original-hash path
+in the copied guide; whole-issuer audits are not required. Flags alone never
+verify a date. Bind the actual row/anchor, issuer, original hash and frozen
+Cloud cutoff, preserve known clocks, and recheck fresh selected source facts
+and PDF hashes during full validation. Host proof path/SHA stays outside the
+model workspace. Import the small resolver only after all reference hashes
+match. Update the exact source commit/branch, COPY_MANIFEST hashes and runner
+pins together. Run the focused fundamental-stage tests and source Premium's
+individual-date/batch/browser-source tests with isolated fixtures after changes.

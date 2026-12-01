@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { loadBrowserSourceReadback } from "./browser-source-readback.mjs";
+import { loadIssuerDateEvidence, resolveIssuerDateEvidence } from "./issuer-date-evidence.mjs";
 
 const WORKER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(WORKER_DIR, "..");
@@ -177,6 +178,11 @@ async function post(opts) {
   const dryRun = opts["dry-run"] === true;
   if (!dryRun && (opts["local-only"] || opts["html-only"])) throw new Error("local/HTML validation cannot deliver");
   const hasBrowserEvidence = Object.hasOwn(opts, "browser-source-readback") || Object.hasOwn(opts, "browser-source-readback-sha256");
+  const hasIssuerDates = Object.hasOwn(opts, "issuer-date-evidence") || Object.hasOwn(opts, "issuer-date-evidence-sha256");
+  if (hasIssuerDates && (opts["local-only"] || typeof opts["issuer-date-evidence"] !== "string"
+    || typeof opts["issuer-date-evidence-sha256"] !== "string")) {
+    throw new Error("individual issuer dates require explicit host path/SHA options on full validation or normal post");
+  }
   if (hasBrowserEvidence && (!dryRun || opts["html-only"] !== true || opts["local-only"]
     || typeof opts["browser-source-readback"] !== "string" || typeof opts["browser-source-readback-sha256"] !== "string")) {
     throw new Error("host browser source evidence requires both explicit path/SHA options on a full HTML-only dry-run");
@@ -189,17 +195,36 @@ async function post(opts) {
   const release = dryRun ? () => {} : acquireDeliveryLock(statePath);
   try {
   const state = opts["local-only"] ? { posted: {}, claims: Object.fromEntries(reports.map(r => [r.alertId, { claimId: "local-validation" }])) } : loadState(statePath);
+  const receipt = opts["validation-receipt"] ? readJson(path.resolve(opts["validation-receipt"])) : null;
+  if (receipt?.issuerDateEvidence && !hasIssuerDates) {
+    throw new Error("reuse the full dry-run's explicit --issuer-date-evidence path and --issuer-date-evidence-sha256 on normal post");
+  }
   const browserReadback = hasBrowserEvidence ? loadBrowserSourceReadback({
     file: opts["browser-source-readback"], sha256: opts["browser-source-readback-sha256"],
     privateWorkspace: path.dirname(path.resolve(inputPath)), reports, state,
     inventoryPath: path.join(WORKER_DIR, "verified-untimed-disclosures.json"),
   }) : null;
-  const receipt = opts["validation-receipt"] ? readJson(path.resolve(opts["validation-receipt"])) : null;
-  if (receipt) assertValidationReceipt(receipt, inputBytes, state, reports);
+  let issuerDateEvidence = null;
+  const issuerDateRepairTargets = [];
+  if (hasIssuerDates) issuerDateEvidence = loadIssuerDateEvidence({
+    file: opts["issuer-date-evidence"], sha256: opts["issuer-date-evidence-sha256"],
+    privateWorkspace: path.dirname(path.resolve(inputPath)), reports, state,
+  });
+  else if (!opts["local-only"] && !opts["html-only"]) {
+    try {
+      issuerDateEvidence = await resolveReportIssuerDates({ reports, state,
+        privateWorkspace: path.dirname(path.resolve(inputPath)),
+        outputDirectory: path.join(WORKER_DIR, "state", "individual-publication-evidence") });
+    } catch (error) {
+      if (!Array.isArray(error.repairTargets)) throw error;
+      issuerDateRepairTargets.push(...error.repairTargets);
+    }
+  }
+  if (receipt) assertValidationReceipt(receipt, inputBytes, state, reports, Date.now(), issuerDateEvidence);
   const prepared = await prepareReportBatch(reports, state, {
     localOnly: opts["local-only"] === true, htmlOnly: opts["html-only"] === true,
     requireComplete: opts["local-only"] !== true,
-    browserReadback,
+    browserReadback, issuerDateEvidence, issuerDateRepairTargets,
   });
   if (receipt) {
     const expected = receipt.results.filter(r => r.dryRun && !r.skipped);
@@ -218,10 +243,15 @@ async function post(opts) {
         runtime: runtimeFingerprints(browserReadback), inputSha256: sha256(inputBytes),
         transports: browserReadback.transports, httpResults: browserReadback.httpResults };
     }
+    if (issuerDateEvidence) {
+      issuerDateEvidence.assertUnchanged();
+      result.issuerDateEvidence = issuerDateEvidence.fingerprint;
+      result.issuerDateObservations = issuerDateEvidence.freshObservations;
+    }
     if (opts.receipt) {
       if (opts["local-only"] || opts["html-only"]) throw new Error("only a full Discord dry-run can authorize delivery");
       writeJson(path.resolve(opts.receipt), { ...result, schema: "PREMIUM_FULL_VALIDATION_V1", validatedAt: new Date().toISOString(),
-        inputSha256: sha256(inputBytes), runtime: runtimeFingerprints(), ownership: batchOwnership(state, reports) });
+        inputSha256: sha256(inputBytes), runtime: runtimeFingerprints(null, issuerDateEvidence), ownership: batchOwnership(state, reports) });
     }
     console.log(JSON.stringify(result, null, 2));
     return;
@@ -267,18 +297,27 @@ async function post(opts) {
     }
   }
 
-  console.log(JSON.stringify({ ok: true, posted: results.filter(r => r.posted).length, results }, null, 2));
+  console.log(JSON.stringify({ ok: true, posted: results.filter(r => r.posted).length, results,
+    ...(issuerDateEvidence ? { issuerDateEvidence: issuerDateEvidence.fingerprint,
+      issuerDateObservations: issuerDateEvidence.freshObservations } : {}) }, null, 2));
   } finally { release(); }
+}
+
+export async function resolveReportIssuerDates(options) {
+  return resolveIssuerDateEvidence({ ...options,
+    skipVerified: (report, label, url) => isTimestampedDisclosureLabel(label, url, report.symbolCode) });
 }
 
 function sha256(bytes) { return crypto.createHash("sha256").update(bytes).digest("hex"); }
 
-function runtimeFingerprints(browserReadback = null) {
+function runtimeFingerprints(browserReadback = null, issuerDateEvidence = null) {
   const result = Object.fromEntries([fileURLToPath(import.meta.url), path.join(WORKER_DIR, "delivery-guard.mjs"),
     path.join(WORKER_DIR, "browser-source-readback.mjs"),
+    path.join(WORKER_DIR, "issuer-date-evidence.mjs"),
     path.join(WORKER_DIR, "verified-untimed-disclosures.json")].filter(file => fs.existsSync(file))
     .map(file => [path.basename(file), sha256(fs.readFileSync(file))]));
   if (browserReadback) result.host_browser_source_readback_sha256 = browserReadback.fingerprint.sha256;
+  if (issuerDateEvidence) result.host_issuer_date_evidence_sha256 = issuerDateEvidence.fingerprint.sha256;
   return result;
 }
 
@@ -293,11 +332,12 @@ function batchOwnership(state, reports) {
     .map(r => [r.alertId, state.claims[r.alertId]]));
 }
 
-export function assertValidationReceipt(receipt, inputBytes, state, reports, now = Date.now()) {
+export function assertValidationReceipt(receipt, inputBytes, state, reports, now = Date.now(), issuerDateEvidence = null) {
   const age = now - Date.parse(receipt.validatedAt);
   if (receipt.schema !== "PREMIUM_FULL_VALIDATION_V1" || receipt.ok !== true || receipt.localOnly || receipt.htmlOnly || receipt.browserSourceReadback ||
       !Number.isFinite(age) || age < 0 || age > 300_000 || receipt.inputSha256 !== sha256(inputBytes) ||
-      JSON.stringify(receipt.runtime) !== JSON.stringify(runtimeFingerprints()) ||
+      JSON.stringify(receipt.issuerDateEvidence || null) !== JSON.stringify(issuerDateEvidence?.fingerprint || null) ||
+      JSON.stringify(receipt.runtime) !== JSON.stringify(runtimeFingerprints(null, issuerDateEvidence)) ||
       JSON.stringify(receipt.ownership) !== JSON.stringify(batchOwnership(state, reports))) {
     throw new Error("validation receipt is stale or input/runtime/ownership changed; repeat the full dry-run");
   }
@@ -305,9 +345,21 @@ export function assertValidationReceipt(receipt, inputBytes, state, reports, now
 
 export async function prepareReportBatch(reports, state, { localOnly = false, htmlOnly = false,
   requireComplete = false, checkFreshness = assertNoNewerIrbankDisclosureMiss, checkUrls = verifyDisclosureUrls,
-  browserReadback = null } = {}) {
+  browserReadback = null, issuerDateEvidence = null, issuerDateFetchImpl = fetch, issuerDateRepairTargets = [] } = {}) {
   if (browserReadback && (!htmlOnly || localOnly)) throw new Error("browser source transport is limited to full HTML-only validation");
-  const ready = [], skipped = [], repairTargets = [];
+  if (issuerDateEvidence && localOnly) throw new Error("individual issuer date evidence requires full validation");
+  issuerDateEvidence?.assertUnchanged();
+  const ready = [], skipped = [], repairTargets = [], issuerDateFailures = new Map();
+  for (const target of issuerDateRepairTargets) issuerDateFailures.set(target.alertId,
+    [...(issuerDateFailures.get(target.alertId) || []), ...target.issues]);
+  if (issuerDateEvidence) {
+    try { await issuerDateEvidence.reverify({ fetchImpl: issuerDateFetchImpl, cache: new Map() }); }
+    catch (error) {
+      if (!Array.isArray(error.repairTargets)) throw error;
+      for (const target of error.repairTargets) issuerDateFailures.set(target.alertId,
+        [...(issuerDateFailures.get(target.alertId) || []), ...target.issues]);
+    }
+  }
   if (requireComplete) {
     const owners = new Set(reports.map(r => state.claims?.[r.alertId]?.claimId).filter(Boolean));
     for (const [alertId, claim] of Object.entries(state.claims || {})) {
@@ -324,13 +376,13 @@ export async function prepareReportBatch(reports, state, { localOnly = false, ht
     if (skipReason) { skipped.push({ alertId: original.alertId, skipped: true, reason: skipReason }); continue; }
     const report = structuredClone(original);
     report.symbolName = String(report.symbolName || "").trim() || String(claim.symbolName || "").trim();
-    const issues = [];
+    const issues = [...(issuerDateFailures.get(report.alertId) || [])];
     if (seen.has(report.alertId)) issues.push({ rule: "identity", message: "duplicate alertId in batch" });
     seen.add(report.alertId);
     if (claim.symbolCode && String(claim.symbolCode) !== String(report.symbolCode)) issues.push({ rule: "identity", message: "report/claim symbolCode differs" });
     if (claim.symbolName && report.symbolName !== claim.symbolName) issues.push({ rule: "identity", message: "report/claim symbolName differs" });
     let embed;
-    try { embed = buildEmbed(report, { htmlOnly }); }
+    try { embed = buildEmbed(report, { htmlOnly, issuerDateEvidence }); }
     catch (error) { issues.push(...(error.issues || [{ rule: "format", message: error.message }])); }
     // Fragment `validate` is local; the final full dry-run also checks every source and URL.
     if (!localOnly) {
@@ -352,6 +404,7 @@ export async function prepareReportBatch(reports, state, { localOnly = false, ht
     throw error;
   }
   browserReadback?.assertUnchanged();
+  issuerDateEvidence?.assertUnchanged();
   return { ready, skipped };
 }
 
@@ -652,7 +705,7 @@ function allowedSignalTypes() {
   return new Set(items.length ? items : [DEFAULT_SIGNAL_TYPES]);
 }
 
-export function buildEmbed(report, { htmlOnly = false } = {}) {
+export function buildEmbed(report, { htmlOnly = false, issuerDateEvidence = null } = {}) {
   const alertId = String(report.alertId || "").trim();
   if (!alertId) throw new Error("report is missing alertId");
   const issues = [];
@@ -690,7 +743,7 @@ export function buildEmbed(report, { htmlOnly = false } = {}) {
     check(validator.name, () => validator === assertNoMojibakeText
       ? validator(alertId, report, fieldMap)
       : validator === assertNoStaleDisclosureProxyLabels || validator === assertDisclosureLinksAreDirectDisclosures
-        ? validator(alertId, fieldMap, report, { htmlOnly }) : validator(alertId, fieldMap));
+        ? validator(alertId, fieldMap, report, { htmlOnly, issuerDateEvidence }) : validator(alertId, fieldMap));
   }
   const title = buildEmbedTitle(report);
 
@@ -1201,7 +1254,7 @@ function assertNoStaleSingleMaterialSummary(alertId, fieldMap) {
   }
 }
 
-function assertNoStaleDisclosureProxyLabels(alertId, fieldMap, report = {}, { htmlOnly = false } = {}) {
+function assertNoStaleDisclosureProxyLabels(alertId, fieldMap, report = {}, { htmlOnly = false, issuerDateEvidence = null } = {}) {
   const value = String(fieldMap.get("開示リンク") || "").trim();
   if (!value || value === "開示リンク未確認") return;
   const alwaysProxyPatterns = [
@@ -1226,7 +1279,8 @@ function assertNoStaleDisclosureProxyLabels(alertId, fieldMap, report = {}, { ht
     }
     const warrantBalanceAnnualFiling = /有価証券報告書/.test(label)
       && (hasDatedWarrantBalanceUncertainty(fieldMap, report, { htmlOnly })
-        || (isVerifiedUntimedDisclosure(normalizeDisclosureLabelForDisplay(label), url, report.symbolCode)
+        || ((isVerifiedUntimedDisclosure(normalizeDisclosureLabelForDisplay(label), url, report.symbolCode)
+          || issuerDateEvidence?.allows(report, label, url))
           && /新株予約権|ストック[・]?オプション|SO|潜在株式|希薄化/.test(String(fieldMap.get("注意点") || ""))));
     if (staleOfficialPatterns.some(pattern => pattern.test(label))
       && !hasSparseDisclosureFallback(fieldMap)
@@ -1310,14 +1364,14 @@ function assertDescriptiveLinkLabels(alertId, fieldMap) {
   }
 }
 
-function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap, report = {}) {
+function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap, report = {}, { issuerDateEvidence = null } = {}) {
   const value = String(fieldMap.get("開示リンク") || "").trim();
   if (value === "開示リンク未確認") return;
   for (const { label, url } of extractMarkdownLinks(value)) {
     if (!isDirectDisclosureLinkUrl(url)) {
       throw new Error(`report ${alertId} disclosure link must be a direct disclosure URL: ${label}`);
     }
-    if (!isTimestampedDisclosureLabel(label, url, report.symbolCode)) {
+    if (!isTimestampedDisclosureLabel(label, url, report.symbolCode) && !issuerDateEvidence?.allows(report, label, url)) {
       throw new Error(`report ${alertId} disclosure link label must be "YYYY-MM-DD 開示タイトル(hh:mm)" or "(hh:mm JST)"; date-only labels require a verified individual disclosure: ${label}`);
     }
   }

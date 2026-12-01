@@ -816,6 +816,51 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Portfolio assets successor differs from the exact reviewed source scope"):
                     review.review_member_release_source(self.repo, baseline, self.commit("Unrelated help"))
 
+    def test_fundamental_reliability_rejects_unpinned_product_scope_bytes_and_auth(self):
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n', review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        product_paths = frozenset({"weak_early_beta/new_a/fundamental_backlog.py", "scripts/windows/new-a-fundamental-stage.mjs"})
+        additions = frozenset({"weak_early_beta/new_a/fundamental_backlog.py"})
+        self.addCleanup(patch.stopall)
+        patch.object(review, "_FUNDAMENTAL_RELIABILITY_PRODUCT_PATHS", product_paths).start()
+        patch.object(review, "_FUNDAMENTAL_RELIABILITY_ADDITIONS", additions).start()
+        paths = product_paths | review._SUCCESSOR_REVIEW_PATHS
+        self.write("weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html", b"unchanged help")
+        for name in sorted(paths - review._FUNDAMENTAL_RELIABILITY_ADDITIONS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Approved portfolio assets source")
+        for name in sorted(paths):
+            self.write(name, b"reviewed " + name.encode())
+        candidate = self.commit("Reviewed fundamental recovery")
+        product_sha = review._product_digest(self.repo, candidate, review._FUNDAMENTAL_RELIABILITY_PRODUCT_PATHS)
+        with patch.object(review, "_FUNDAMENTAL_RELIABILITY_BASELINE", baseline):
+            with patch.object(review, "_FUNDAMENTAL_RELIABILITY_PRODUCT_SHA256", None):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review.review_member_release_source(self.repo, baseline, candidate)
+            with patch.object(review, "_FUNDAMENTAL_RELIABILITY_PRODUCT_SHA256", product_sha):
+                result = review.review_member_release_source(self.repo, baseline, candidate)
+                self.assertEqual(result["schema"], review.FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA)
+                self.assertEqual(result["member_audience"], "tiered")
+                self.assertTrue(result["owner_only_gate_preserved"])
+                for name in ("weak_early_beta/new_a/fundamental_backlog.py",
+                             "scripts/windows/new-a-fundamental-stage.mjs"):
+                    self.write(name, b"unreviewed altered amount")
+                    with self.assertRaisesRegex(ValueError, "Fundamental reliability successor differs from the reviewed bytes"):
+                        review.review_member_release_source(self.repo, baseline, self.commit("Changed assets bytes"))
+                    self.write(name, review.git(self.repo, "show", f"{candidate}:{name}"))
+                self.write(review.ENTRY, b"unreviewed authorization")
+                with self.assertRaisesRegex(ValueError, "existing Discord or owner authorization"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Changed authorization"))
+                self.write(review.ENTRY, review.git(self.repo, "show", f"{candidate}:{review.ENTRY}"))
+                self.write(review.CONFIG, config.replace(b'"tiered"', b'"role_only"'))
+                with self.assertRaisesRegex(ValueError, "approved Worker configuration"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Changed audience"))
+                self.write(review.CONFIG, config)
+                self.write("weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html", b"unreviewed help")
+                with self.assertRaisesRegex(ValueError, "Fundamental reliability successor differs from the exact reviewed source scope"):
+                    review.review_member_release_source(self.repo, baseline, self.commit("Unrelated help"))
+
     def test_capital_cutoff_rejects_unpinned_product_unreviewed_scope_bytes_and_auth(self):
         config = json.dumps(self.config, indent=2).encode().replace(
             b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n', review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)

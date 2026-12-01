@@ -11,7 +11,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, 'de104067eb6aefe70794f96ce94d7586311a6fff');
+  assert.equal(manifest.source_commit, '3571dd2681cdbd5a74806860d2918a8221c2d69b');
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
@@ -157,7 +157,7 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         calls.push('model-draft-all');
         fs.writeFileSync(output, JSON.stringify({ claimId, reports: [report, secondReport] }));
       } else {
-        assert(/^repair-[1-3]-/.test(stage));
+        assert(/^repair-[1-3]-/.test(stage), options.input.match(/修正指名[^\n]*/)?.[0]);
         calls.push('model-repair-one');
         assert.match(options.input, /執筆対象のalertId: \["second-owned-event"\]/);
         assert.match(options.input, /company-specific KPI is missing/);
@@ -222,6 +222,36 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
   options.invokeAnalysis = initialInvoke;
   options.runStep = ordinaryStep;
   delete options.browserSourceReadback;
+  calls.length = 0;
+
+  // Host pin plumbing only: the shared module's separate isolated tests validate
+  // actual row/PDF/claim proof bytes. This mocked receipt never reaches a send.
+  const issuerProof = path.join(repo, 'host-owned-issuer-date.json');
+  fs.writeFileSync(issuerProof, JSON.stringify({ isolatedFixture: 'fixed individual source' }));
+  const issuerSha = createHash('sha256').update(fs.readFileSync(issuerProof)).digest('hex');
+  options.config.issuerDateEvidence = { path: issuerProof, sha256: issuerSha };
+  options.runStep = async (exe, args, childOptions) => {
+    const result = await ordinaryStep(exe, args, childOptions);
+    if (!args.includes('post')) return result;
+    assert.equal(args[args.indexOf('--issuer-date-evidence') + 1], issuerProof);
+    assert.equal(args[args.indexOf('--issuer-date-evidence-sha256') + 1], issuerSha);
+    return { stdout: JSON.stringify({ ...JSON.parse(result.stdout), issuerDateEvidence: {
+      schema: 'PREMIUM_INDIVIDUAL_ISSUER_DATE_EVIDENCE_V1', sha256: issuerSha, claimId,
+      documents: [{ alertId: alert.alertId, url: 'https://example.com/isolated.pdf', documentSha256: '0'.repeat(64) }],
+    }, issuerDateObservations: [{ alertId: alert.alertId, url: 'https://example.com/isolated.pdf', documentSha256: '0'.repeat(64),
+      verificationMethod: 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH' }] }) };
+  };
+  assert.equal((await runNewAFundamentalStage(options)).imported, 2);
+  options.invokeAnalysis = async (exe, args, childOptions) => {
+    const exit = await initialInvoke(exe, args, childOptions);
+    if (childOptions.input.includes('実行環境の読み書き確認だけ')) fs.writeFileSync(issuerProof, 'changed after host pin');
+    return exit;
+  };
+  await assert.rejects(runNewAFundamentalStage(options), error => error.cloudFundamentalHeld === true
+    && /Host issuer publication evidence changed/.test(error.cause?.message));
+  options.invokeAnalysis = initialInvoke;
+  options.runStep = ordinaryStep;
+  delete options.config.issuerDateEvidence;
   calls.length = 0;
 
   const retained = path.join(repo, '.cache', 'weak_early_beta', 'new-a-private', 'fundamentals', 'verified', `${today}.json`);

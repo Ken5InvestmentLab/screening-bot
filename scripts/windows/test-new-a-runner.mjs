@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { verifyAcceptedWorker } from './weak-early-beta-daily-runner.mjs';
 import { capturePreProviderCacheFailure, repeatedPreProviderCacheFailure, verifyPreProviderCacheRecovery } from './new-a-pre-provider-cache-recovery.mjs';
 import { jstDay } from './weak-early-beta-run-journal.mjs';
+import { acquireTaskEntryArbitration, assertNoFundamentalOwner } from './task-entry-arbitration.mjs';
 import taskRoute from './new-a-task-route.cjs';
 const HERE=path.dirname(fileURLToPath(import.meta.url)),ROOT=path.resolve(HERE,'../..');
 const source=fs.readFileSync(path.join(HERE,'weak-early-beta-daily-runner.mjs'),'utf8');
@@ -41,7 +42,7 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
  let metadata={identity:'NEW_A_CLOUD_DAILY_V1',strategy:'A_BASE',entry:'new-a-verified-daily-v1',latest_session:today,selector_rows_latest:detected,detection_executed:true,source_version:'a'.repeat(64),snapshot_sha256:'b'.repeat(64),source_sha256:'c'.repeat(64),dry_run:false};
  if(process.env.NEW_A_REAL_E2E_RECEIPT){const proof=JSON.parse(fs.readFileSync(process.env.NEW_A_REAL_E2E_RECEIPT,'utf8'));assert.equal(proof.passed,true);const bundle=JSON.parse(fs.readFileSync(path.join(proof.private_bundle_directory,'receipt.json'),'utf8'));metadata={...metadata,source_version:bundle.source_version,snapshot_sha256:proof.snapshot_sha256,source_sha256:proof.source_sha256};}
  // No external process is ever created. Optional real receipt is injected by tests below as metadata only.
- const context={fs,path,isDeepStrictEqual,console:{log(){},error(){}},process:{pid:1234,platform:'linux',env:{},exitCode:0},Date,JSON,randomUUID:crypto.randomUUID,createHash:crypto.createHash,
+ const context={fs,path,isDeepStrictEqual,assertNoFundamentalOwner,console:{log(){},error(){}},process:{pid:1234,platform:'linux',env:{},exitCode:0},Date,JSON,randomUUID:crypto.randomUUID,createHash:crypto.createHash,
   loadDailyConfig:()=>config,readJson:p=>JSON.parse(fs.readFileSync(p,'utf8')),writeJson:write,atomicJson:write,appendEvent:(p,v)=>{fs.mkdirSync(path.dirname(p),{recursive:true});fs.appendFileSync(p,JSON.stringify(v)+'\n');},
   loadDotEnv:()=>{},jstDate:()=>today,newATaskPlan:taskRoute.newATaskPlan,parseGitStatus:s=>s.trim()?['dirty']:[],
   probeFundamentalModel:async()=>{assert(detected>0);calls.push({args:['fundamental-model-preflight']});if(!modelOK)throw Error('model unavailable');},
@@ -443,11 +444,20 @@ test('Native source recovery uses retained packets, one normal publication and n
 });
 test('A-only launch preflight passes with absent fundamental config; legacy still requires it',async()=>{
  const {repo,runtime}=fixture(),configPath=path.join(repo,'daily.json');write(configPath,{});const python=path.join(repo,'python.fixture'),node=path.join(repo,'node.fixture');for(const p of [python,node,path.join(repo,'.env'),path.join(repo,'weak-early-beta-gate/.env')])fs.writeFileSync(p,'');const corpus=path.join(repo,'.cache/weak_early_beta/tse_daily.csv');fs.mkdirSync(path.dirname(corpus),{recursive:true});fs.writeFileSync(corpus,'SYNTHETIC_NOT_A_PRICE_CORPUS');write(corpus.replace('.csv','.source-quality.json'),{identity:'CLOUD_SOURCE_QUALITY_V1',daily_sha256:hash(fs.readFileSync(corpus)),sourceRows:0});const config={repoPath:repo,runtimeDir:runtime,pythonPath:python,nodePath:node};
- const context={fs,path,process:{platform:'linux'},runnerRepo:repo,createHash:crypto.createHash,loadDailyConfig:()=>config,readJson:p=>JSON.parse(fs.readFileSync(p,'utf8')),real:p=>fs.realpathSync.native(p),npmInvocation:()=>({exe:node,args:['NO_EXEC']}),execFileSync:()=>{throw Error('REAL_EXEC_FORBIDDEN');}};vm.createContext(context);vm.runInContext(preflight.slice(preflight.indexOf('function inside('),preflight.indexOf('// Read-only:')),context);vm.runInContext(preflight.slice(preflight.indexOf('export async function launchPreflight'),preflight.indexOf('if (process.argv[1]')).replace('export async function','async function')+'\nglobalThis.check=launchPreflight;',context);
+ const context={fs,path,assertNoFundamentalOwner,process:{platform:'linux'},runnerRepo:repo,createHash:crypto.createHash,loadDailyConfig:()=>config,readJson:p=>JSON.parse(fs.readFileSync(p,'utf8')),real:p=>fs.realpathSync.native(p),npmInvocation:()=>({exe:node,args:['NO_EXEC']}),execFileSync:()=>{throw Error('REAL_EXEC_FORBIDDEN');}};vm.createContext(context);vm.runInContext(preflight.slice(preflight.indexOf('function inside('),preflight.indexOf('// Read-only:')),context);vm.runInContext(preflight.slice(preflight.indexOf('export async function launchPreflight'),preflight.indexOf('if (process.argv[1]')).replace('export async function','async function')+'\nglobalThis.check=launchPreflight;',context);
  const command=(_,args)=>args.includes('branch')?'research/weak-early-beta':args.includes('remote')?'https://github.com/Ken5InvestmentLab/screening-bot.git':args.includes('rev-parse')?'f'.repeat(40):'';
  assert.equal((await context.check(configPath,{strategy:'A_BASE',platform:'linux',command})).ok,true);await assert.rejects(context.check(configPath,{strategy:'legacy',platform:'linux',command}));receipts.push({case:'launch_preflight_no_fundamental_A_only',passed:true,credentialsRead:false});
 });
 test.after(()=>{write(path.join(ROOT,'.cache/new-a-runner-tests/verification.json'),{passed:true,groups:receipts.length,checks:receipts,scope:'EXACT_STAGED_MAIN_AND_PREFLIGHT_WITH_SYNTHETIC_CONFIG_EMPTY_ENV_FAKE_SUBPROCESS_NETWORK_BOUNDARIES',actualSubprocessesExecuted:0,actualNotifications:0,actualGitWrites:0,actualDeployments:0,sourceHashes:{runner:hash(source),preflight:hash(preflight),journal:hash(journal)}});});
+
+test('a research arbitrator interleaved before daily wx is rejected after wx without changing the old result',async()=>{
+ const f=runnerFixture(),file=path.join(f.runtime,'daily-latest.json');
+ const old={identity:'WEAK_EARLY_CLOUD_DAILY_V1',date:'2026-11-12',startedAt:'2026-11-12T08:00:00Z',ok:false,stage:'detection'};
+ write(file,old);const before=fs.readFileSync(file);let calls=0,arbitration;
+ f.context.assertNoFundamentalOwner=runtime=>{assertNoFundamentalOwner(runtime);if(++calls===1)arbitration=acquireTaskEntryArbitration(runtime,{kind:'RETAINED_FUNDAMENTAL_RECOVERY'});};
+ try {await f.run();assert.equal(calls,1);assert(fs.readFileSync(file).equals(before));assert(!fs.existsSync(path.join(f.runtime,'daily.lock')));assert(fs.existsSync(arbitration.file));assert(!f.calls.some(c=>c.args.includes('daily')||c.args.includes('is-business-day')));}
+ finally {arbitration?.release();}
+});
 
 
 test('Unavailable fundamental model does not create a claim and still publishes detection',async()=>{

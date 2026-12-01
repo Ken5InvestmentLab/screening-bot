@@ -12,19 +12,19 @@ import { launchPreflight } from './weak-early-beta-launch-preflight.mjs';
 import { startInvocation, boundedPreflight, readRecord, recoveryPlan, atomicJson, jstDay } from './weak-early-beta-run-journal.mjs';
 import { verifyPreflightReconciliation, claimPreflightReconciliation } from './preflight-reconciliation.mjs';
 import { verifyPreProviderCacheRecovery } from './new-a-pre-provider-cache-recovery.mjs';
+import { acquireTaskEntryArbitration } from './task-entry-arbitration.mjs';
 
 // The audit file is written before reading config, inspecting processes, or hashing data.
 export async function taskEntry(configPath, { task = 'cloud-3', start = false, reconciliationFile = null, delayedRecord = null, acceptanceApplication = null, admissionContinuationFile = null,
   auditDirectory = path.join(os.homedir(), 'Documents', 'Codex', 'Cloud_task_invocations'),
   bridge = delayedBridge, check = file => launchPreflight(file, { strategy: task === "cloud-5" ? "legacy" : "A_BASE" }), load = loadDailyConfig, launch = spawn, retryOptions = {}, continuationOptions = {} } = {}) {
   const invocation = startInvocation(auditDirectory, { task, configPath });
-  let fd, guard;
+  let arbitration;
   try {
     const config = load(configPath);
     const runtime = path.resolve(config.runtimeDir);
     fs.mkdirSync(runtime, { recursive: true });
-    guard = path.join(runtime, 'task-entry.lock');
-    try { fd = fs.openSync(guard, 'wx'); fs.writeFileSync(fd, invocation.value.id); fs.fsyncSync(fd); }
+    try { arbitration = acquireTaskEntryArbitration(runtime, invocation.value.id); }
     catch (error) { if (error.code !== 'EEXIST') throw error; return invocation.update({ status: 'observe', reason: 'Another task-entry owns launch arbitration; inspect its record, do not delete the lock' }); }
     if(admissionContinuationFile && (task!=='cloud-2'||delayedRecord||reconciliationFile||acceptanceApplication))throw Error('Distinct cloud-2 native admission continuation required');
     if(delayedRecord) {
@@ -109,7 +109,7 @@ export async function taskEntry(configPath, { task = 'cloud-3', start = false, r
     } finally { fs.closeSync(output); }
     return invocation.value;
   } catch (error) { return invocation.update({ status: 'recovery-required', reason: String(error.message || error).slice(0, 1500) }); }
-  finally { if (fd !== undefined) { fs.closeSync(fd); if (fs.readFileSync(guard, 'utf8') === invocation.value.id) fs.unlinkSync(guard); } }
+  finally { if (arbitration !== undefined) arbitration.release(); }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (!process.argv[2]) throw new Error('Expected daily config path');

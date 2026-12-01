@@ -33,6 +33,48 @@ ledger before retry; never remove the journal/lock to bypass that protection.
 Preserve existing Discord/Sheets readback after delivery. These changes do not
 change research quality, model, schedule, GAS, or the collection contract.
 
+## Individual official publication dates
+
+Keep verified clocks as `(hh:mm)` or `(hh:mm JST)`. When an individually read
+issuer PDF and its actual official publication row give only a date, use
+`YYYY-MM-DD タイトル(時刻記載なし)` only before the host observation JST day.
+Cloud retains its stricter immutable claim `analysisCutoff` JST day. Never
+assign midnight or a PDF metadata/file time.
+Existing individually reviewed inventory entries remain compatible.
+
+For other date-only originals, retain one `disclosures` entry per exact URL with
+`title`, `publishedAt:"YYYY-MM-DD"`,
+`publishedAtPrecision:"date_only"`, `contentReviewed:true`, `contentSha256`
+(the actual full PDF SHA256), and `reviewedPageCount` (all pages actually read).
+Keep `publicationSourceUrl` and `publicationRecord` as the locator into the
+actual issuer publication row: `{tag:"dt-dd",publicationField:{tag:"dt"},
+linkField:{tag:"dd"},title:"exact anchor text",listedUrl:"https://..."}`.
+Supported row tags are `tr`, `li`, `article`, `a`, and `dt-dd`; fields select
+one actual date element. These are hints, never a claim that verification passed.
+If the dated row links a library rather than the PDF, also retain
+`documentListing:{sourceUrl:"exact row-linked URL",scopeStart:"unique original
+HTML boundary",scopeEnd:"unique original HTML boundary",title:"exact PDF
+anchor text"}`. The individual PDF must be inside that actual library scope.
+
+The normal full worker independently GETs and retains the actual issuer HTML
+and PDF, checks the owned company identity, exact dated row/anchor, known-clock
+absence, prior-day cutoff and read-PDF hash, then pins the host evidence. Missing
+or inconsistent locators are named repair targets; keep good drafts and repair
+only those targets. No all-issuer audit, TDnet absence proof, or new collection
+is required. Premium claims without an immutable cutoff retain their existing
+runtime-visible material behavior: the host resolution's actual observed time
+binds the proof, not a model-selected cutoff or the older claim timestamp.
+Full freshness and direct-URL checks still run before any send. Normal post
+freshly retrieves the selected individual HTML row/anchor and original PDF
+again, comparing its actual publication facts and PDF hash to the retained proof.
+
+A full dry-run that creates date evidence returns `issuerDateEvidence.path`
+and `.sha256`. Pass those exact values as `--issuer-date-evidence <path>` and
+`--issuer-date-evidence-sha256 <sha256>` on the normal post together with the
+validation receipt. The proof is reread and bound to the same claim, cutoff,
+input and receipt. A changed proof or original requires a new full dry-run;
+never recompute a trusted expected hash to accept changed bytes.
+
 1. Run `node premium_worker/worker.mjs collect`.
    If the automation prompt says the current startup is a delayed start for the
    intended 13:05 or 15:36 run window and `collect` is skipped only by the

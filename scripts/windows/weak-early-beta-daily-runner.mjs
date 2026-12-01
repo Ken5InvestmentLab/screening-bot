@@ -1,4 +1,5 @@
 import { runNewAFundamentalStage } from './new-a-fundamental-stage.mjs';
+import { assertNoFundamentalOwner } from './task-entry-arbitration.mjs';
 import { delayedBridge } from './delayed-run-bridge.mjs';
 import { continuationForRunner, consumeAdmissionContinuation, beginAdmissionExecution } from './native-admission-continuation.mjs';
 import fs from 'node:fs';
@@ -605,12 +606,15 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
   };
   try {
     try {
+      assertNoFundamentalOwner(runtime);
       fs.writeFileSync(lock, startedAt, { flag: 'wx' });
     } catch (error) {
       if (error.code === 'EEXIST') throw new Error('Cloud daily runner lock exists; inspect the previous run before retrying');
       throw error;
     }
     ownsLock = true;
+    try { assertNoFundamentalOwner(runtime); }
+    catch (error) { preservePriorCompletion = true; throw error; }
     let delayedExecuting=null;
     if(delayedPlan&&!nativeDelayed) { delayedExecuting=delayedBridge(config,'begin',delayedClaimFile,['--root-pid',String(process.pid),'--started-at',startedAt]);result.delayedRecovery=delayedExecuting; }
     if (reconciliationFile) preservePriorCompletion = true;

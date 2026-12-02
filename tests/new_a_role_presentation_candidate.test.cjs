@@ -519,3 +519,138 @@ test('history date ordering follows the pre-sorted settlement index rather than 
  a.deepEqual(Array.from(ui.matchingHistory(index,{...filters,order:'oldest'})),[2,1,0]);
  a.deepEqual(Array.from(ui.matchingHistory(index,{...filters,order:'symbol'})),[1,2,0]);
 });
+
+// A small DOM fixture exercises node moves and identity without adding a browser dependency.
+function stockLayoutDocument() {
+ const doc={};
+ const descendants=node=>node.children.flatMap(child=>[child,...descendants(child)]);
+ const matches=(node,selector)=>{
+  const tag=selector.match(/^[a-z][\w-]*/)?.[0];
+  if(tag&&node.localName!==tag)return false;
+  const id=selector.match(/#([\w-]+)/)?.[1];
+  if(id&&node.getAttribute('id')!==id)return false;
+  for(const [,name] of selector.matchAll(/\.([\w-]+)/g))if(!node.classList.contains(name))return false;
+  for(const [,name,value] of selector.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)){
+   if(!node.hasAttribute(name)||value!==undefined&&node.getAttribute(name)!==value)return false;
+  }
+  return true;
+ };
+ class Node {
+  constructor(tag,text=''){this.localName=tag;this.value=text;this.childNodes=[];this.attrs=new Map();this.ownerDocument=doc;
+   this.dataset=new Proxy({},{set:(obj,key,value)=>{obj[key]=value;this.attrs.set('data-'+key.replace(/[A-Z]/g,c=>'-'+c.toLowerCase()),String(value));return true;}});}
+  get children(){return this.childNodes.filter(node=>node.localName);}
+  get cells(){return this.localName==='tr'?this.children.filter(node=>['td','th'].includes(node.localName)):undefined;}
+  get className(){return this.getAttribute('class')||'';}
+  set className(value){this.setAttribute('class',value);}
+  get classList(){return {contains:name=>this.className.split(/\s+/).includes(name),add:(...names)=>{this.className=[...new Set([...this.className.split(/\s+/).filter(Boolean),...names])].join(' ');}};}
+  get textContent(){return this.localName?this.childNodes.map(node=>node.textContent).join(''):this.value;}
+  set textContent(value){this.replaceChildren(new Node(null,String(value)));}
+  get hidden(){return this.hasAttribute('hidden');}
+  set hidden(value){if(value)this.setAttribute('hidden','');else this.attrs.delete('hidden');}
+  setAttribute(name,value){this.attrs.set(name,String(value));}
+  getAttribute(name){return this.attrs.get(name)??null;}
+  hasAttribute(name){return this.attrs.has(name);}
+  append(...nodes){for(let node of nodes){if(typeof node==='string')node=new Node(null,node);node.remove();node.parentNode=this;this.childNodes.push(node);}}
+  prepend(...nodes){const old=[...this.childNodes];this.replaceChildren(...nodes,...old);}
+  replaceChildren(...nodes){for(const node of this.childNodes)node.parentNode=null;this.childNodes=[];this.append(...nodes);}
+  remove(){if(this.parentNode){this.parentNode.childNodes=this.parentNode.childNodes.filter(node=>node!==this);this.parentNode=null;}}
+  querySelectorAll(selector){let current=[this],direct=false;
+   for(const part of selector.replaceAll('>',' > ').trim().split(/\s+/)){
+    if(part===':scope')continue;
+    if(part==='>'){direct=true;continue;}
+    current=[...new Set(current.flatMap(node=>(direct?node.children:descendants(node)).filter(child=>matches(child,part))))];direct=false;
+   }
+   return current;
+  }
+  querySelector(selector){return this.querySelectorAll(selector)[0]??null;}
+ }
+ doc.createElement=tag=>new Node(tag);
+ doc.createTextNode=text=>new Node(null,text);
+ doc.node=(tag,attrs={},...children)=>{const node=doc.createElement(tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);node.append(...children);return node;};
+ doc.fingerprint=node=>JSON.stringify([node.localName,[...node.attrs],node.value,node.childNodes.map(doc.fingerprint)]);
+ return doc;
+}
+
+function stockLayoutFixture() {
+ const doc=stockLayoutDocument(),n=doc.node;
+ const stat=(label,value,date)=>n('div',{},n('dt',{},label),n('dd',{},value,...(date?[n('small',{},date)]:[])));
+ const details=(profit='1,700円（6.8%）',exitDate)=>n('div',{class:'cloud-stock-detail'},
+  n('dl',{class:'scenario-stats'},stat('対象日終値','267円','2026-12-02'),stat('検出日終値','248円','2026-11-18'),
+   stat('仮想開始価格','250円','2026-11-27'),stat(exitDate?'仮想決済 成績':'仮想保有 評価損益',profit,exitDate)),
+  n('div',{class:'actions'},n('button',{'data-member-fundamental':'7.2026-11-18.2120',class:'cloud-stock-action'},'ファンダ'),
+   n('a',{href:'https://jp.tradingview.com/chart/?symbol=TSE%3A2120',class:'cloud-stock-action'},'チャート')));
+ const holdingDetail=details(),button=holdingDetail.querySelector('button'),chart=holdingDetail.querySelector('a');
+ const holding=n('tr',{'data-original-row':'holding'},n('td',{'data-label':'銘柄'},'LIFULL (2120)',holdingDetail),
+  n('td',{'data-label':'評価損益'},n('span',{class:'cloud-pnl positive'},'+1,700円 ',n('small',{},'（+6.8%）'))),
+  n('td',{'data-label':'仮想買付日'},'2026-11-27'),n('td',{'data-label':'仮想決済予定日'},'2026-12-08'));
+ const watchDetail=details();
+ const stats=watchDetail.querySelector('dl');
+ stats.replaceChildren(stat('対象日終値','未確認'),stat('検出日終値','248円','2026-11-18'),stat('個別成績','未確定'));
+ const watchStock=n('span',{class:'cloud-stock'},n('strong',{},'監視銘柄'),n('small',{},'2120'));
+ const watch=n('tr',{'data-current-watch':'',hidden:'','data-original-row':'watch'},n('td',{},watchStock),n('td',{},'2026-11-18'),n('td',{},watchDetail));
+ const endedDetail=details('-2,500円（-10%）','2026-12-02');
+ const ended=n('article',{'data-reference-kind':'HOLD_ENDED','data-reference-symbol':'2120'},
+  n('span',{class:'cloud-stock'},'LIFULL'),n('div',{class:'cloud-card-pnl'},n('small',{},'確定損益'),
+   n('span',{class:'cloud-pnl negative'},'-2,500円 ',n('small',{},'（-10%）'))),endedDetail);
+ const other=n('article',{'data-reference-kind':'HOLD_STARTED'},n('div',{class:'cloud-card-pnl'},
+  n('span',{class:'cloud-pnl'},'別の損益')),details());
+ const fragment=n('main',{},n('section',{id:'new-a-model-holdings'},n('table',{'data-finite-table':'holdings'},n('tbody',{},holding))),
+  n('section',{'aria-labelledby':'new-a-watch-heading'},n('table',{},n('tbody',{},watch))),n('div',{class:'cloud-stock-grid'},ended,other));
+ const source=fs.readFileSync(path.join(src,'member-loader.js'),'utf8');
+ const begin=source.indexOf('  function normalizeCurrentStockLayout(fragment) {');
+ const end=source.indexOf('  function acknowledgeSourceHolds(',begin);
+ a.ok(begin>0&&end>begin);
+ const normalize=vm.runInNewContext('('+source.slice(begin,end).trim()+')',{document:doc});
+ return {doc,fragment,holding,holdingDetail,watch,watchStock,watchDetail,ended,endedDetail,other,button,chart,normalize};
+}
+
+test('current rows keep prices, dates, hidden watches and original fundamental nodes in a single layout',()=>{
+ const f=stockLayoutFixture(),item=f.button.getAttribute('data-member-fundamental'),items=new Map([[item,f.button]]);
+ f.normalize(f.fragment);
+ a.equal(f.holding.cells.length,1);a.equal(f.holding.cells[0].getAttribute('colspan'),'4');
+ a.ok(f.holding.classList.contains('cloud-current-row'));
+ a.equal(f.holding.querySelector('.cloud-current-stock').textContent,'LIFULL (2120)');
+ a.match(f.holding.querySelector('.cloud-current-result').textContent,/^評価損益\+1,700円/);
+ a.deepEqual(f.holdingDetail.querySelector('dl').children.map(node=>node.dataset.stockField),['current','signal','entry','planned']);
+ a.equal((f.holding.textContent.match(/1,700円/g)||[]).length,1);
+ a.equal((f.holding.textContent.match(/2026-11-27/g)||[]).length,1);
+ for(const value of ['267円','248円','250円','2026-12-02','2026-11-18','2026-11-27','2026-12-08'])a.ok(f.holding.textContent.includes(value),value);
+ a.equal(f.holdingDetail.querySelector('button'),f.button);a.equal(items.get(item),f.button);
+ a.equal(f.button.getAttribute('data-member-fundamental'),item);a.equal(f.holdingDetail.querySelector('a'),f.chart);
+ a.equal(f.chart.getAttribute('href'),'https://jp.tradingview.com/chart/?symbol=TSE%3A2120');
+ a.equal(f.watch.hidden,true);a.ok(f.watch.hasAttribute('data-current-watch'));a.equal(f.watch.cells.length,1);
+ a.equal(f.watch.querySelector('.cloud-stock'),f.watchStock);
+ a.equal(f.watch.querySelector('.cloud-current-meta').textContent,'監視開始日2026-11-18');
+ a.match(f.watchDetail.textContent,/対象日終値未確認/);a.doesNotMatch(f.watchDetail.textContent,/個別成績未確定/);
+ a.equal(f.holding.getAttribute('data-original-row'),'holding');a.equal(f.watch.getAttribute('data-original-row'),'watch');
+ const snapshot=f.doc.fingerprint(f.fragment);f.normalize(f.fragment);a.equal(f.doc.fingerprint(f.fragment),snapshot);
+});
+
+test('daily cards remove only equal duplicate profit and retain its actual settlement date and differing values',()=>{
+ const f=stockLayoutFixture();f.normalize(f.fragment);
+ a.equal((f.ended.textContent.match(/2,500円/g)||[]).length,1);
+ const settled=f.endedDetail.querySelector('[data-stock-field="settled"]');
+ a.equal(settled?.textContent,'仮想決済日2026-12-02');
+ a.ok(f.ended.querySelector('.cloud-card-pnl').classList.contains('cloud-current-result'));
+ a.ok(f.other.textContent.includes('別の損益'));a.ok(f.other.textContent.includes('1,700円（6.8%）'));
+ a.equal(f.ended.getAttribute('data-reference-kind'),'HOLD_ENDED');
+ a.equal(f.ended.getAttribute('data-reference-symbol'),'2120');
+ const source=fs.readFileSync(path.join(src,'member-loader.js'),'utf8');
+ a.match(source,/if \(!aggregatesOnly\) \{\s*addHoldingProfitTotal\(template.content\);\s*acknowledgeSourceHolds\(template.content,asOf\);\s*normalizeCurrentStockLayout\(template.content\);\s*\}/);
+});
+
+test('distinct entry dates and unresolved valuations remain visible instead of being normalized to duplicates',()=>{
+ const f=stockLayoutFixture();
+ const stats=f.holdingDetail.querySelector('dl'),entry=stats.children.find(node=>node.querySelector('dt').textContent==='仮想開始価格');
+ entry.querySelector('small').textContent='2026-11-26';
+ const outcome=stats.children.find(node=>node.querySelector('dt').textContent==='仮想保有 評価損益');
+ outcome.querySelector('dt').textContent='個別成績';outcome.querySelector('dd').textContent='仮想保有中・評価未確認';
+ f.holding.querySelector('.cloud-pnl').textContent='未確認';
+ f.normalize(f.fragment);
+ a.deepEqual(stats.children.map(node=>node.dataset.stockField),['current','signal','entry','entry-date','planned','outcome']);
+ a.ok(f.holding.textContent.includes('2026-11-26'));a.ok(f.holding.textContent.includes('仮想買付日2026-11-27'));
+ a.ok(f.holding.textContent.includes('個別成績仮想保有中・評価未確認'));
+ a.equal(f.holding.querySelector('.cloud-current-result').textContent,'評価損益未確認');
+ a.equal(f.watchDetail.querySelector('dl').children[0].dataset.stockField,'current');
+ a.equal(f.watchDetail.querySelector('dl').children[1].dataset.stockField,'signal');
+});

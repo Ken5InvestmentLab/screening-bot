@@ -121,7 +121,11 @@
     }
     if (!aggregatesOnly) expandStockDetails(template.content);
     if (!aggregatesOnly && markup.includes('data-reference-cards')) expandStockCards(template.content);
-    if (!aggregatesOnly) {addHoldingProfitTotal(template.content);acknowledgeSourceHolds(template.content,asOf);}
+    if (!aggregatesOnly) {
+      addHoldingProfitTotal(template.content);
+      acknowledgeSourceHolds(template.content,asOf);
+      normalizeCurrentStockLayout(template.content);
+    }
     return { fragment: template.content, items };
   }
 
@@ -132,6 +136,104 @@
       panel.className = 'cloud-stock-detail';
       panel.append(...Array.from(detail.childNodes).filter(node => node.localName !== 'summary'));
       detail.replaceWith(panel);
+    }
+  }
+
+  // Arrange verified retained markup in the browser without rewriting its source data.
+  function normalizeCurrentStockLayout(fragment) {
+    const doc = fragment.ownerDocument || document;
+    const labelOf = stat => stat.querySelector(':scope > dt')?.textContent.trim();
+    const fields = { '対象日終値':'current', '仮想開始価格':'entry', '開始価格（参考）':'entry',
+      '仮想買付日':'entry-date', '仮想決済予定日':'planned', '検出日終値':'signal',
+      '仮想保有 評価損益':'outcome', '仮想決済 成績':'outcome', '個別成績':'outcome' };
+    const order = ['current','signal','entry','entry-date','planned','settled','outcome'];
+    const compact = value => value.replace(/[+\s,（）()]/g, '').replace(/−/g, '-');
+    const statFrom = (label, nodes, field) => {
+      const stat=doc.createElement('div'),dt=doc.createElement('dt'),dd=doc.createElement('dd');
+      dt.textContent=label;
+      dd.append(...nodes);
+      stat.dataset.stockField=field;
+      stat.append(dt,dd);
+      return stat;
+    };
+    const arrange = (detail, authoritative) => {
+      const stats=detail.querySelector(':scope > dl.scenario-stats');
+      if (!stats) return;
+      for (const stat of Array.from(stats.children)) {
+        const label=labelOf(stat),dd=stat.querySelector(':scope > dd');
+        if (fields[label]) stat.dataset.stockField=fields[label];
+        if (label==='個別成績' && dd?.textContent.trim()==='未確定') {
+          stat.remove();
+          continue;
+        }
+        if (!authoritative || !dd || !['仮想保有 評価損益','仮想決済 成績'].includes(label)) continue;
+        const dates=Array.from(dd.children).filter(node=>node.localName==='small' && /^\d{4}-\d{2}-\d{2}$/.test(node.textContent.trim()));
+        const value=Array.from(dd.childNodes).filter(node=>!dates.includes(node)).map(node=>node.textContent).join('');
+        if (!value.includes('円') || compact(value)!==compact(authoritative.textContent)) continue;
+        if (dates.length) {
+          stat.querySelector(':scope > dt').textContent='仮想決済日';
+          dd.replaceChildren(...dates.flatMap(node=>Array.from(node.childNodes)));
+          stat.dataset.stockField='settled';
+        } else stat.remove();
+      }
+      const children=Array.from(stats.children);
+      children.sort((a,b)=>{
+        const rank=node=>order.includes(node.dataset.stockField)?order.indexOf(node.dataset.stockField):order.length;
+        return rank(a)-rank(b);
+      });
+      stats.append(...children);
+    };
+    const normalizeRow = (row, holding) => {
+      if (row.localName!=='tr' || !row.cells || row.classList.contains('cloud-current-row')) return;
+      const cells=Array.from(row.cells);
+      if (cells.length!==(holding?4:3)) return;
+      const first=cells[0],stock=doc.createElement('div');
+      stock.className='cloud-current-stock';
+      const detail=row.querySelector('.cloud-stock-detail') || doc.createElement('div');
+      detail.classList.add('cloud-stock-detail');
+      stock.append(...Array.from(first.childNodes).filter(node=>node!==detail));
+      first.replaceChildren(stock);
+      first.setAttribute('colspan',String(cells.length));
+      let stats=detail.querySelector(':scope > dl.scenario-stats');
+      if (!stats) {
+        stats=doc.createElement('dl');
+        stats.className='scenario-stats';
+        detail.prepend(stats);
+      }
+      let authoritative=null;
+      if (holding) {
+        const result=doc.createElement('div'),label=doc.createElement('small');
+        result.className='cloud-current-result';
+        label.textContent=cells[1].getAttribute('data-label') || '評価損益';
+        result.append(label,...Array.from(cells[1].childNodes));
+        first.append(result);
+        authoritative=result.querySelector('.cloud-pnl');
+        const entry=Array.from(stats.children).find(stat=>fields[labelOf(stat)]==='entry');
+        const sameEntryDate=Array.from(entry?.querySelectorAll('small') || []).some(node=>node.textContent.trim()===cells[2].textContent.trim());
+        if (!sameEntryDate) stats.append(statFrom('仮想買付日',Array.from(cells[2].childNodes),'entry-date'));
+        stats.append(statFrom('仮想決済予定日',Array.from(cells[3].childNodes),'planned'));
+      } else {
+        const meta=doc.createElement('dl');
+        meta.className='cloud-current-meta';
+        meta.append(statFrom('監視開始日',Array.from(cells[1].childNodes),'watch-start'));
+        first.append(meta);
+        // Preserve any non-detail status metadata from the former third cell.
+        first.append(...Array.from(cells[2].childNodes).filter(node=>node!==detail));
+      }
+      first.append(detail);
+      for (const cell of cells.slice(1)) cell.remove();
+      row.classList.add('cloud-current-row');
+      arrange(detail,authoritative);
+    };
+    for (const row of fragment.querySelectorAll('#new-a-model-holdings [data-finite-table="holdings"] tbody > tr')) normalizeRow(row,true);
+    for (const row of fragment.querySelectorAll('[aria-labelledby="new-a-watch-heading"] tr[data-current-watch]')) normalizeRow(row,false);
+    for (const card of fragment.querySelectorAll('.cloud-stock-grid > article')) {
+      if (card.localName!=='article') continue;
+      card.querySelector(':scope > .cloud-stock')?.classList.add('cloud-current-stock');
+      const result=card.querySelector(':scope > .cloud-card-pnl');
+      result?.classList.add('cloud-current-result');
+      const detail=card.querySelector(':scope > .cloud-stock-detail');
+      if (detail) arrange(detail,result?.querySelector('.cloud-pnl'));
     }
   }
 

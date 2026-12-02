@@ -281,6 +281,10 @@
   // MONITOR_RESET closes a detector episode, not necessarily a live watch.
   // Keep the actual WATCH_TERMINAL card and omit that internal bookkeeping.
   function expandStockCards(fragment) {
+    for (const label of fragment.querySelectorAll('.cloud-transition--watch-end')) {
+      const text = Array.from(label.childNodes).filter(node => node.nodeType === 3).map(node => node.textContent).join('').trim();
+      if (text === '仮想保有開始見送り') label.classList.replace('cloud-transition--watch-end', 'cloud-transition--entry-skipped');
+    }
     for (const card of fragment.querySelectorAll('.cloud-stock-grid > article')) {
       if (card.dataset.referenceKind === 'MONITOR_RESET') {
         card.remove();
@@ -332,6 +336,20 @@
       if (heading) heading.textContent = '銘柄一覧';
       const labelOrder = group.querySelector('[data-reference-sort="kind"]');
       if (labelOrder) labelOrder.textContent = 'ラベル順';
+    }
+    for (const section of fragment.querySelectorAll('[aria-labelledby="new-a-events-heading"]')) {
+      const summary = section.querySelector(':scope > .cloud-transition-summary');
+      if (!summary || !section.querySelector('[data-reference-cards]') || summary.querySelector('.cloud-transition--entry-candidate')) continue;
+      const count = section.querySelectorAll('[data-reference-cards] > article[data-reference-kind="ENTRY_CANDIDATE"]').length;
+      const item = section.ownerDocument.createElement('li');
+      const label = section.ownerDocument.createElement('span');
+      const total = section.ownerDocument.createElement('b');
+      label.className = 'cloud-transition cloud-transition--entry-candidate';
+      label.append('仮想保有開始候補 ');
+      total.textContent = count + '件';
+      label.append(total);
+      item.append(label);
+      summary.insertBefore(item, summary.querySelector('.cloud-transition--hold-start')?.closest('li') || null);
     }
   }
 

@@ -134,7 +134,7 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
         if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
         return json({ ...capture, metrics: result, status: result ? 'ready' : 'pending_or_unresolved' });
       }
-      if (history && tier === 'free') {
+      if (history) {
         const level = ['defensive','medium','return_priority'].includes(preset ?? '') ? preset : 'return_priority';
         const prefix = 'history.closed.' + level + '.';
         const [indexText,pageText]=await Promise.all([d.reference?.(source,prefix+'index'),d.reference?.(source,prefix+raw)]);

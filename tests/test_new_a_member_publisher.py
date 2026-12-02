@@ -512,7 +512,7 @@ class MemberPublisherTest(unittest.TestCase):
         replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
         self.assertEqual(replay, {**result, "same_generation_replay": True})
 
-    def test_same_owner_v4_reference_is_additive_and_preserves_v3_bytes_and_marker(self):
+    def test_same_owner_v5_reference_is_additive_and_preserves_v4_v3_bytes_and_marker(self):
         self.ingest()
         owner_before = self.read_owner()
         member_before = read_member_marker(self.member)
@@ -520,19 +520,22 @@ class MemberPublisherTest(unittest.TestCase):
             **{item: "<section>old reference</section>" for item in VARIANTS},
             **{item: "[{},{},{}]" if item == "data.analytics" else "[]" for item in DATA_VARIANTS},
         }}
-        with patch.object(member_reference_publication, "SCHEMA", "NEW_A_MEMBER_REFERENCE_V3"):
-            member_reference_publication.import_member_reference(self.member, original, source(4), self.read_owner)
-        old_identity = encode(source(4)) + "\nNEW_A_MEMBER_REFERENCE_V3"
-        def retained_v3():
-            return (self.member.query("SELECT * FROM private_projection_manifest WHERE identity=?", (old_identity,)),
-                    self.member.query("SELECT * FROM private_projection_part WHERE identity=? ORDER BY kind,idx", (old_identity,)))
-        old_bytes = retained_v3()
+        old_identities = []
+        for schema in ("NEW_A_MEMBER_REFERENCE_V3", "NEW_A_MEMBER_REFERENCE_V4"):
+            with patch.object(member_reference_publication, "SCHEMA", schema):
+                member_reference_publication.import_member_reference(self.member, original, source(4), self.read_owner)
+            old_identities.append(encode(source(4)) + "\n" + schema)
+        def retained_older():
+            return [(self.member.query("SELECT * FROM private_projection_manifest WHERE identity=?", (identity,)),
+                     self.member.query("SELECT * FROM private_projection_part WHERE identity=? ORDER BY kind,idx", (identity,)))
+                    for identity in old_identities]
+        old_bytes = retained_older()
         updated = copy.deepcopy(original)
         updated["variants"]["dashboard.return_priority"] = "<section>new assets display</section>"
         result = member_reference_publication.import_member_reference(self.member, updated, source(4), self.read_owner)
-        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V4")
+        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V5")
         self.assertEqual(result["source"], source(4))
-        self.assertEqual(retained_v3(), old_bytes)
+        self.assertEqual(retained_older(), old_bytes)
         self.assertEqual(self.read_owner(), owner_before)
         self.assertEqual(read_member_marker(self.member), member_before)
         new_identity = encode(source(4)) + "\n" + REFERENCE_SCHEMA
@@ -545,7 +548,7 @@ class MemberPublisherTest(unittest.TestCase):
         changed_again["variants"]["dashboard.return_priority"] = "<section>replacement rejected</section>"
         with self.assertRaisesRegex(ValueError, "manifest readback differs"):
             member_reference_publication.import_member_reference(self.member, changed_again, source(4), self.read_owner)
-        self.assertEqual(retained_v3(), old_bytes)
+        self.assertEqual(retained_older(), old_bytes)
 
     def test_publication_rejects_mismatched_owner_revision_or_run_date_before_build(self):
         root, _, observer, builder = self.publication_fixture()

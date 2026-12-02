@@ -119,9 +119,20 @@
         items.set(item, row);
       }
     }
+    if (!aggregatesOnly) expandStockDetails(template.content);
     if (!aggregatesOnly && markup.includes('data-reference-cards')) expandStockCards(template.content);
     if (!aggregatesOnly) {addHoldingProfitTotal(template.content);acknowledgeSourceHolds(template.content,asOf);}
     return { fragment: template.content, items };
+  }
+
+  function expandStockDetails(fragment) {
+    for (const detail of fragment.querySelectorAll('details.cloud-stock-detail')) {
+      if (!detail.matches?.('details.cloud-stock-detail')) continue;
+      const panel = document.createElement('div');
+      panel.className = 'cloud-stock-detail';
+      panel.append(...Array.from(detail.childNodes).filter(node => node.localName !== 'summary'));
+      detail.replaceWith(panel);
+    }
   }
 
   function acknowledgeSourceHolds(fragment) {
@@ -511,7 +522,7 @@
             date, symbol, companyName: state.index.names[name] ?? null,
           }));
           const markup = await readReference(historyReference(scope,number), options);
-          const rows = ui.referenceHistory(markup, number, scope.asOf, expected, true,scope.access==='free');
+          const rows = ui.referenceHistory(markup, number, scope.asOf, expected, true,true);
           if (!rows) throw Error(unavailable);
           if(!active())throw Error(changed);
           state.pages.set(number,rows);
@@ -675,7 +686,7 @@
   g.CloudSettingsDialog?.connect(openSettings, () => memberAccess !== null && !out.hidden);
 
   function historyReference(scope,suffix) {
-    return (scope.access==='free'?'history.closed.'+scope.preset+'.':'history.')+suffix;
+    return 'history.closed.'+scope.preset+'.'+suffix;
   }
 
   function mountDeferredHistory(scope, dashboardItems, isDashboardActive, initialHistory = null) {
@@ -765,7 +776,7 @@
         }
         if (!Array.isArray(history.rows) || history.page !== number || !Number.isSafeInteger(history.pages)
           || history.pages < number || history.pages > 200) throw Error(unavailable);
-        const referenceRows = reference && ui.referenceHistory(reference.markup, number, scope.asOf, history.rows,false,scope.access==='free');
+        const referenceRows = reference && ui.referenceHistory(reference.markup, number, scope.asOf, history.rows,false,true);
         if (reference && !referenceRows) throw Error(unavailable);
         if (!await verifyAccess() || !current()) return;
 

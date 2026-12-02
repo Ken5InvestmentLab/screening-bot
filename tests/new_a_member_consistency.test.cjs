@@ -374,7 +374,7 @@ test('approved reference renders with pinned member scope and uses neither legac
   for (const mode of ['home','analytics']) {
     const item = (mode === 'home' ? 'dashboard' : 'analytics.overview') + '.return_priority';
     const view = browser({ page:mode, read:(name,url)=>name === 'reference.json'
-      ? Response.json(url.searchParams.get('item') === 'history.1' ? historyReference(1) : {...navigationView,item}) : null });
+      ? Response.json(url.searchParams.get('item') === 'history.closed.return_priority.1' ? historyReference(1) : {...navigationView,item}) : null });
     await flush();
     const requests = view.requests.map(request=>request.name);
     assert.deepEqual(requests, mode === 'home'
@@ -396,7 +396,7 @@ test('dashboard cards render before offscreen or stalled history and history use
     historyOffscreen: true,
     read(name, url) {
       if (name === 'history.json') return delayedHistory.promise;
-      if (name === 'reference.json') return Response.json(url.searchParams.get('item') === 'history.1'
+      if (name === 'reference.json') return Response.json(url.searchParams.get('item') === 'history.closed.return_priority.1'
         ? historyReference(1) : navigationView);
       return null;
     },
@@ -553,7 +553,7 @@ test('a dashboard reference stock opens only its exact generation-scoped report 
   const item = '42.2026-11-18.234A';
   const view = browser({
     referenceElements:[projectedElement('button',{'data-member-fundamental':item})],
-    read:(name,url)=>name==='reference.json'?Response.json(url.searchParams.get('item')==='history.1'
+    read:(name,url)=>name==='reference.json'?Response.json(url.searchParams.get('item')==='history.closed.return_priority.1'
       ? historyReference(1) : navigationView)
       : name==='fundamental.json'?Response.json(analysis):null,
   });
@@ -601,7 +601,7 @@ test('loading history preserves an in-flight dashboard analysis with the same it
     read(name, url) {
       if (name === 'history.json') return delayedHistory.promise;
       if (name === 'fundamental.json') return delayedReport.promise;
-      if (name === 'reference.json') return Response.json(url.searchParams.get('item') === 'history.1'
+      if (name === 'reference.json') return Response.json(url.searchParams.get('item') === 'history.closed.return_priority.1'
         ? historyReference(1, [detailRow]) : navigationView);
       return null;
     },
@@ -630,7 +630,7 @@ test('reference history follows the page generation, controls mobile details and
   const view = analysisBrowser({ read: (name,url) => {
     const item = url.searchParams.get('item');
     if (name === 'reference.json') return Response.json(item.startsWith('dashboard.') ? navigationView
-      : historyReference(Number(item.split('.')[1]), [{...detailRow,item:item === 'history.1' ? analysisItem : '2.2026-11-18.234A'}]));
+      : historyReference(Number(item.split('.').at(-1)), [{...detailRow,item:item === 'history.closed.return_priority.1' ? analysisItem : '2.2026-11-18.234A'}]));
     if (name === 'fundamental.json') return Response.json(analysis);
     return null;
   } });
@@ -656,7 +656,7 @@ test('reference history follows the page generation, controls mobile details and
   assert.equal(view.dialog(),undefined);
   assert.equal(view.historyRenderings.at(-1).referenceRows[0].item, '2.2026-11-18.234A');
   assert.equal(view.requests.filter(request => request.url.searchParams.get('item')?.startsWith('dashboard.')).length, 1);
-  const page2 = view.requests.find(request=>request.url.searchParams.get('item')==='history.2');
+  const page2 = view.requests.find(request=>request.url.searchParams.get('item')==='history.closed.return_priority.2');
   assert.equal(page2.init.headers['x-cloud-generation'],initialToken);
   assert.equal(page2.init.headers['x-cloud-member-session'],initialSession);
 });
@@ -668,11 +668,11 @@ test('history reference falls back independently only on explicit 404', async ()
     [new Response(null,{status:409}), /データが更新/, false],
     [Response.json({...historyReference(1),generation:nextToken}), /データが更新/, false],
     [Response.json(historyReference(2)), /検出履歴を読み込めません/, true],
-    [Response.json(historyReference(1,[{...detailRow,item:'2.2026-11-18.234A'}])), /検出履歴を読み込めません/, true],
+    [Response.json(historyReference(1,[{...detailRow,item:'2.2026-11-18.9999'}])), /検出履歴を読み込めません/, true],
   ];
   for (const [response, message, dashboardRemains] of responses) {
     const view = analysisBrowser({read:(name,url)=>name==='reference.json'
-      ? url.searchParams.get('item')==='history.1' ? response : Response.json(navigationView) : null});
+      ? url.searchParams.get('item')==='history.closed.return_priority.1' ? response : Response.json(navigationView) : null});
     await flush();
     assert.equal(view.content.innerHTML, dashboardRemains ? 'synthetic-reference-slot' : '');
     assert.match((dashboardRemains ? view.historyState : view.nodes['member-state']).textContent, message);
@@ -692,28 +692,28 @@ test('old filters lazily resolve only matching rich pages and clear back to nati
     if (name === 'history.json') return Response.json({as_of:day,generation:initialToken,page:1,pages:2,rows:rows.slice(0,100)});
     if (name !== 'reference.json') return null;
     const item = url.searchParams.get('item');
-    if (item === 'history.index') return Response.json({...navigationView,markup:JSON.stringify(index)});
-    if (item === 'history.1') return Response.json(historyReference(1,rows.slice(0,100)));
-    if (item === 'history.2') return Response.json(historyReference(2,rows.slice(100)));
+    if (item === 'history.closed.return_priority.index') return Response.json({...navigationView,markup:JSON.stringify(index)});
+    if (item === 'history.closed.return_priority.1') return Response.json(historyReference(1,rows.slice(0,100)));
+    if (item === 'history.closed.return_priority.2') return Response.json(historyReference(2,rows.slice(100)));
     return Response.json(navigationView);
   }});
   await flush();
   const asked = item => view.requests.filter(c=>c.url.searchParams.get('item')===item);
-  assert.equal(asked('history.index').length,1);
-  assert.equal(asked('history.2').length,0);
+  assert.equal(asked('history.closed.return_priority.index').length,1);
+  assert.equal(asked('history.closed.return_priority.2').length,0);
   view.inputs.symbol.value = '合成検索';
   view.historyFilters.events.input({target:view.inputs.symbol});
   await flush();
   await flush();
   assert.match(view.historyNotice.textContent,/20件以上/);
-  assert.equal(asked('history.index').length,1);
-  assert.equal(asked('history.2').length,1);
-  assert.equal(asked('history.index')[0].init.headers['x-cloud-generation'],initialToken);
+  assert.equal(asked('history.closed.return_priority.index').length,1);
+  assert.equal(asked('history.closed.return_priority.2').length,1);
+  assert.equal(asked('history.closed.return_priority.index')[0].init.headers['x-cloud-generation'],initialToken);
   assert.match(view.historyResults.innerHTML,/>1100<.*>1119</);
   assert.doesNotMatch(view.historyResults.innerHTML,/>1120</);
   view.historyResults.lastElementChild.lastElementChild.events.click();
   await flush();
-  assert.equal(asked('history.index').length,1);
+  assert.equal(asked('history.closed.return_priority.index').length,1);
   assert.match(view.historyResults.innerHTML,/>1120<.*>1139</);
   view.clearSearch.events.click();
   await flush();
@@ -733,8 +733,8 @@ test('old history filters clear the protected view when the lazy index is denied
       if (name === 'history.json') return Response.json({as_of:day,generation:initialToken,page:1,pages:1,rows:[availableAnalysis]});
       if (name !== 'reference.json') return null;
       const item = url.searchParams.get('item');
-      if (item === 'history.index') return getIndex();
-      if (item === 'history.1') return Response.json(historyReference(1,[detailRow]));
+      if (item === 'history.closed.return_priority.index') return getIndex();
+      if (item === 'history.closed.return_priority.1') return Response.json(historyReference(1,[detailRow]));
       return Response.json(navigationView);
     }});
     await flush();
@@ -1098,7 +1098,7 @@ test('acknowledging holds removes the hold section while preserving nested stock
  const held={querySelector:()=>({textContent:'データ保留 49銘柄'}),querySelectorAll:()=>[],remove(){heldRemoved=true;}};
  const watch={querySelector:selector=>selector===':scope > details.cloud-table-details'?held:nested,querySelectorAll:()=>[]};
  const view=browser({referenceQuery:selector=>selector==='[aria-labelledby="new-a-watch-heading"]'?watch:null,
-   read:(name,url)=>name==='reference.json'?Response.json(url.searchParams.get('item')==='history.1'?historyReference(1):navigationView):null});
+   read:(name,url)=>name==='reference.json'?Response.json(url.searchParams.get('item')==='history.closed.return_priority.1'?historyReference(1):navigationView):null});
  await flush();assert.equal(heldRemoved,true);assert.equal(nestedRemoved,false);
  assert.equal(view.nodes['member-state'].textContent,'');
 });
@@ -1120,9 +1120,9 @@ function parityHarness(){
   common:async(_s,kind,index,selector)=>{calls++;assert.equal(kind,'fundamental');assert.equal(index,6);assert.equal(selector.symbol,'0010');
    return {source:ready,history_pages:1,rows:[{date:row.date,symbol:row.symbol,company_name:row.companyName,analysis_cutoff:'2026-11-01T07:00:00Z',fields}]};},
   preferences:async()=>new Response(),asset:async()=>new Response()},'parity-generation-secret');
- async function get(item,generation,preset='defensive'){
+ async function get(item,generation,preset='defensive',tier='free'){
   const url=new URL(origin+(item===null?'history.json?page=1&preset='+preset:'reference.json?item='+encodeURIComponent(item)));
-  const response=await service.aggregate(new Request(url,{headers:generation?{'x-cloud-generation':generation}:{}}),subject,'free');
+  const response=await service.aggregate(new Request(url,{headers:generation?{'x-cloud-generation':generation}:{}}),subject,tier);
   return {response,body:await response.json()};
  }
  return {get,refs,row,closed,ready,fields,calls:()=>calls};
@@ -1178,4 +1178,48 @@ test('Only bounded, explicitly named completed history references gain Free acce
  const {isMemberFreeReference}=referenceModule.exports;
  for(const item of ['history.closed.defensive.index','history.closed.return_priority.200','history.fundamental.medium.7.2026-11-01.0010'])assert.equal(isMemberFreeReference(item),true);
  for(const item of ['history.index','history.7','dashboard.medium','data.dashboard','history.closed.defensive.1\n','history.closed.medium.201','history.fundamental.medium.7.2026-02-30.0010','history.fundamental.medium.0.2026-11-01.0010'])assert.equal(isMemberFreeReference(item),false);
+});
+
+test('settled history sorts the complete selected-level collection by exit date before pagination without changing original selectors',()=>{
+ const make=(symbol,date,defensive,profit)=>{
+  const row=parityRow(symbol);row.date=date;row.item='7.'+date+'.'+symbol;
+  row.levels[0][3]=[defensive,110,1000,.1];
+  row.levels[2][3]=profit?[profit,120,2000,.2]:null;
+  return row;
+ };
+ const rows=[make('1001','2026-11-01','2026-11-12','2026-11-17'),
+  make('1002','2026-11-04','2026-11-10','2026-11-19'),
+  make('1003','2026-10-30','2026-11-18','2026-11-13'),
+  make('1004','2026-11-03','2026-11-14',null)];
+ const pages=[{page:7,rows:rows.slice(0,2)},{page:8,rows:rows.slice(2)}],original=JSON.stringify(pages);
+ const closed=completedHistoryPages(pages,0,2),all=closed.flatMap(page=>page.rows);
+ assert.deepEqual(closed.map(page=>page.rows.map(row=>row.symbol)),[['1003','1004'],['1001','1002']]);
+ assert.deepEqual(all.map(row=>row.item),['7.2026-10-30.1003','7.2026-11-03.1004','7.2026-11-01.1001','7.2026-11-04.1002']);
+ assert.deepEqual(completedHistoryPages(pages,2,2).flatMap(page=>page.rows).map(row=>row.symbol),['1002','1001','1003']);
+ assert.equal(JSON.stringify(pages),original);
+});
+
+test('Premium and Free native history use the same settled preset pages and original report selectors',async()=>{
+ const h=parityHarness();
+ const free=await h.get(null),premium=await h.get(null,undefined,'defensive','premium');
+ assert.equal(free.response.status,200);assert.equal(premium.response.status,200);
+ assert.deepEqual(premium.body.rows,free.body.rows);assert.equal(premium.body.pages,free.body.pages);
+ assert.ok(!JSON.stringify(premium.body).includes('9999'));
+ const freePage=await h.get('history.closed.defensive.1',free.body.generation);
+ const paidPage=await h.get('history.closed.defensive.1',premium.body.generation,'defensive','premium');
+ assert.equal(paidPage.response.status,200);assert.equal(paidPage.body.markup,freePage.body.markup);
+ assert.equal(JSON.parse(paidPage.body.markup).rows[0].item,'7.2026-11-01.0010');
+});
+
+test('retained stock detail disclosures become always visible while unrelated disclosures remain unchanged',async()=>{
+ let replaced;
+ const summary={localName:'summary'},prices={localName:'dl'},actions={localName:'div'};
+ const detail={...projectedElement('details'),childNodes:[summary,prices,actions],
+  matches:selector=>selector==='details.cloud-stock-detail',replaceWith:node=>{replaced=node;}};
+ const annual={...projectedElement('details'),matches:()=>false,replaceWith:()=>assert.fail('unrelated disclosure changed')};
+ const view=browser({referenceElements:[detail,annual],
+  read:(name,url)=>name==='reference.json'?Response.json(url.searchParams.get('item')==='history.closed.return_priority.1'?historyReference(1):navigationView):null});
+ await flush();
+ assert.equal(replaced?.className,'cloud-stock-detail');assert.deepEqual(replaced.children,[prices,actions]);
+ assert.equal(view.nodes['member-state'].textContent,'');
 });

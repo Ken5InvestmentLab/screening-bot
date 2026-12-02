@@ -87,7 +87,8 @@ test('owner monitoring previews the eight most recent watches and retains every 
 test('dashboard details use exact episode, verified quote and individual model result', () => {
   const daily = { ...snapshot, events: [{ ...key, session: date, kind: 'WATCH_STARTED' }] };
   const html = currentMarkup([daily], [row], { adapter, model: { trades: [closed] } });
-  assert.match(html, /銘柄の詳細/);
+  assert.match(html, /<div class="cloud-stock-detail">/);
+  assert.doesNotMatch(html, /<details class="cloud-table-details cloud-stock-detail"|<summary>銘柄の詳細/);
   assert.match(html, /TradingView|tradingview\.com\/chart/);
   assert.match(html, /対象日終値<\/dt><dd>1,100円/);
   assert.match(html, /仮想決済 成績<\/dt><dd>9,320円（9.32%）/);

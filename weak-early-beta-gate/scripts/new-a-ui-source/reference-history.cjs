@@ -101,7 +101,8 @@ function completedHistoryPages(pages, level, pageSize = 100) {
     signalClose:row.signalClose,d5:row.d5,d6:row.d6,...(row.item?{item:row.item}:{}),
     // A finished history record must not expose an unfinished position at another level.
     levels: row.levels.map(trade => settled(trade) ? trade : ['UNFILLED',false,null,null]),
-  }));
+  })).sort((left, right) => right.levels[level][3][0].localeCompare(left.levels[level][3][0])
+    || right.date.localeCompare(left.date) || left.symbol.localeCompare(right.symbol, 'en'));
   const result=[];
   for(let offset=0;offset<Math.max(1,rows.length);offset+=pageSize) result.push({page:result.length+1,rows:rows.slice(offset,offset+pageSize)});
   return result;

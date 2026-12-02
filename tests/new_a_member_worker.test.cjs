@@ -964,6 +964,86 @@ function fixture(t) {
   return { db, reader, add, rows };
 }
 
+test('same owner keeps V4 during V5 staging then selects V5 without changing prior references', async t => {
+  const f = fixture(t);
+  const v3 = f.add('NEW_A_MEMBER_REFERENCE_V3', 'v3');
+  const v4 = f.add('NEW_A_MEMBER_REFERENCE_V4', 'v4');
+  const retained = [f.rows(v3.identity), f.rows(v4.identity)];
+  const ownerMarker = f.db.prepare('SELECT * FROM private_projection_ready').get();
+  const v5 = f.add('NEW_A_MEMBER_REFERENCE_V5', 'v5-history', false);
+  assert.match(await f.reader(source, dashboard), /v4:/);
+  assert.match(await f.reader(source, completed), /v4/);
+  assert.deepEqual([f.rows(v3.identity), f.rows(v4.identity)], retained);
+  v5.activate();
+  assert.match(await f.reader(source, dashboard), /v5-history:/);
+  assert.match(await f.reader(source, completed), /v5-history/);
+  assert.deepEqual([f.rows(v3.identity), f.rows(v4.identity)], retained);
+  assert.deepEqual(f.db.prepare('SELECT * FROM private_projection_ready').get(), ownerMarker);
+});
+
+test('READY V5 corruption never falls back to valid V4 or V3', async t => {
+  const changes = {
+    'wrong marker': (f, v5) => f.db.prepare(
+      'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
+      .run(JSON.stringify({ digest: 'e'.repeat(64) }), v5.identity),
+    'wrong manifest hash': (f, v5) => f.db.prepare(
+      'UPDATE private_projection_manifest SET digest=? WHERE identity=?').run('d'.repeat(64), v5.identity),
+    'broken chunk': (f, v5) => f.db.prepare(
+      "UPDATE private_projection_part SET json='{}' WHERE identity=? AND idx=2").run(v5.identity),
+    'missing chunk': (f, v5) => f.db.prepare(
+      'DELETE FROM private_projection_part WHERE identity=? AND idx=2').run(v5.identity),
+    'oversized manifest': (f, v5) => f.db.prepare(
+      'UPDATE private_projection_manifest SET json=? WHERE identity=?')
+      .run(JSON.stringify({ padding: 'x'.repeat(70_000) }), v5.identity),
+    'oversized ready marker': (f, v5) => f.db.prepare(
+      'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
+      .run(JSON.stringify({ digest: v5.hash, padding: 'x'.repeat(128) }), v5.identity),
+  };
+  for (const [name, corrupt] of Object.entries(changes)) await t.test(name, async t => {
+    const f = fixture(t);
+    f.add('NEW_A_MEMBER_REFERENCE_V3', 'valid-v3');
+    f.add('NEW_A_MEMBER_REFERENCE_V4', 'valid-v4');
+    const v5 = f.add('NEW_A_MEMBER_REFERENCE_V5', 'v5');
+    corrupt(f, v5);
+    await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
+  });
+});
+
+test('V5 requires its exact owner generation and requested variant', async t => {
+  for (const [name, alter, item] of [
+    ['wrong owner revision', value => value.source.revision++, dashboard],
+    ['wrong schema', value => { value.schema = 'NEW_A_MEMBER_REFERENCE_V4'; }, dashboard],
+    ['missing dashboard', value => { value.variants = value.variants.filter(row => row.item !== dashboard); }, dashboard],
+    ['missing completed view', value => { value.variants = value.variants.filter(row => !row.item.startsWith('history.closed.')); }, completed],
+  ]) await t.test(name, async t => {
+    const f = fixture(t);
+    f.add('NEW_A_MEMBER_REFERENCE_V4', 'valid-v4');
+    f.add('NEW_A_MEMBER_REFERENCE_V5', 'v5', true, alter);
+    await assert.rejects(f.reader(source, item), /invalid_member_reference/);
+  });
+  const f = fixture(t);
+  f.add('NEW_A_MEMBER_REFERENCE_V5', 'v5');
+  assert.equal(await f.reader({ ...source, revision: source.revision + 1 }, dashboard), null);
+  f.db.prepare('DELETE FROM private_projection_ready').run();
+  assert.equal(await f.reader(source, dashboard), null);
+});
+
+test('completed V5 staging retains V4 or V3 and never selects V2', async t => {
+  const f = fixture(t);
+  f.add('NEW_A_MEMBER_REFERENCE_V2', 'v2');
+  const v5 = f.add('NEW_A_MEMBER_REFERENCE_V5', 'v5', false);
+  assert.equal(await f.reader(source, completed), null);
+  assert.match(await f.reader(source, dashboard), /v2:/);
+  f.add('NEW_A_MEMBER_REFERENCE_V3', 'v3');
+  assert.match(await f.reader(source, completed), /v3/);
+  f.add('NEW_A_MEMBER_REFERENCE_V4', 'v4');
+  assert.match(await f.reader(source, completed), /v4/);
+  v5.activate();
+  assert.match(await f.reader(source, completed), /v5/);
+  assert.equal(reference.isMemberFreeReference(dashboard), false);
+  assert.equal(reference.isMemberFreeReference(completed), true);
+});
+
 test('same owner keeps V3 during V4 staging then selects complete V4 without mutating V3', async t => {
   const f = fixture(t);
   f.add('NEW_A_MEMBER_REFERENCE_V2', 'v2');

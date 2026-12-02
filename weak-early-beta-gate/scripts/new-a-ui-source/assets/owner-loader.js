@@ -202,7 +202,7 @@
    const chart=chartAllowed?'<a class="button-link cloud-stock-action" href="https://jp.tradingview.com/chart/?symbol=TSE%3A'+encodeURIComponent(symbol)+'" target="_blank" rel="noopener noreferrer">チャート</a>':'';
    const analysis=chartAllowed&&adapter?adapter.fundamentalMarkup(row):'';
    const basis=dashboardYear&&(trade||stillOpen)?'<p class="note">'+esc(dashboardYear.period[0].slice(0,4))+'年の独立試算</p>':'';
-   return '<details class="cloud-table-details cloud-stock-detail"><summary>銘柄の詳細</summary><dl class="scenario-stats">'+actual+signal+entryPrice+outcome+'</dl>'+basis+'<div class="actions">'+analysis+chart+(analysis?'':'<small class="note">ファンダ分析 未確認</small>')+'</div></details>';
+   return '<div class="cloud-stock-detail"><dl class="scenario-stats">'+actual+signal+entryPrice+outcome+'</dl>'+basis+'<div class="actions">'+analysis+chart+(analysis?'':'<small class="note">ファンダ分析 未確認</small>')+'</div></div>';
   };
  }
 

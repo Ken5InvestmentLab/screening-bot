@@ -289,7 +289,7 @@ test('reference envelope requires the verified date, generation and variant sele
   a.equal(ui.referencePayload(invalid,item),false);
  }
 });
-test('reference history restores the old columns and selected trial details using only confirmed row tokens',()=>{
+test('reference history shows the selected settlement instead of legacy reference endpoints using only confirmed row tokens',()=>{
  const asOf='2026-11-19',date='2026-11-10',entry=['2026-11-12',100,100,10000];
  const visible={date,symbol:'234A',has_fundamental:true};
  const other={date,symbol:'456A',has_fundamental:false};
@@ -303,11 +303,13 @@ test('reference history restores the old columns and selected trial details usin
  a.equal(referenceHistoryRows.length,2);
  const render=selected=>ui.view({...premiumHome,asOf,selected,reference:true,referenceHistoryRows});
  const html=render('return_priority');
- for(const text of ['検出日','銘柄','試算条件','状況','試算開始日・始値','5営業日後 終値','6営業日後 始値','試算損益',
-   '価格のみ参照','検出日終値 95円','仮想決済済','寄付 100円','2,000円','決済 2026-11-19','チャート保留']){
+ for(const text of ['検出日','銘柄','試算条件','状況','試算開始日・始値','決済日・始値','8営業日目','試算損益',
+   '検出日終値 95円','仮想決済済','寄付 100円','+2,000円','2026-11-19<small>寄付 120円','チャート保留']){
   a.ok(html.includes(text),text);
  }
- a.match(html,/colspan="8" class="history-record"/);
+ a.match(html,/colspan="7" class="history-record"/);
+ a.match(html,/cloud-history-result positive/);
+ a.doesNotMatch(html,/5営業日後 終値|6営業日後 始値|価格のみ参照/);
  a.match(html,/data-member-history-details aria-expanded="false">詳細を見る/);
  for (const control of ['証券コード・銘柄名で検索','開始日','終了日','新しい順','古い順','証券コード順','検索をクリア']) {
   a.ok(html.includes(control),control);
@@ -317,7 +319,7 @@ test('reference history restores the old columns and selected trial details usin
  a.match(html,/&lt;合成&gt;/);
  a.doesNotMatch(html,/<合成>|symbol=TSE%3A456A|検出履歴へ|運用レベルの比較/);
  a.doesNotMatch(render('medium'),/仮想保有中|234A|456A/);
- a.doesNotMatch(render('medium'),/決済 2026-11-19/);
+ a.doesNotMatch(render('medium'),/2026-11-19<small>寄付 120円/);
  a.doesNotMatch(render('defensive'),/株価上限|234A|456A/);
  a.equal(decode([row,held],1),null);
  a.equal(decode([held,row]),null);
@@ -485,4 +487,35 @@ test('holding total sums displayed amounts and keeps unknown prices unknown',()=
  a.equal(ui.holdingProfitTotal(['+500円 (+2%)','−200円 (-1%)']),300);
  a.equal(ui.holdingProfitTotal(['0円 (0%)']),0);
  for(const values of [['未確認'],['+500円','未確認'],['1,20円'],['+2%'],['NaN円']])a.equal(ui.holdingProfitTotal(values),null);
+});
+
+test('selected history shows 5 or 8 session actual settlements and colors only nonzero profit',()=>{
+ const entry=['2026-11-02',100,100,10000];
+ const row={date:'2026-11-01',symbol:'234A',companyName:'合成',chartAllowed:true,signalClose:99,
+  d5:['2026-11-06',99991,false],d6:['2026-11-09',99992,false],
+  levels:[['FILLED',true,entry,['2026-11-06',110,1000,.1]],
+   ['FILLED',true,entry,['2026-11-06',90,-1000,-.1]],
+   ['FILLED',true,entry,['2026-11-11',100,0,0]]]};
+ const defensive=ui.referenceHistoryTable([row],'defensive'),medium=ui.referenceHistoryTable([row],'medium'),profit=ui.referenceHistoryTable([row],'return_priority');
+ a.match(defensive,/決済日・始値<small>5営業日目/);a.match(medium,/決済日・始値<small>5営業日目/);
+ a.match(profit,/決済日・始値<small>8営業日目/);
+ a.match(defensive,/2026-11-06<small>寄付 110円/);a.match(medium,/2026-11-06<small>寄付 90円/);
+ a.match(profit,/2026-11-11<small>寄付 100円/);
+ a.match(defensive,/cloud-history-result positive"><strong>\+1,000円<\/strong><small>\+10%/);
+ a.match(medium,/cloud-history-result negative"><strong>-1,000円<\/strong><small>-10%/);
+ a.match(profit,/cloud-history-result"><strong>0円<\/strong><small>0%/);
+ for(const markup of [defensive,medium,profit])a.doesNotMatch(markup,/5営業日後 終値|6営業日後 始値|99,991|99,992/);
+ const forced=structuredClone(row);forced.levels[2]=['FORCED_EXIT_RESTRICTED',true,entry,['2026-11-04',80,-2000,-.2]];
+ const actual=ui.referenceHistoryTable([forced],'return_priority');
+ a.match(actual,/強制決済 · 整理銘柄入り/);a.match(actual,/2026-11-04<small>寄付 80円/);
+ const neutral=structuredClone(row);neutral.levels[2][3][2]=-.0000001;neutral.levels[2][3][3]=-.00000000001;
+ a.doesNotMatch(ui.referenceHistoryTable([neutral],'return_priority'),/cloud-history-result (?:positive|negative)/);
+});
+
+test('history date ordering follows the pre-sorted settlement index rather than the detection dates',()=>{
+ const index={names:[],rows:[['2026-10-30','1003',null],['2026-11-01','1001',null],['2026-11-04','1002',null]]};
+ const filters={symbol:'',from:'',through:'',order:'newest'};
+ a.deepEqual(Array.from(ui.matchingHistory(index,filters)),[0,1,2]);
+ a.deepEqual(Array.from(ui.matchingHistory(index,{...filters,order:'oldest'})),[2,1,0]);
+ a.deepEqual(Array.from(ui.matchingHistory(index,{...filters,order:'symbol'})),[1,2,0]);
 });

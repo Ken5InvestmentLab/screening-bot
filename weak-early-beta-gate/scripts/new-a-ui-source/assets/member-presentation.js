@@ -134,7 +134,7 @@ function matchingHistory(index, { symbol, from, through, order }) {
     ((!from || date >= from) && (!through || date <= through)
       && (!query || code.toLowerCase().includes(query) || (name !== null
         && index.names[name].normalize('NFKC').toLowerCase().includes(query)))) ? [offset] : []);
-  if (order === 'oldest') matches.sort((left,right) => index.rows[left][0].localeCompare(index.rows[right][0]));
+  if (order === 'oldest') matches.reverse();
   if (order === 'symbol') matches.sort((left,right) => index.rows[left][1].localeCompare(index.rows[right][1]));
   return matches;
 }
@@ -227,35 +227,34 @@ function history(rows, premiumPage) {
     }).join('') + '</tbody></table></div>';
 }
 const historyColumns = [
-  '検出日','銘柄','試算条件','状況','試算開始日・始値','5営業日後 終値','6営業日後 始値','試算損益',
+  '検出日','銘柄','試算条件','状況','試算開始日・始値','決済日・始値','試算損益',
 ];
-function historyReferenceCell(point) {
-  if (point === null) return '—';
-  const [date, price, priceOnly] = point;
-  return esc(date) + '<small>' + number(price) + '円 · ' + (priceOnly ? '価格のみ参照' : '参照') + '</small>';
-}
 function referenceHistoryTable(rows, preset) {
   rows=settledHistoryRows(rows,preset);
   if (rows.length === 0) return '<p class="note">該当する銘柄がありません。</p>';
   const level = Object.keys(names).indexOf(preset);
-  const headers = historyColumns.map((label,index) => '<div' + (index === 7 ? ' class="number"' : '') + '>'
-    + label + (index === 5 || index === 6 ? '<small>参照</small>' : '') + '</div>').join('');
+  const sessions = preset === 'return_priority' ? 8 : 5;
+  const headers = historyColumns.map((label,index) => '<div' + (index === 6 ? ' class="number"' : '') + '>'
+    + label + (index === 5 ? '<small>' + sessions + '営業日目</small>' : '') + '</div>').join('');
   const records = rows.map(row => {
     const [state, selected, entry, exit] = row.levels[level];
     const status = state === 'FILLED' ? (exit ? '仮想決済済' : '仮想保有中') : historyStates[state];
     const trial = selected ? (entry ? number(entry[2]) + '株で試算' : '試算対象') : '—';
     const details = entry ? esc(entry[0]) + '<small>寄付 ' + number(entry[1]) + '円</small><small>'
       + number(entry[2]) + '株 · ' + number(entry[3]) + '円</small>' : '—';
-    const result = exit ? '<strong>' + number(exit[2]) + '円</strong><small>' + number(exit[3]*100) + '%</small>'
-      + '<div class="cloud-exit-details"><small>決済 ' + esc(exit[0]) + ' · ' + number(exit[1]) + '円</small></div>'
+    const profit = exit ? Math.round(exit[2]) : null;
+    const tone = profit > 0 ? ' positive' : profit < 0 ? ' negative' : '';
+    const result = exit ? '<strong>' + (profit > 0 ? '+' : '') + wholeYen(exit[2]) + '円</strong><small>'
+      + (profit > 0 ? '+' : '') + number(exit[3]*100) + '%</small>'
       : entry ? '<strong>仮想保有中</strong>' : '—';
+    const settlement = exit ? esc(exit[0]) + '<small>寄付 ' + number(exit[1]) + '円</small>' : '—';
     const close = row.signalClose === null ? '未確認' : number(row.signalClose) + '円';
     const identification = row.chartAllowed ? '' : '<small>当時の銘柄名を確認中</small>';
     const chart = row.chartAllowed
       ? '<a class="button-link cloud-stock-action" href="https://jp.tradingview.com/chart/?symbol=TSE%3A'
         + encodeURIComponent(row.symbol) + '" target="_blank" rel="noopener noreferrer">チャート</a>'
       : '<span class="button-link" aria-disabled="true">チャート保留</span>';
-    return '<tr><td colspan="8" class="history-record"><div class="history-visible-grid">'
+    return '<tr><td colspan="7" class="history-record"><div class="history-visible-grid history-selected-grid">'
       + '<div class="history-date" data-label="検出日"><div class="history-date-value">' + esc(row.date)
       + '</div><div class="actions history-date-actions">' + fundamentalButton(row.item) + chart + '</div></div>'
       + '<div class="history-company"><strong><span class="symbol">' + esc(row.symbol) + '</span>'
@@ -263,13 +262,12 @@ function referenceHistoryTable(rows, preset) {
       + identification + '</div><div data-label="試算条件"><small>' + trial + '</small></div>'
       + '<div data-label="状況"><span class="status '+(state.startsWith('FORCED_EXIT_')?'cloud-transition--forced-exit':'pending')+'">' + status + '</span></div>'
       + '<div data-label="試算開始日・始値">' + details + '</div>'
-      + '<div data-label="5営業日後 終値">' + historyReferenceCell(row.d5) + '</div>'
-      + '<div data-label="6営業日後 始値">' + historyReferenceCell(row.d6) + '</div>'
-      + '<div data-label="成績" class="number cloud-history-result">' + result + '</div></div>'
+      + '<div data-label="決済日・始値" data-history-settlement>' + settlement + '</div>'
+      + '<div data-label="成績" class="number cloud-history-result' + tone + '">' + result + '</div></div>'
       + '<button type="button" class="history-mobile-toggle" data-member-history-details aria-expanded="false">詳細を見る</button></td></tr>';
   }).join('');
   return '<div class="history-details"><div class="table-wrap history-table-wrap"><table id="detection-table">'
-    + '<thead><tr><th colspan="8"><div class="history-visible-grid">' + headers + '</div></th></tr></thead>'
+    + '<thead><tr><th colspan="7"><div class="history-visible-grid history-selected-grid">' + headers + '</div></th></tr></thead>'
     + '<tbody>' + records + '</tbody></table></div></div>';
 }
 function historyFilters() {

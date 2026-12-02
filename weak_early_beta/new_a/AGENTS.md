@@ -73,6 +73,7 @@
 
 ## New A member projection
 
+- When display bytes change for an already published owner READY generation, use a new immutable member-reference schema namespace. Preserve prior manifests, parts and markers; do not advance owner data just for a display edit. Read the newest complete same-generation namespace, retain the previous display while staging, and reject malformed READY data without falling back.
 - The member view publishes only the exact verified owner READY generation, from the retained private bundle to the separate `CLOUD_MEMBER_DB`. Verify both D1 primaries and the approved production Worker version. Allow no member publication from isolated, stale, or finite-recovery output.
 - If only member publication is held, inspect `memberPublication` and `latest-member-publication.json`, then use `python -B -m weak_early_beta.new_a.cli publish-member --remote` for the still-current generation. Do not replay owner detection, publication, or delivery. Check `python -B -m unittest tests.test_new_a_member_publisher tests.test_new_a_wrangler_response` and `node --test scripts/windows/test-new-a-runner.mjs tests/test-wrangler-query-bridge.cjs`.
 - For the exact Wrangler file-upload InternalError that occurs before ingestion, reconcile the owner READY identity, member marker and immutable manifest before retrying that same member staging group once. Authentication, unknown outcomes, changed generations and activation writes never use this retry.

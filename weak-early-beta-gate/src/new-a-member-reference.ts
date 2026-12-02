@@ -7,8 +7,9 @@ type Part = { index: number; bytes: number; sha256: string };
 type Variant = { item: string; bytes: number; sha256: string; parts: Part[] };
 type Index = { schema: string; source: ReadyPointer; variants: Variant[] };
 
-const schema = 'NEW_A_MEMBER_REFERENCE_V4';
-const previousSchema = 'NEW_A_MEMBER_REFERENCE_V3';
+const schema = 'NEW_A_MEMBER_REFERENCE_V5';
+const previousSchema = 'NEW_A_MEMBER_REFERENCE_V4';
+const olderSchema = 'NEW_A_MEMBER_REFERENCE_V3';
 const legacySchema = 'NEW_A_MEMBER_REFERENCE_V2';
 const dataItems = new Set(['data.dashboard', 'data.analytics', ...[
   'defensive', 'medium', 'return_priority',
@@ -194,7 +195,8 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
     let selected = await select(boundIdentity);
     // A namespace without its READY marker is still staging. Once READY exists,
     // invalid bytes must fail closed instead of selecting an older display.
-    const fallbacks = completedHistoryRequest(item) ? [previousSchema] : [previousSchema, legacySchema];
+    const fallbacks = completedHistoryRequest(item)
+      ? [previousSchema, olderSchema] : [previousSchema, olderSchema, legacySchema];
     for (const fallback of fallbacks) {
       if (selected) break;
       selectedSchema = fallback; boundIdentity = identity(source) + '\n' + selectedSchema;

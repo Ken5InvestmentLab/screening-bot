@@ -52,6 +52,7 @@ CAPITAL_CUTOFF_REVIEW_SCHEMA = "NEW_A_MEMBER_CAPITAL_CUTOFF_SUCCESSOR_SOURCE_REV
 PORTFOLIO_ASSETS_REVIEW_SCHEMA = "NEW_A_MEMBER_PORTFOLIO_ASSETS_SUCCESSOR_SOURCE_REVIEW_V1"
 FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_RELIABILITY_SUCCESSOR_SOURCE_REVIEW_V1"
 FUNDAMENTAL_COVERAGE_COMPATIBILITY_REVIEW_SCHEMA = "NEW_A_MEMBER_FUNDAMENTAL_COVERAGE_COMPATIBILITY_SUCCESSOR_SOURCE_REVIEW_V1"
+HISTORY_DISPLAY_REVIEW_SCHEMA = "NEW_A_MEMBER_HISTORY_DISPLAY_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -60,6 +61,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA, FREE_HISTORY_PARITY_REVIEW_SCHEMA, APPEND_SOURCE_REVIEW_SCHEMA,
     CANDIDATE_CARD_REVIEW_SCHEMA, APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA, CAPITAL_CUTOFF_REVIEW_SCHEMA,
     PORTFOLIO_ASSETS_REVIEW_SCHEMA, FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA, FUNDAMENTAL_COVERAGE_COMPATIBILITY_REVIEW_SCHEMA,
+    HISTORY_DISPLAY_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -842,8 +844,37 @@ _FUNDAMENTAL_COVERAGE_COMPATIBILITY_PRODUCT_PATHS = frozenset({
 _FUNDAMENTAL_COVERAGE_COMPATIBILITY_PRODUCT_SHA256 = 'a0ce45776dd67df1172f368ec4f6433d8743bccc916b7ade70675347e5f04dc3'
 
 
+_HISTORY_DISPLAY_BASELINE = "b2da96149452ad709d95670735900ef5c94bd574"
+_HISTORY_DISPLAY_PRODUCT_PATHS = frozenset({
+    "tests/new_a_dashboard_details.test.cjs",
+    "tests/new_a_member_consistency.test.cjs",
+    "tests/new_a_member_worker.test.cjs",
+    "tests/new_a_role_presentation_candidate.test.cjs",
+    "tests/test_new_a_member_publisher.py",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/owner-loader.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/frame.html",
+    "weak-early-beta-gate/scripts/new-a-ui-source/reference-history.cjs",
+    "weak-early-beta-gate/src/new-a-member-reference.ts",
+    "weak-early-beta-gate/src/new-a-member-services.ts",
+    "weak_early_beta/new_a/AGENTS.md",
+    "weak_early_beta/new_a/member_reference_publication.py",
+})
+_HISTORY_DISPLAY_PRODUCT_SHA256 = "6906bac0f0bbec5e0ec16b36126a242987224e85440d20635817dbd9843354ea"
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE:
+    if baseline == _HISTORY_DISPLAY_BASELINE:
+        if _HISTORY_DISPLAY_PRODUCT_SHA256 is None:
+            raise ValueError("History display reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _HISTORY_DISPLAY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("History display successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _HISTORY_DISPLAY_PRODUCT_PATHS) != _HISTORY_DISPLAY_PRODUCT_SHA256:
+            raise ValueError("History display successor differs from the reviewed bytes")
+        schema = HISTORY_DISPLAY_REVIEW_SCHEMA
+    elif baseline == _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE:
         if _FUNDAMENTAL_COVERAGE_COMPATIBILITY_PRODUCT_SHA256 is None:
             raise ValueError("Fundamental coverage compatibility reviewed product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate)
@@ -1194,7 +1225,7 @@ def review_member_release_source(repo, baseline, candidate):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
         if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
-                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE}
+                         _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE, _HISTORY_DISPLAY_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):
             raise ValueError("Cloud successor requires the existing tiered audience")
         return _member_successor(repo, baseline, candidate)

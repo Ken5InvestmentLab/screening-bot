@@ -80,6 +80,72 @@ function writeJson(file, value) {
   }
 }
 
+// This never authenticates a disclosure or makes a failed report publishable.
+// It recognizes one deterministic source-rule conflict after an actual repair,
+// so additional research notes cannot keep the same rejected original looping.
+export function repeatedOfficialTitleConflicts({ claim, before, after, previousFailures, failures }) {
+  if (typeof claim?.claimId !== 'string' || !claim.claimId
+      || before?.claimId !== claim.claimId || after?.claimId !== claim.claimId
+      || !Array.isArray(claim?.alerts) || !Array.isArray(before?.reports) || !Array.isArray(after?.reports)
+      || !Array.isArray(previousFailures) || !Array.isArray(failures)) return [];
+  const instant = value => {
+    const match = typeof value === 'string' && value.match(/^(20\d{2})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/);
+    if (!match || Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59
+        || (match[7] !== 'Z' && (Number(match[8]) > 23 || Number(match[9]) > 59))) return NaN;
+    const day = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    return day.toISOString().slice(0, 10) === value.slice(0, 10) ? Date.parse(value) : NaN;
+  };
+  const publicHttps = value => {
+    try {
+      const url = new URL(value);
+      return url.href === value && url.protocol === 'https:' && !url.username && !url.password && !url.hash && !url.port
+        && url.hostname.includes('.') && !/^(?:localhost|127\.|0\.|169\.254\.|10\.|192\.168\.)/i.test(url.hostname);
+    } catch { return false; }
+  };
+  const original = (batch, alert, label) => {
+    const rows = batch.reports.filter(report => report.alertId === alert.alertId);
+    if (rows.length !== 1) return null;
+    const report = rows[0], cutoff = alert.analysisCutoff || alert.receivedAt;
+    if (report.symbolCode !== alert.symbolCode || report.analysisCutoff !== cutoff) return null;
+    const cutoffTime = instant(cutoff);
+    if (!Number.isFinite(cutoffTime)) return null;
+    const rendered = report.fields?.find(field => field.name === '開示リンク')?.value || '';
+    const links = [...String(rendered).matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)].filter(match => match[1] === label);
+    if (links.length !== 1 || !publicHttps(links[0][2])) return null;
+    const documents = report.disclosures?.filter(document => document.url === links[0][2]) || [];
+    if (documents.length !== 1) return null;
+    const document = documents[0], published = instant(document.publishedAt);
+    if (typeof document.title !== 'string' || !document.title.includes('統合報告書')
+        || /有価証券報告書|IRプレゼンテーション補足資料|COMPANY RESEARCH|新規上場会社紹介レポート|フォローアップレポート|スポンサードリサーチレポート|調査レポート|社長名鑑/i.test(document.title)
+        || document.contentReviewed !== true || !/^[a-f0-9]{64}$/.test(document.contentSha256 || '')
+        || !publicHttps(document.publicationSourceUrl) || !document.publicationRecord
+        || typeof document.publicationRecord !== 'object' || Array.isArray(document.publicationRecord)
+        || !Object.keys(document.publicationRecord).length || !Number.isFinite(published)
+        || published > cutoffTime || cutoffTime - published > 45 * 24 * 60 * 60 * 1000) return null;
+    const jst = new Date(published + 9 * 60 * 60 * 1000).toISOString();
+    const stem = `${jst.slice(0, 10)} ${document.title}(${jst.slice(11, 16)}`;
+    if (label !== stem + ')' && label !== stem + ' JST)') return null;
+    return { label, url: document.url, title: document.title, publishedAt: document.publishedAt,
+      contentSha256: document.contentSha256, publicationSourceUrl: document.publicationSourceUrl,
+      publicationRecord: structuredClone(document.publicationRecord) };
+  };
+  const conflicts = [];
+  for (const alert of claim.alerts) {
+    if (typeof alert.alertId !== 'string' || !alert.alertId || !/^[0-9A-Z]{4}$/.test(alert.symbolCode || '')) continue;
+    const prefix = `report ${alert.alertId} disclosure link uses a stale/proxy document instead of a current direct disclosure: `;
+    const issues = list => list.filter(target => target.alertId === alert.alertId
+      && (!target.symbolCode || target.symbolCode === alert.symbolCode)).flatMap(target => target.issues || [])
+      .filter(issue => issue.rule === 'assertNoStaleDisclosureProxyLabels' && typeof issue.message === 'string' && issue.message.startsWith(prefix));
+    for (const issue of issues(failures)) {
+      if (!issues(previousFailures).some(previous => previous.message === issue.message)) continue;
+      const label = issue.message.slice(prefix.length), prior = original(before, alert, label), retained = original(after, alert, label);
+      if (prior && isDeepStrictEqual(prior, retained)) conflicts.push({ alertId: alert.alertId, symbolCode: alert.symbolCode,
+        analysisCutoff: alert.analysisCutoff || alert.receivedAt, rule: issue.rule, message: issue.message, source: retained });
+    }
+  }
+  return conflicts;
+}
+
 function pinHostBrowserReadback(value, claimDir) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object' || typeof value.path !== 'string' || !path.isAbsolute(value.path)
@@ -462,10 +528,24 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   // does not establish source insufficiency or authorize abandoning a report.
   for (let pass = 1; failures.length; pass++) {
     const previousDraft = sha256(readOwnedBytes(pendingFile));
+    const previousReports = readModelFile(pendingFile, env);
     const previousFailures = failures;
     const targets = claim.alerts.filter(alert => failures.some(item => item.alertId === alert.alertId));
     await draft(`repair-${pass}`, targets, failures);
     failures = await validateBatch(pass);
+    const conflicts = repeatedOfficialTitleConflicts({ claim, before: previousReports,
+      after: readModelFile(pendingFile, env), previousFailures, failures });
+    if (conflicts.length) {
+      const checkpoint = path.join(claimDir, `source-rule-conflict-${attempt}-${pass}.json`);
+      fs.writeFileSync(checkpoint, JSON.stringify({ schema: 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CHECKPOINT_V1',
+        claimId: claim.claimId, claimSha256: claimHash, pass, previousReportsSha256: previousDraft,
+        retainedReportsSha256: sha256(readOwnedBytes(pendingFile)), conflicts, previousFailures, failures,
+        imported: 0, posted: 0, reportsRetained: true }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+      const error = new Error('Cloud fundamental source-rule conflict persists after targeted repair; retain the claim, all drafts and original evidence for source review');
+      error.code = 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CONFLICT';
+      error.checkpoint = checkpoint;
+      throw error;
+    }
     if (failures.length && previousDraft === sha256(readOwnedBytes(pendingFile)) &&
         isDeepStrictEqual(failures, previousFailures)) {
       throw new Error('Cloud fundamental repair made no change to the retained draft or validation errors; retain claim and evidence for source review');

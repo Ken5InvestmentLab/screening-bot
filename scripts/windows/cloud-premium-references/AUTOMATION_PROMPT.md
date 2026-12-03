@@ -68,6 +68,33 @@ Full freshness and direct-URL checks still run before any send. Normal post
 freshly retrieves the selected individual HTML row/anchor and original PDF
 again, comparing its actual publication facts and PDF hash to the retained proof.
 
+A recently published integrated report is not stale merely because its actual
+title contains `統合報告書`. Keep material facts grounded in that original; do
+not rename or remove it to bypass a diagnostic. The full host check permits
+that title only after fresh individual original verification, within 45 days
+of the immutable Cloud cutoff (or the Premium host observation), and with the
+actual full PDF hash and complete page review. Other proxy/stale-source rules,
+the full batch, freshness checks and direct URL checks remain mandatory.
+
+For an IRpocket release with a real publication clock, retain `publishedAt`
+with that clock, `contentReviewed:true`, `contentSha256`, `reviewedPageCount`
+and `totalPageCount` (the same actual number of pages read). Keep
+`publicationSourceUrl` as the exact issuer-linked feed and
+`publicationIssuerUrl` as the official issuer page on the original PDF origin.
+Its `publicationRecord` locator is `{id:"actual record id",field:"published",
+value:"YYYY-MM-DD HH:mm:ss",title:"actual announcement title",
+documentField:"content",anchorText:"actual PDF anchor text"}`. These hints
+authorize nothing: the host GETs the official page, its code-specific loader
+and literal configuration, the exact feed record and the original PDF. It
+does not execute downloaded scripts. For this Japanese issuer adapter only,
+the feed's local `published` field is interpreted under an explicit
+`Asia/Tokyo` policy; the raw field itself does not claim to contain a timezone.
+The receipt records both. The clock must match the report and precede the
+cutoff; never downgrade an observed clock to date-only. Missing/ambiguous
+chain, record, clock, complete review or hash produces a targeted repair,
+not an invented pass. Normal delivery independently rechecks the same source
+facts and original hash immediately before sending.
+
 A full dry-run that creates date evidence returns `issuerDateEvidence.path`
 and `.sha256`. Pass those exact values as `--issuer-date-evidence <path>` and
 `--issuer-date-evidence-sha256 <sha256>` on the normal post together with the

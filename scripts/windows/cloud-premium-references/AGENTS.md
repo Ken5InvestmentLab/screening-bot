@@ -29,3 +29,11 @@ model workspace. Import the small resolver only after all reference hashes
 match. Update the exact source commit/branch, COPY_MANIFEST hashes and runner
 pins together. Run the focused fundamental-stage tests and source Premium's
 individual-date/batch/browser-source tests with isolated fixtures after changes.
+
+The shared integrated-original adapter verifies actual recent official records,
+complete PDF review and the issuer-to-provider link before allowing the original
+title. Preserve known clocks and record the explicit Japanese-provider timezone
+policy; do not infer publication times from filenames or PDF metadata. Keep
+unknown-source failures HELD with all drafts/evidence. Data publication may
+continue, but new daily notifications must wait until every current fundamental
+is verified and published in the exact owner/member generation.

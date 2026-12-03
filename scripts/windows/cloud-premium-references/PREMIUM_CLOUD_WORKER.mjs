@@ -1282,9 +1282,12 @@ function assertNoStaleDisclosureProxyLabels(alertId, fieldMap, report = {}, { ht
         || ((isVerifiedUntimedDisclosure(normalizeDisclosureLabelForDisplay(label), url, report.symbolCode)
           || issuerDateEvidence?.allows(report, label, url))
           && /新株予約権|ストック[・]?オプション|SO|潜在株式|希薄化/.test(String(fieldMap.get("注意点") || ""))));
+    const currentIntegratedOriginal = /統合報告書/.test(label)
+      && staleOfficialPatterns.filter(pattern => pattern.test(label)).length === 1
+      && issuerDateEvidence?.allowsCurrentIntegrated(report, label, url);
     if (staleOfficialPatterns.some(pattern => pattern.test(label))
       && !hasSparseDisclosureFallback(fieldMap)
-      && !warrantBalanceAnnualFiling) {
+      && !warrantBalanceAnnualFiling && !currentIntegratedOriginal) {
       throw new Error(`report ${alertId} disclosure link uses a stale/proxy document instead of a current direct disclosure: ${label}`);
     }
   }

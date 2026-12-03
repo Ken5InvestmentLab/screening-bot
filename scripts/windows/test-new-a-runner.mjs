@@ -30,7 +30,7 @@ const ordinaryFixture = (head = 'f'.repeat(40)) => ({
  activation_sha256: '1'.repeat(64), build_input_sha256: '2'.repeat(64), policy_sha256: '3'.repeat(64),
  tag: 'cloud-deploy-transition-fixture', ci_run_id: 1234,
 });
-export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nativeInspector=null,dateOverride=null,detected=0,fundamentalOK=true,modelOK=true,fundamentalInvariant=false,approvedWorker=null,failApprovedAt=null,noticeConfigured=false,noticeHost=null,memberEnabled=false,memberDrift=false,memberFailure=false,memberReceiptChange=null,detectFailure=null}={}){
+export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nativeInspector=null,dateOverride=null,detected=0,fundamentalOK=true,modelOK=true,fundamentalInvariant=false,approvedWorker=null,failApprovedAt=null,noticeConfigured=false,noticeHost=null,memberEnabled=false,memberDrift=false,memberFailure=false,memberReceiptChange=null,detectFailure=null,fundamentalWaiting=false}={}){
  const {repo,runtime}=fixture(),today=dateOverride||'2026-11-13',head='f'.repeat(40),calls=[];let sent=false;
  const config={repoPath:repo,runtimeDir:runtime,nodePath:'FAKE_NODE_NO_EXEC',pythonPath:'FAKE_PYTHON_NO_EXEC',npmPath:'FAKE_NPM_NO_EXEC',ghPath:'FAKE_GH_NO_EXEC',date:today};
  if(memberEnabled)write(path.join(repo,'weak-early-beta-gate/wrangler.jsonc'),{
@@ -117,6 +117,10 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
     return{code:0,stdout:JSON.stringify(receipt),stderr:''};
    }
    if(args[1]==='weak_early_beta.new_a.cli'&&args[2]==='notify'){
+    if(fundamentalWaiting)return{code:0,stdout:JSON.stringify({date:today,dry_run:args.includes('--dry-run'),status:'WAITING_FOR_FUNDAMENTALS',
+     signal_notifications:0,completion_notifications:0,pending_discord_messages:null,external_sends:0,
+     notification_staged:false,new_discord_messages:0,existing_outbox_checked:false,
+     fundamental_readiness:{schema:'NEW_A_NOTIFICATION_FUNDAMENTALS_V1',date:today,ready:false,status:'WAITING_FOR_FUNDAMENTALS',required:detected,verified:0}}),stderr:''};
     const dry=args.includes('--dry-run'),n=sent?0:pending;if(!dry)sent=true;return{code:0,stdout:JSON.stringify({date:today,dry_run:dry,signal_notifications:n,completion_notifications:n?1:0,pending_discord_messages:dry&&n?1:0,external_sends:!dry&&n?1:0,synthetic:true}),stderr:''};
    }
    throw Error('Unexpected subprocess boundary: '+exe+' '+args.slice(0,3).join(' '));
@@ -149,6 +153,29 @@ test('Fundamental research failure is held while one detection and publication f
  assert.equal(result.fundamental.claimRetained,true);
  assert.equal(f.calls.filter(c=>c.args.includes('daily')&&c.args.includes('--strategy')).length,1);
  assert(f.calls.some(c=>c.args.includes('publish')));
+});
+
+test('Published data with held research waits without send or owner-notice staging',async()=>{
+ const f=runnerFixture({detected:2,pending:2,fundamentalOK:false,fundamentalWaiting:true,
+  approvedWorker:ordinaryFixture(),memberEnabled:true,noticeConfigured:true});
+ f.config.fundamentalConfigPath='SYNTHETIC';
+ const result=await f.run();
+ assert.equal(result.ok,false);assert.equal(result.status,'WAITING_FOR_FUNDAMENTALS');
+ assert.equal(result.dataPublicationComplete,true);assert.equal(result.fundamental.status,'HELD');
+ assert.equal(result.memberPublication.published,true);assert.equal(result.notifications.external_sends,0);
+ assert.equal(result.notifications.pending_discord_messages,null);
+ assert.equal(result.notificationReadiness.ready,false);assert.equal(result.error,undefined);
+ assert.equal(f.context.process.exitCode,0);
+ const notifications=f.calls.filter(c=>c.args.includes('notify'));
+ assert.equal(notifications.length,1);assert(notifications[0].args.includes('--dry-run'));
+ assert(!f.calls.some(c=>c.args.includes('weak_early_beta.new_a.owner_notice_host')));
+ assert(!f.calls.some(c=>c.args.includes('system-log')&&c.args.includes('error')));
+ assert.equal(fs.existsSync(stagingPath(f.runtime,result)),false);
+ assert.equal(f.calls.filter(c=>c.args.includes('daily')&&c.args.includes('--strategy')).length,1);
+ const frozen=fs.readFileSync(path.join(f.runtime,'daily-latest.json'),'utf8'),count=f.calls.length;
+ assert.deepEqual(await f.run(),result);
+ assert.equal(fs.readFileSync(path.join(f.runtime,'daily-latest.json'),'utf8'),frozen);
+ assert.equal(f.calls.length,count,'directmain leaves frozen WAITING work to analysis-only recovery');
 });
 test('Health success alone cannot complete owner publication or trigger notify',async()=>{
  const f=runnerFixture({gateAccepted:false});const result=await f.run();assert.equal(result.ok,false);assert(!f.calls.some(c=>c.args.includes('weak_early_beta.new_a.cli')&&c.args.includes('notify')));receipts.push({case:'owner_proof_required_beyond_health',passed:true});

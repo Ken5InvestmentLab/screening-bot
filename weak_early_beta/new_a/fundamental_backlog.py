@@ -118,12 +118,17 @@ def _pin(path, pins):
 
 
 def validate_origin(repo, runtime, ctx, origin_path, origin_sha256):
-    """Two explicit origin adapters; no fabricated daily success or arbitrary receipts."""
+    """Explicit origin adapters; no fabricated daily success or arbitrary receipts."""
     path = Path(origin_path)
     check(HEX.fullmatch(origin_sha256 or "") and file_sha(path) == origin_sha256, "origin bytes changed")
     pins = dict(ctx["evidence_files"])
     value = _pin(path, pins)
     day, claim, snapshot = ctx["day"], ctx["claim"], ctx["snapshot"]
+    from .fundamental_mixed_origin import MIXED, WAITING, validate_mixed, validate_waiting
+    if value.get("schema") == MIXED:
+        return validate_mixed(repo, runtime, ctx, path, value, pins)
+    if value.get("identity") == "WEAK_EARLY_CLOUD_DAILY_V1" and value.get("status") == WAITING:
+        return validate_waiting(repo, runtime, ctx, path, value, pins)
     if value.get("identity") == "WEAK_EARLY_CLOUD_DAILY_V1":
         check(path == archive_path(runtime, value.get("startedAt")), "standard result is not its actual archive")
         check(value.get("ok") is True and value.get("date") == day and value.get("completedAt")

@@ -58,6 +58,15 @@
   finish outcomes require exact same-receipt reconciliation, never another draft
   or lock takeover. `VERIFIED_NOT_PUBLISHED` still requires normal publication
   and a fresh coverage check; neither SENT records nor daily results are edited.
+- A scheduled run stopped after detection may retain a separate
+  `CLOUD_SCHEDULED_NORMAL_PUBLICATION_COMPLETION_V1` origin: pin its unchanged
+  failed archive, original claim/cutoff, actual normal owner/member/notification
+  process outputs and independent primary/Discord/typed-row audit. This is
+  provenance only; recovery still requires current activation, both leases,
+  current primaries and full research validation. Never relabel it as a manual
+  detection or successful daily. A genuine standard `WAITING_FOR_FUNDAMENTALS`
+  archive is a separate published-data/unsent-notification origin, with
+  `ok=false`; staged, attempted or unknown delivery is not that origin.
 - An editorial correction to an already published analysis uses the explicit
   `correct-fundamentals` command with exact reviewed bytes. Retain its original
   seven-field report, cutoff, source links and immutable analysis receipts in
@@ -68,6 +77,14 @@
 
 ## Notifications
 
+- HELD research may allow data publication, but new notification staging,
+  sending and owner notices require every target-day claim to be verified and
+  PUBLISHED with identical seven fields/cutoff in both owner/member primaries.
+  `WAITING_FOR_FUNDAMENTALS` with `dataPublicationComplete=true` remains
+  incomplete and routes only to retained research recovery. Existing-message
+  GET reconciliation remains separate; it does not authorize a new send. If an
+  existing stock notification needs correction, edit the exact retained message
+  by PATCH and read it back; never POST it again.
 - Combine pending detections and their daily summary into one message through the existing detection webhook. A verified zero-result day is silent. Treat logical outbox counts and physical Discord POST counts separately.
 - Preserve earlier SENT receipts and claim pending batch members atomically. If a batch's outcome is unknown, run the authorized notification entry with `--reconcile-only` to check the existing Discord history and confirm matching receipts. Leave unknown or legacy unconfirmed delivery pending review. Verify with `py -B -m unittest tests.test_new_a_connection tests.test_new_a_delayed_recovery tests.test_new_a_operational_integration`.
 

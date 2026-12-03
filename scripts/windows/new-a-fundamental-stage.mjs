@@ -8,16 +8,16 @@ import {
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': '0c7d995230448a294e09339488297d079891219f604363ffea472405cfceec91',
+  'COPY_MANIFEST.json': 'c52077e5dce8031a52fb4d2e18ceb26186ddfb3c13796d0d8cfa80994a483aaa',
   'verified-untimed-disclosures.json': '27f364be26d4d57207b68596246a7732bc280fd0926892e4ab15c28103ff529b',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
-  'AUTOMATION_PROMPT.md': '48cb062849fc2170a9428b390e935a0f75797466c53b341ba0416a09edad7b50',
+  'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
-  'PREMIUM_CLOUD_WORKER.mjs': 'e19d0069661d305173d29a41b9b265c12c2e8ec28325be6a1291c69913796f1c',
-  'issuer-date-evidence.mjs': 'f4106fe83fe5be6452599163f474b891c257df87ebe367dd214f6c5751fe2a57',
+  'PREMIUM_CLOUD_WORKER.mjs': '89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1',
+  'issuer-date-evidence.mjs': '3ab6a7fe215e04a4171f41a55e7ea886de8382741308dfbf1198b93866fb611c',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': 'd1335f3fd251ca41f6bfcb18055d6d1be76d999d9a1dc55d5070578ecc980045',
+  'SOURCE_COMPANION_REVIEW.md': '56c3f37fc6cbb50a64939969a5099104fe1075518a16473b23bf7740cdd095c2',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -78,6 +78,72 @@ function writeJson(file, value) {
   } finally {
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
   }
+}
+
+// This never authenticates a disclosure or makes a failed report publishable.
+// It recognizes one deterministic source-rule conflict after an actual repair,
+// so additional research notes cannot keep the same rejected original looping.
+export function repeatedOfficialTitleConflicts({ claim, before, after, previousFailures, failures }) {
+  if (typeof claim?.claimId !== 'string' || !claim.claimId
+      || before?.claimId !== claim.claimId || after?.claimId !== claim.claimId
+      || !Array.isArray(claim?.alerts) || !Array.isArray(before?.reports) || !Array.isArray(after?.reports)
+      || !Array.isArray(previousFailures) || !Array.isArray(failures)) return [];
+  const instant = value => {
+    const match = typeof value === 'string' && value.match(/^(20\d{2})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/);
+    if (!match || Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59
+        || (match[7] !== 'Z' && (Number(match[8]) > 23 || Number(match[9]) > 59))) return NaN;
+    const day = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    return day.toISOString().slice(0, 10) === value.slice(0, 10) ? Date.parse(value) : NaN;
+  };
+  const publicHttps = value => {
+    try {
+      const url = new URL(value);
+      return url.href === value && url.protocol === 'https:' && !url.username && !url.password && !url.hash && !url.port
+        && url.hostname.includes('.') && !/^(?:localhost|127\.|0\.|169\.254\.|10\.|192\.168\.)/i.test(url.hostname);
+    } catch { return false; }
+  };
+  const original = (batch, alert, label) => {
+    const rows = batch.reports.filter(report => report.alertId === alert.alertId);
+    if (rows.length !== 1) return null;
+    const report = rows[0], cutoff = alert.analysisCutoff || alert.receivedAt;
+    if (report.symbolCode !== alert.symbolCode || report.analysisCutoff !== cutoff) return null;
+    const cutoffTime = instant(cutoff);
+    if (!Number.isFinite(cutoffTime)) return null;
+    const rendered = report.fields?.find(field => field.name === '開示リンク')?.value || '';
+    const links = [...String(rendered).matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)].filter(match => match[1] === label);
+    if (links.length !== 1 || !publicHttps(links[0][2])) return null;
+    const documents = report.disclosures?.filter(document => document.url === links[0][2]) || [];
+    if (documents.length !== 1) return null;
+    const document = documents[0], published = instant(document.publishedAt);
+    if (typeof document.title !== 'string' || !document.title.includes('統合報告書')
+        || /有価証券報告書|IRプレゼンテーション補足資料|COMPANY RESEARCH|新規上場会社紹介レポート|フォローアップレポート|スポンサードリサーチレポート|調査レポート|社長名鑑/i.test(document.title)
+        || document.contentReviewed !== true || !/^[a-f0-9]{64}$/.test(document.contentSha256 || '')
+        || !publicHttps(document.publicationSourceUrl) || !document.publicationRecord
+        || typeof document.publicationRecord !== 'object' || Array.isArray(document.publicationRecord)
+        || !Object.keys(document.publicationRecord).length || !Number.isFinite(published)
+        || published > cutoffTime || cutoffTime - published > 45 * 24 * 60 * 60 * 1000) return null;
+    const jst = new Date(published + 9 * 60 * 60 * 1000).toISOString();
+    const stem = `${jst.slice(0, 10)} ${document.title}(${jst.slice(11, 16)}`;
+    if (label !== stem + ')' && label !== stem + ' JST)') return null;
+    return { label, url: document.url, title: document.title, publishedAt: document.publishedAt,
+      contentSha256: document.contentSha256, publicationSourceUrl: document.publicationSourceUrl,
+      publicationRecord: structuredClone(document.publicationRecord) };
+  };
+  const conflicts = [];
+  for (const alert of claim.alerts) {
+    if (typeof alert.alertId !== 'string' || !alert.alertId || !/^[0-9A-Z]{4}$/.test(alert.symbolCode || '')) continue;
+    const prefix = `report ${alert.alertId} disclosure link uses a stale/proxy document instead of a current direct disclosure: `;
+    const issues = list => list.filter(target => target.alertId === alert.alertId
+      && (!target.symbolCode || target.symbolCode === alert.symbolCode)).flatMap(target => target.issues || [])
+      .filter(issue => issue.rule === 'assertNoStaleDisclosureProxyLabels' && typeof issue.message === 'string' && issue.message.startsWith(prefix));
+    for (const issue of issues(failures)) {
+      if (!issues(previousFailures).some(previous => previous.message === issue.message)) continue;
+      const label = issue.message.slice(prefix.length), prior = original(before, alert, label), retained = original(after, alert, label);
+      if (prior && isDeepStrictEqual(prior, retained)) conflicts.push({ alertId: alert.alertId, symbolCode: alert.symbolCode,
+        analysisCutoff: alert.analysisCutoff || alert.receivedAt, rule: issue.rule, message: issue.message, source: retained });
+    }
+  }
+  return conflicts;
 }
 
 function pinHostBrowserReadback(value, claimDir) {
@@ -301,7 +367,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const reports = fs.existsSync(prior) ? indexedRows(readModelFile(prior, env), 'reports', claim.alerts, 'alertId') : new Map();
   const draftContract = [
     'コピーしたAUTOMATION_PROMPT.mdとFUNDAMENTAL_EXAMPLES.mdの分析手順・7項目の書式をそのまま適用します。各社の公式IR一覧、IRBANK・TDnet相当の一覧、採用原本を実際に開いてから全件を執筆してください。',
-    '11/2版の手順を使い、disclosureAuditPath、disclosureEvidence、audit-disclosures、research-*、公式一覧全件の機械的監査は要求しません。個別の公表日だけの原本に限り、コピーしたshared guide通り実際に読んだ原本hashとpublicationRecord等のlocatorを残し、hostが個別に照合します。採用資料の事実確認、最新重要資料、希薄化確認と直接リンク到達確認は維持します。',
+    '11/2版の手順を使い、disclosureAuditPath、disclosureEvidence、audit-disclosures、research-*、公式一覧全件の機械的監査は要求しません。個別の公表日だけの原本と正式な統合報告書は、コピーしたshared guide通り実際に読んだ全頁数・原本hashとpublicationRecord等のlocatorを残し、hostが掲載原本を個別に照合します。既知の公表時計を時刻なしへ変更しません。採用資料の事実確認、最新重要資料、希薄化確認と直接リンク到達確認は維持します。',
     'Cloud保存に必要なalertId、symbolCode、signalDate、analysisCutoffは不変claimに一致させ、sourceChecksとdisclosuresは実際に確認した情報から作ります。公表時刻不明の当日開示は確定できるまで保留し、時刻を推測しません。',
     CLOUD_LEGACY_REPORT_CONTRACT,
     `トップレベルは {"claimId":"${claim.claimId}","reports":[…]} です。各分析に既存の日本語項目をすべて入れてください。`,
@@ -462,10 +528,24 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   // does not establish source insufficiency or authorize abandoning a report.
   for (let pass = 1; failures.length; pass++) {
     const previousDraft = sha256(readOwnedBytes(pendingFile));
+    const previousReports = readModelFile(pendingFile, env);
     const previousFailures = failures;
     const targets = claim.alerts.filter(alert => failures.some(item => item.alertId === alert.alertId));
     await draft(`repair-${pass}`, targets, failures);
     failures = await validateBatch(pass);
+    const conflicts = repeatedOfficialTitleConflicts({ claim, before: previousReports,
+      after: readModelFile(pendingFile, env), previousFailures, failures });
+    if (conflicts.length) {
+      const checkpoint = path.join(claimDir, `source-rule-conflict-${attempt}-${pass}.json`);
+      fs.writeFileSync(checkpoint, JSON.stringify({ schema: 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CHECKPOINT_V1',
+        claimId: claim.claimId, claimSha256: claimHash, pass, previousReportsSha256: previousDraft,
+        retainedReportsSha256: sha256(readOwnedBytes(pendingFile)), conflicts, previousFailures, failures,
+        imported: 0, posted: 0, reportsRetained: true }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+      const error = new Error('Cloud fundamental source-rule conflict persists after targeted repair; retain the claim, all drafts and original evidence for source review');
+      error.code = 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CONFLICT';
+      error.checkpoint = checkpoint;
+      throw error;
+    }
     if (failures.length && previousDraft === sha256(readOwnedBytes(pendingFile)) &&
         isDeepStrictEqual(failures, previousFailures)) {
       throw new Error('Cloud fundamental repair made no change to the retained draft or validation errors; retain claim and evidence for source review');

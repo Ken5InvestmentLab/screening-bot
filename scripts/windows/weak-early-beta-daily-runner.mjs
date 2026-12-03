@@ -382,6 +382,20 @@ async function verifyAcceptedWorker(release, head, fetchImpl = fetch) {
 
 function assertNotificationReceipt(receipt, date, dryRun) {
   const hasLogicalEvents = receipt?.signal_notifications > 0 || receipt?.completion_notifications > 0;
+  if (receipt?.status === 'WAITING_FOR_FUNDAMENTALS') {
+    if (receipt.date !== date || receipt.dry_run !== dryRun || receipt.signal_notifications !== 0 ||
+        receipt.completion_notifications !== 0 || receipt.external_sends !== 0 ||
+        typeof receipt.notification_staged !== 'boolean' || receipt.new_discord_messages !== 0 ||
+        typeof receipt.existing_outbox_checked !== 'boolean' ||
+        (!receipt.existing_outbox_checked && (receipt.pending_discord_messages !== null || receipt.notification_staged)) ||
+        (receipt.existing_outbox_checked && (!Number.isSafeInteger(receipt.pending_discord_messages) || receipt.pending_discord_messages < 0)) ||
+        receipt.fundamental_readiness?.schema !== 'NEW_A_NOTIFICATION_FUNDAMENTALS_V1' ||
+        receipt.fundamental_readiness.date !== date || receipt.fundamental_readiness.ready !== false ||
+        receipt.fundamental_readiness.status !== 'WAITING_FOR_FUNDAMENTALS') {
+      throw new Error('invalid held-fundamental notification receipt');
+    }
+    return;
+  }
   if (receipt?.date !== date || receipt.dry_run !== dryRun ||
       !['signal_notifications', 'completion_notifications'].every(key => Number.isInteger(receipt[key]) && receipt[key] >= 0) ||
       receipt.pending_discord_messages !== Number(dryRun && hasLogicalEvents) ||
@@ -394,6 +408,10 @@ async function reconcileNotifications({ date, preview, send, onProgress = () => 
   const before = await preview('preview');
   assertNotificationReceipt(before, date, true);
   await onProgress({ phase: 'preview', receipt: before });
+  if (before.status === 'WAITING_FOR_FUNDAMENTALS') {
+    await onProgress({ phase: 'held', receipt: { ...before, dry_run: false } });
+    return { waiting: true, readiness: before.fundamental_readiness };
+  }
   const hasPending = before.pending_discord_messages === 1;
   const notifications = hasPending ? await send() : {
     date, signal_notifications: 0, completion_notifications: 0, pending_discord_messages: 0, external_sends: 0,
@@ -401,6 +419,9 @@ async function reconcileNotifications({ date, preview, send, onProgress = () => 
   };
   assertNotificationReceipt(notifications, date, false);
   await onProgress({ phase: 'sent', receipt: notifications });
+  if (notifications.status === 'WAITING_FOR_FUNDAMENTALS') {
+    return { waiting: true, readiness: notifications.fundamental_readiness };
+  }
   if (notifications.signal_notifications !== before.signal_notifications ||
       notifications.completion_notifications !== before.completion_notifications) {
     throw new Error('Cloud notification counts differ from preview; reconcile saved receipts before retrying');
@@ -408,10 +429,13 @@ async function reconcileNotifications({ date, preview, send, onProgress = () => 
   const remaining = await preview('reconcile');
   assertNotificationReceipt(remaining, date, true);
   await onProgress({ phase: 'reconcile', receipt: remaining });
+  if (remaining.status === 'WAITING_FOR_FUNDAMENTALS') {
+    return { waiting: true, readiness: remaining.fundamental_readiness };
+  }
   if (remaining.signal_notifications || remaining.completion_notifications) {
     throw new Error('Cloud notifications remain pending after delivery; reconcile saved receipts before retrying');
   }
-  return { preview: before, notifications, remaining };
+  return { preview: before, notifications, remaining, readiness: remaining.fundamental_readiness };
 }
 
 function assertValidatedFundamentalOutput({ raw, state, receipt, env }) {
@@ -630,6 +654,12 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
         plan = {action:'none'};
       }
       if (saved.date === today && plan.action === "complete") { preservePriorCompletion = true; Object.assign(result, { ok: true, skippedAlreadyCompleted: true, new_a: saved.new_a }); return; }
+      if (saved.date === today && plan.action === 'recover-fundamentals') {
+        preservePriorCompletion = true;
+        Object.assign(result, { ok: false, status: 'WAITING_FOR_FUNDAMENTALS', dataPublicationComplete: true,
+          skippedAlreadyPublished: true, new_a: saved.new_a, notificationReadiness: saved.notificationReadiness });
+        return; // The analysis-only recovery entry owns this work; never replay detection or notices.
+      }
       if (saved.date === today && ["observe", "reconcile"].includes(plan.action)) { preservePriorCompletion = true; throw new Error("Same-day New A receipt requires reconciliation"); }
       if (saved.date === today && plan.action === "resume-detection" && !prior) { preservePriorCompletion = true; throw new Error("Detection recovery requires the immutable task-entry receipt"); }
     } else if (reconciliationFile) throw new Error('Original preflight record missing');
@@ -875,7 +905,7 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
     }
     // New-A outbox receipts remain private; never stage notification or price data in Git.
     saveProgress('notification');
-    await reconcileNotifications({ date: today,
+    const delivery = await reconcileNotifications({ date: today,
       preview: async phase => {
         const attempt = await requireOk(python, ['-m', 'weak_early_beta.new_a.cli', 'notify', '--date', today, '--dry-run'],
           { cwd: repo, env, log: path.join(runDir, `notify-${phase}`), capture: true });
@@ -890,13 +920,16 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
         return JSON.parse(attempt.stdout.trim());
       },
       onProgress: ({ phase, receipt }) => {
-        const key = { preview: 'notificationPreview', sent: 'notifications', reconcile: 'notificationReconciliation' }[phase];
+        const key = { preview: 'notificationPreview', sent: 'notifications', reconcile: 'notificationReconciliation', held: 'notifications' }[phase];
         saveProgress('notification', { [key]: receipt });
       },
     });
-
-
-    result.ok = true;
+    if (delivery.readiness) result.notificationReadiness = delivery.readiness;
+    if (delivery.waiting) {
+      result.status = 'WAITING_FOR_FUNDAMENTALS';
+      result.dataPublicationComplete = true;
+      result.ok = false;
+    } else result.ok = true;
   } catch (error) {
     result.error = error.message;
     if (error.failureType) result.failureType = error.failureType;

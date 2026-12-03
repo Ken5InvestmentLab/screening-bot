@@ -90,11 +90,13 @@ class Publisher(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'owner acceptance'):validate_activation({'schema':'NEW_A_OWNER_ACTIVATION_V1','active':True,'external_actions_approved':True,'strategy':'A_BASE'},Path('.'))
 class Notifications(unittest.TestCase):
  def setUp(self):
+  # Transport fixtures isolate the independently tested primary/publication gate.
+  self.fundamentals_gate=patch('weak_early_beta.new_a.notifications.notification_readiness',return_value={'ready':True,'status':'READY'});self.fundamentals_gate.start()
   self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)/'new-a-private';self.root.mkdir();self.day='2026-06-01';self.calls=[]
   self.snapshot={'schema':'NEW_A_OWNER_DAILY_SNAPSHOT_V1','strategy':'A_BASE','audience':'EXISTING_CLOUD_OWNER_ONLY','as_of':self.day,'source_sha256':'a'*64,'observation_kind':'LIVE_OBSERVATION','data_status':'COMPLETED','held_symbols':{},'new_live_signals':1,'events':[{'event_id':'b'*64,'kind':'WATCH_STARTED','symbol':'1111','session':self.day,'is_new_live_signal':True}],'published':False};self.save()
  def save(self):
   self.snapshot['payload_sha256']=digest({k:v for k,v in self.snapshot.items() if k!='payload_sha256'});atomic_write(self.root/'snapshot.json',self.snapshot);atomic_write(self.root/'latest-run.json',{'strategy':'A_BASE','source_sha256':'a'*64,'source_version':'c'*64,'snapshot_sha256':self.snapshot['payload_sha256'],'snapshot_file':str(self.root/'snapshot.json')});atomic_write(self.root/'latest-publication.json',{'published':True,'active_readback_verified':True,'existing_owner_gate_verified':True,'snapshot_sha256':self.snapshot['payload_sha256'],'source_version':'c'*64})
- def tearDown(self):self.temp.cleanup()
+ def tearDown(self):self.fundamentals_gate.stop();self.temp.cleanup()
  def test_only_newA_receipts_and_existing_transport_callback_no_repeat(self):
   from weak_early_beta.new_a.notifications import notify_day
   before=notify_day(self.root,date=self.day,dry_run=True,report_url='https://synthetic.invalid/');self.assertEqual((before['signal_notifications'],before['completion_notifications']),(1,1));self.assertFalse(self.calls)

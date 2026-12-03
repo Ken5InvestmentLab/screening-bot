@@ -110,6 +110,81 @@ export function individualIssuerPublication(body, sourceUrl, record) {
   return { publicationDate: dates[0], title: norm(record.title), listedUrl: record.listedUrl, publicationFieldEvidence: text };
 }
 
+const integratedTitle = value => /統合報告書/.test(norm(value));
+const activeHtml = body => String(body).replace(/<!--[\s\S]*?-->/g, '');
+const scriptUrls = (body, base) => [...activeHtml(body).matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)]
+  .map(match => https(new URL(match[1].replace(/&amp;/g, '&'), base).href).href);
+const noComments = value => String(value).replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g,
+  (whole, quoted) => quoted || '');
+
+// Interpret only the provider's literal configuration and JSONP data. Never
+// evaluate downloaded scripts or accept a model's asserted issuer/clock flag.
+export function verifyIrpocketIssuerChain({ issuerHtml, issuerUrl, loaderBody, loaderUrl,
+  configBody, configUrl, feedUrl, symbolCode, symbolName }) {
+  check(/^[0-9A-Z]{4}$/.test(symbolCode) && norm(symbolName)
+    && plain(issuerHtml).includes(norm(symbolName)), 'official page does not identify the owned issuer');
+  const feed = https(feedUrl), loader = https(loaderUrl), config = https(configUrl);
+  check(feed.hostname === 'xml.irpocket.com' && !feed.search
+    && loader.hostname === 'irpocket.com' && !loader.search && config.hostname === 'irpocket.com' && !config.search,
+    'unsupported issuer publication provider');
+  const prefix = '/' + symbolCode + '/irpocket/';
+  const loaders = scriptUrls(issuerHtml, issuerUrl).filter(url => {
+    const parsed = new URL(url); return parsed.hostname === 'irpocket.com'
+      && parsed.pathname.startsWith(prefix) && /^loader[\w.-]*\.js$/.test(parsed.pathname.slice(prefix.length));
+  });
+  check(loaders.length === 1 && loaders[0] === loaderUrl, 'official issuer page must reference the exact unique loader');
+  const configs = scriptUrls(noComments(loaderBody), loaderUrl).filter(url => {
+    const parsed = new URL(url); return parsed.hostname === 'irpocket.com'
+      && parsed.pathname.startsWith(prefix) && /^config[\w.-]*\.js$/.test(parsed.pathname.slice(prefix.length));
+  });
+  check(configs.length === 1 && configs[0] === configUrl, 'issuer loader must reference the exact unique configuration');
+  const literal = noComments(configBody);
+  check(/\bvar\s+irpocket\s*=\s*\{/.test(literal), 'unsupported provider configuration syntax');
+  const codes = [...literal.matchAll(/(?:^|\n)\s*code\s*:\s*['"]([^'"]+)['"]\s*,?/g)].map(match => match[1]);
+  const bases = [...literal.matchAll(/(?:^|\n)\s*base\s*:\s*['"]([^'"]+)['"]\s*,?/g)].map(match => match[1]);
+  check(codes.length === 1 && codes[0] === symbolCode && bases.length === 1
+    && https(new URL(bases[0], issuerUrl).href).href === 'https://xml.irpocket.com/',
+    'provider configuration issuer or feed origin differs');
+  const rules = [...literal.matchAll(/(?:^|\n)\s*['"]([\w-]+)['"]\s*:\s*\[\s*['"]([\w-]+)['"]\s*,\s*['"]release['"]/g)]
+    .filter(match => 'https://xml.irpocket.com/' + symbolCode + '/JS/' + match[2] + '.js' === feedUrl);
+  check(rules.length === 1 && [...activeHtml(issuerHtml).matchAll(/\bid\s*=\s*['"]([^'"]+)['"]/g)]
+    .filter(match => match[1] === rules[0][1]).length === 1,
+    'exact publication feed rule must have one matching official-page element');
+  return { symbolCode, feedUrl, ruleId: rules[0][1], sourceTimeZone: 'Asia/Tokyo',
+    timeZoneBasis: 'JAPANESE_ISSUER_IRPOCKET_PUBLISHED_FIELD' };
+}
+
+export function individualIrpocketPublication(body, sourceUrl, record, documentUrl, documentTitle) {
+  https(sourceUrl); https(documentUrl);
+  const wrapper = noComments(body).trim().match(/^(?:window\.ir20handler|irpocket\.handlerRelease)\s*\(([\s\S]*)\)\s*;?$/);
+  check(wrapper && record && typeof record.id === 'string' && record.id
+    && record.field === 'published' && record.documentField === 'content'
+    && typeof record.title === 'string' && typeof record.anchorText === 'string'
+    && integratedTitle(documentTitle), 'an exact integrated-report publication record is required');
+  const parsed = JSON.parse(wrapper[1]);
+  check(Array.isArray(parsed.item) && parsed.item.length <= 10000, 'unsupported or unbounded publication records');
+  const records = parsed.item.filter(item => item.id === record.id);
+  check(records.length === 1 && norm(records[0].title) === norm(record.title)
+    && records[0].published === record.value && typeof records[0].content === 'string',
+    'individual publication record is missing, duplicated or differs');
+  const value = records[0].published;
+  check(/^20\d{2}-\d{2}-\d{2} [0-2]\d:[0-5]\d:[0-5]\d$/.test(value), 'official publication clock is missing');
+  const publicationAt = value.replace(' ', 'T') + '+09:00'; instant(publicationAt);
+  const anchors = links(records[0].content, sourceUrl).filter(link => link.url === documentUrl
+    && link.title === norm(record.anchorText));
+  check(anchors.length === 1 && norm(record.anchorText).replace(/^[▶►▸]+\s*/u, '') === norm(documentTitle),
+    'publication record must link the exact titled original PDF');
+  return { publicationDate: value.slice(0, 10), publicationAt, sourcePublishedValue: value,
+    sourceTimeZone: 'Asia/Tokyo', timeZoneBasis: 'JAPANESE_ISSUER_IRPOCKET_PUBLISHED_FIELD',
+    title: norm(documentTitle), listedUrl: documentUrl, publicationFieldEvidence: value, recordId: record.id };
+}
+
+function clockedLabel(publication, title, label) {
+  const jst = new Date(instant(publication) + 9 * 3600 * 1000).toISOString();
+  const prefix = jst.slice(0, 10) + ' ' + norm(title) + '(' + jst.slice(11, 16);
+  return norm(label) === prefix + ')' || norm(label) === prefix + ' JST)';
+}
+
 export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports, state, now = () => Date.now() }) {
   check(hex(sha256) && path.isAbsolute(privateWorkspace), 'host path/SHA and private workspace are required');
   const workspace = fs.realpathSync(privateWorkspace), artifacts = new Map();
@@ -130,6 +205,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
   check(Array.isArray(reports) && reports.length && Array.isArray(proof.alerts) && proof.alerts.length,
     'an exact owned batch is required');
   const owned = new Map(reports.map(report => [report.alertId, report])), documents = new Map(), originals = [], seen = new Set();
+  const freshlyVerified = new Set();
   check(owned.size === reports.length, 'duplicate report identity');
   for (const alert of proof.alerts) {
     const report = owned.get(alert.alertId), claim = state?.claims?.[alert.alertId];
@@ -147,22 +223,44 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
     const labels = [...String(rendered).matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)];
     for (const source of alert.sources) {
       const url = https(source.url), origin = https(source.sourceUrl);
-      check(source.kind === 'issuer-file' && source.format === 'issuer-ir-record-v1' && source.publicationTimeKnown === false
+      const clocked = source.format === 'irpocket-release-jst-v1';
+      check(source.kind === 'issuer-file' && (clocked ? source.publicationTimeKnown === true
+        : source.format === 'issuer-ir-record-v1' && source.publicationTimeKnown === false)
         && source.readComplete === true && Number.isSafeInteger(source.pagesRead) && source.pagesRead > 0
         && source.pagesRead === source.totalPages && typeof source.issuerIdentityMarker === 'string' && source.issuerIdentityMarker.trim(),
-        'individual issuer original must be fully reviewed without claiming a clock');
+        'individual issuer original must be fully reviewed with its actual publication precision');
       const publicationDate = date(source.publicationDate);
-      check(publicationDate < cutoffDay && norm(source.label).startsWith(publicationDate + ' ')
-        && /^20\d{2}-\d{2}-\d{2} .+\(時刻記載なし\)$/.test(norm(source.label))
-        && labels.some(m => m[2] === source.url && norm(m[1]) === norm(source.label)),
-        'date-only label is not the exact prior-day report disclosure');
+      check(labels.some(m => m[2] === source.url && norm(m[1]) === norm(source.label)), 'individual label or URL differs');
       const metadata = report.disclosures?.filter(item => item.url === source.url) || [];
-      check(metadata.length === 1 && metadata[0].publishedAt === publicationDate && metadata[0].publishedAtPrecision === 'date_only'
-        && metadata[0].contentReviewed === true, 'date-only metadata or reviewed disclosure differs');
+      check(metadata.length === 1 && metadata[0].contentReviewed === true, 'reviewed individual disclosure differs');
+      if (clocked) {
+        const published = instant(source.publicationAt);
+        check(source.sourceTimeZone === 'Asia/Tokyo' && source.issuerIdentityMarker === norm(claim.symbolName)
+          && integratedTitle(metadata[0].title) && metadata[0].publishedAtPrecision !== 'date_only'
+          && instant(metadata[0].publishedAt) === published && metadata[0].contentSha256 === source.documentSha256
+          && metadata[0].reviewedPageCount === source.totalPages && metadata[0].totalPageCount === source.totalPages && published <= cutoff
+          && cutoff - published <= 45 * 86400000 && clockedLabel(source.publicationAt, metadata[0].title, source.label),
+          'current integrated original clock, title, read pages, hash or cutoff differs');
+      } else {
+        check(publicationDate < cutoffDay && norm(source.label).startsWith(publicationDate + ' ')
+          && /^20\d{2}-\d{2}-\d{2} .+\(時刻記載なし\)$/.test(norm(source.label))
+          && metadata[0].publishedAt === publicationDate && metadata[0].publishedAtPrecision === 'date_only',
+          'date-only metadata or exact prior-day label differs');
+      }
       const body = read(source.sourcePath, source.sourceSha256, 4 * 1024 * 1024).toString('utf8');
       check(body.includes(source.issuerIdentityMarker), 'official issuer identity marker is missing');
-      const publication = individualIssuerPublication(body, source.sourceUrl, source.record);
+      if (clocked) check(https(source.issuerUrl).origin === url.origin,
+        'the integrated PDF must remain on its linked official issuer origin');
+      if (clocked) verifyIrpocketIssuerChain({
+        issuerHtml: read(source.issuerPath, source.issuerSha256, 4 * 1024 * 1024).toString('utf8'), issuerUrl: source.issuerUrl,
+        loaderBody: read(source.loaderPath, source.loaderSha256, 1024 * 1024).toString('utf8'), loaderUrl: source.loaderUrl,
+        configBody: read(source.configPath, source.configSha256, 1024 * 1024).toString('utf8'), configUrl: source.configUrl,
+        feedUrl: source.sourceUrl, symbolCode: alert.symbolCode, symbolName: claim.symbolName,
+      });
+      const publication = clocked ? individualIrpocketPublication(body, source.sourceUrl, source.record, source.url, metadata[0].title)
+        : individualIssuerPublication(body, source.sourceUrl, source.record);
       check(publication.publicationDate === publicationDate, 'official publication day differs');
+      if (clocked) check(instant(publication.publicationAt) === instant(source.publicationAt), 'official publication clock differs');
       if (publication.listedUrl !== source.url) {
         const listing = source.documentListing;
         check(listing && https(publication.listedUrl).origin === origin.origin && listing.sourceUrl === publication.listedUrl,
@@ -173,9 +271,18 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       check(original.subarray(0, 5).toString() === '%PDF-', 'individual source is not original PDF bytes');
       const key = alert.alertId + '\n' + source.url;
       check(!documents.has(key), 'duplicate individual source');
+      const dateOnlyIntegrated = !clocked && integratedTitle(metadata[0].title)
+        && origin.origin === url.origin
+        && metadata[0].contentSha256 === source.documentSha256
+        && metadata[0].reviewedPageCount === source.totalPages
+        && metadata[0].totalPageCount === source.totalPages
+        && norm(source.label) === publicationDate + ' ' + norm(metadata[0].title) + '(時刻記載なし)'
+        && norm(source.documentListing?.title || source.record.title).replace(/^[▶►▸]+\s*/u, '') === norm(metadata[0].title)
+        && publicationDate >= new Date(cutoff + 9 * 3600000 - 45 * 86400000).toISOString().slice(0, 10);
       documents.set(key, { alertId: alert.alertId, symbolCode: alert.symbolCode, analysisCutoff: alert.analysisCutoff,
         cutoffSource: claim.analysisCutoff ? 'IMMUTABLE_CLAIM' : 'HOST_RESOLUTION_OBSERVATION',
         url: source.url, label: norm(source.label), documentSha256: source.documentSha256, publication,
+        integratedOriginal: clocked || dateOnlyIntegrated,
         verificationMethod: source.verificationMethod || 'EXPLICIT_HOST_INDIVIDUAL_ORIGINAL_REVIEW',
         contentReviewBasis: source.contentReviewBasis || 'EXPLICIT_HOST_REVIEW_PACKET' });
       originals.push({ source, alert });
@@ -190,20 +297,40 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
   return { fingerprint: evidence, assertUnchanged, freshObservations,
     async reverify({ fetchImpl = fetch, cache = new Map() } = {}) {
       assertUnchanged();
+      freshlyVerified.clear();
       const failures = [];
       for (const { source, alert } of originals) {
         try {
           const body = (await freshOriginal(source.sourceUrl, 4 * 1024 * 1024, fetchImpl, cache)).toString('utf8');
           check(body.includes(source.issuerIdentityMarker), 'fresh official issuer identity differs');
-          const publication = individualIssuerPublication(body, source.sourceUrl, source.record);
+          const clocked = source.format === 'irpocket-release-jst-v1';
+          let chainObservation = null;
+          if (clocked) {
+            const issuer = await freshOriginal(source.issuerUrl, 4 * 1024 * 1024, fetchImpl, cache);
+            const loader = await freshOriginal(source.loaderUrl, 1024 * 1024, fetchImpl, cache);
+            const config = await freshOriginal(source.configUrl, 1024 * 1024, fetchImpl, cache);
+            const chain = verifyIrpocketIssuerChain({ issuerHtml: issuer.toString('utf8'), issuerUrl: source.issuerUrl,
+              loaderBody: loader.toString('utf8'), loaderUrl: source.loaderUrl,
+              configBody: config.toString('utf8'), configUrl: source.configUrl,
+              feedUrl: source.sourceUrl, symbolCode: alert.symbolCode, symbolName: state.claims[alert.alertId].symbolName });
+            chainObservation = { ...chain, issuerUrl: source.issuerUrl, issuerSha256: hash(issuer),
+              loaderUrl: source.loaderUrl, loaderSha256: hash(loader), configUrl: source.configUrl, configSha256: hash(config) };
+          }
+          const documentTitle = reports.find(report => report.alertId === alert.alertId).disclosures.find(item => item.url === source.url).title;
+          const publication = clocked ? individualIrpocketPublication(body, source.sourceUrl, source.record, source.url, documentTitle)
+            : individualIssuerPublication(body, source.sourceUrl, source.record);
           check(publication.publicationDate === source.publicationDate, 'fresh individual publication date differs');
+          if (clocked) check(instant(publication.publicationAt) === instant(source.publicationAt), 'fresh official publication clock differs');
           if (source.documentListing) libraryAnchor((await freshOriginal(source.documentListing.sourceUrl,
             4 * 1024 * 1024, fetchImpl, cache)).toString('utf8'), source.documentListing, source.url);
           const pdf = await freshOriginal(source.url, 16 * 1024 * 1024, fetchImpl, cache);
           check(pdf.subarray(0, 5).toString() === '%PDF-' && hash(pdf) === source.documentSha256,
             'fresh original PDF differs from the individually read and pinned original');
+          freshlyVerified.add(alert.alertId + '\n' + source.url);
           freshObservations.push({ alertId: alert.alertId, url: source.url, sourceUrl: source.sourceUrl,
             observedAt: new Date(now()).toISOString(), publicationDate: source.publicationDate,
+            ...(clocked ? { publicationAt: publication.publicationAt, sourcePublishedValue: publication.sourcePublishedValue,
+              sourceTimeZone: publication.sourceTimeZone, timeZoneBasis: publication.timeZoneBasis, issuerChain: chainObservation } : {}),
             sourceHtmlSha256: hash(Buffer.from(body)), documentSha256: hash(pdf),
             verificationMethod: 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH' });
         } catch (error) {
@@ -221,6 +348,11 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       const item = documents.get(report.alertId + '\n' + url);
       return Boolean(item && item.symbolCode === report.symbolCode
         && (item.cutoffSource !== 'IMMUTABLE_CLAIM' || item.analysisCutoff === report.analysisCutoff) && item.label === norm(label));
+    },
+    allowsCurrentIntegrated(report, label, url) {
+      const key = report.alertId + '\n' + url, item = documents.get(key);
+      return Boolean(item?.integratedOriginal && freshlyVerified.has(key) && item.symbolCode === report.symbolCode
+        && (item.cutoffSource !== 'IMMUTABLE_CLAIM' || item.analysisCutoff === report.analysisCutoff) && item.label === norm(label));
     } };
 }
 
@@ -231,7 +363,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
   skipVerified = () => false, fetchImpl = fetch, now = () => Date.now() }) {
   const needs = report => state.posted?.[report.alertId] ? [] : [...String(report.fields?.find(f => f.name === '開示リンク')?.value || '')
     .matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)]
-    .filter(m => /\(時刻記載なし\)$/.test(norm(m[1])) && !skipVerified(report, m[1], m[2]));
+    .filter(m => integratedTitle(m[1]) || (/\(時刻記載なし\)$/.test(norm(m[1])) && !skipVerified(report, m[1], m[2])));
   if (!reports.some(report => needs(report).length)) return null;
   const workspace = fs.realpathSync(privateWorkspace), output = path.resolve(outputDirectory);
   check(path.isAbsolute(outputDirectory) && output !== workspace && !output.startsWith(workspace + path.sep),
@@ -258,10 +390,19 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const candidates = report.disclosures?.filter(item => item.url === url) || [];
         check(candidates.length === 1, 'individual disclosure metadata is missing or duplicated');
         const disclosure = candidates[0];
-        check(disclosure.publishedAtPrecision === 'date_only' && disclosure.contentReviewed === true
+        const clocked = integratedTitle(disclosure.title) && !/\(時刻記載なし\)$/.test(norm(label));
+        check(disclosure.contentReviewed === true
           && Number.isSafeInteger(disclosure.reviewedPageCount) && disclosure.reviewedPageCount > 0,
-          'retain the individually read PDF with publishedAtPrecision date_only and reviewedPageCount');
-        date(disclosure.publishedAt);
+          'retain the individually read PDF with its real publication precision and reviewedPageCount');
+        if (clocked) {
+          instant(disclosure.publishedAt);
+          check(disclosure.publishedAtPrecision !== 'date_only' && integratedTitle(label)
+            && Number.isSafeInteger(disclosure.totalPageCount) && disclosure.totalPageCount === disclosure.reviewedPageCount,
+            'the timestamped integrated original must preserve its known clock and complete actual page review');
+        } else {
+          check(disclosure.publishedAtPrecision === 'date_only', 'retain date_only precision for the individual untimed original');
+          date(disclosure.publishedAt);
+        }
         const record = disclosure.publicationRecord;
         check(disclosure.publicationSourceUrl && record, 'individual publicationSourceUrl and publicationRecord locator are required');
         const source = await retrieve(disclosure.publicationSourceUrl, 4 * 1024 * 1024);
@@ -270,14 +411,41 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const original = await retrieve(url, 16 * 1024 * 1024);
         check(original.raw.subarray(0, 5).toString() === '%PDF-' && hex(disclosure.contentSha256)
           && original.sha256 === disclosure.contentSha256, 'retrieved PDF differs from the individually read original hash');
-        const entry = { kind: 'issuer-file', format: 'issuer-ir-record-v1', url, label,
-          publicationDate: disclosure.publishedAt, publicationTimeKnown: false,
+        const entry = { kind: 'issuer-file', format: clocked ? 'irpocket-release-jst-v1' : 'issuer-ir-record-v1', url, label,
+          publicationDate: clocked ? new Date(instant(disclosure.publishedAt) + 9 * 3600000).toISOString().slice(0, 10) : disclosure.publishedAt,
+          publicationTimeKnown: clocked,
           sourceUrl: disclosure.publicationSourceUrl, sourcePath: source.path, sourceSha256: source.sha256,
           issuerIdentityMarker, record, documentPath: original.path, documentSha256: original.sha256,
           readComplete: true, pagesRead: disclosure.reviewedPageCount, totalPages: disclosure.reviewedPageCount,
           verificationMethod: 'HOST_INDEPENDENT_ISSUER_ROW_AND_ORIGINAL_HASH',
           contentReviewBasis: 'RETAINED_REPORT_CONTENT_REVIEW_WITH_MATCHED_ORIGINAL_HASH' };
-        if (record.listedUrl !== url) {
+        if (clocked) {
+          const issuerUrls = [...new Set([disclosure.publicationIssuerUrl || report.sourceChecks?.find(item => item.role === 'official_ir' && item.checked === true)?.url].filter(Boolean))];
+          check(issuerUrls.length === 1, 'the owned official issuer publication page is required');
+          const issuer = await retrieve(issuerUrls[0], 4 * 1024 * 1024);
+          const providerPrefix = '/' + report.symbolCode + '/irpocket/';
+          const loaders = scriptUrls(issuer.raw.toString('utf8'), issuerUrls[0]).filter(value => {
+            const parsed = new URL(value); return parsed.hostname === 'irpocket.com'
+              && parsed.pathname.startsWith(providerPrefix) && /^loader[\w.-]*\.js$/.test(parsed.pathname.slice(providerPrefix.length));
+          });
+          check(loaders.length === 1, 'one issuer-linked publication loader is required');
+          const loader = await retrieve(loaders[0], 1024 * 1024);
+          const configs = scriptUrls(noComments(loader.raw.toString('utf8')), loaders[0]).filter(value => {
+            const parsed = new URL(value); return parsed.hostname === 'irpocket.com'
+              && parsed.pathname.startsWith(providerPrefix) && /^config[\w.-]*\.js$/.test(parsed.pathname.slice(providerPrefix.length));
+          });
+          check(configs.length === 1, 'one issuer-linked publication configuration is required');
+          const config = await retrieve(configs[0], 1024 * 1024);
+          verifyIrpocketIssuerChain({ issuerHtml: issuer.raw.toString('utf8'), issuerUrl: issuerUrls[0],
+            loaderBody: loader.raw.toString('utf8'), loaderUrl: loaders[0], configBody: config.raw.toString('utf8'), configUrl: configs[0],
+            feedUrl: disclosure.publicationSourceUrl, symbolCode: report.symbolCode, symbolName: claim.symbolName });
+          const publication = individualIrpocketPublication(source.raw.toString('utf8'), disclosure.publicationSourceUrl, record, url, disclosure.title);
+          check(instant(publication.publicationAt) === instant(disclosure.publishedAt), 'official individual publication clock differs from the retained report');
+          Object.assign(entry, { publicationAt: publication.publicationAt, sourceTimeZone: publication.sourceTimeZone,
+            issuerUrl: issuerUrls[0], issuerPath: issuer.path, issuerSha256: issuer.sha256,
+            loaderUrl: loaders[0], loaderPath: loader.path, loaderSha256: loader.sha256,
+            configUrl: configs[0], configPath: config.path, configSha256: config.sha256 });
+        } else if (record.listedUrl !== url) {
           const locator = disclosure.documentListing;
           check(locator && locator.sourceUrl === record.listedUrl, 'individual document library locator is required');
           const library = await retrieve(locator.sourceUrl, 4 * 1024 * 1024);

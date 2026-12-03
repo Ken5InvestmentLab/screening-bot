@@ -11,7 +11,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '3571dd2681cdbd5a74806860d2918a8221c2d69b');
+  assert.equal(manifest.source_commit, '0f4669711166ee7b5a03296a8c00757ad66ca120');
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
@@ -35,6 +35,96 @@ test('batch diagnostics preserve every company and rule without per-company fall
   assert(targets.every(t => t.issues.length === 2));
   rows[0].alertId = 'unowned'; fs.writeFileSync(file, JSON.stringify({ ok: false, repairTargets: rows }));
   assert.throws(() => premiumBatchRepairTargets(error, directory, 0, alerts), /owned Cloud reports/);
+});
+
+test('repeated source-rule conflict holds changed drafts and every good report without finish or send', async t => {
+  const tempRoot = fs.realpathSync(os.tmpdir());
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'cloud-source-rule-fixture-')));
+  t.after(() => {
+    assert(!path.relative(tempRoot, repo).startsWith('..') && path.basename(repo).startsWith('cloud-source-rule-fixture-'));
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+  const today = '2026-12-03', cutoff = '2026-12-03T08:47:59.619Z';
+  const claimDir = path.join(repo, '.cache', 'weak_early_beta', 'new-a-private', 'runs', today, 'source', 'live', 'fundamental-analysis');
+  fs.mkdirSync(claimDir, { recursive: true });
+  const claimPath = path.join(claimDir, 'claim.json'), reportsPath = path.join(claimDir, 'reports.json');
+  const runDir = path.join(repo, '.cache', 'runtime', 'fixture');
+  const modelPath = path.join(repo, 'synthetic-codex.exe'), configPath = path.join(repo, 'synthetic-fundamental.json');
+  fs.writeFileSync(modelPath, 'isolated fixture, never executed');
+  fs.writeFileSync(configPath, JSON.stringify({ repoPath: repo, premiumWorkerRepoPath: repo, codexHome: repo,
+    nodePath: process.execPath, codexExecutable: modelPath }));
+  const owned = { alertId: 'owned-source-conflict', symbolCode: '1234', symbolName: '試験企業', signalDate: today,
+    receivedAt: cutoff, analysisCutoff: cutoff, signalType: 'WEAK_EARLY_BETA' };
+  const good = { ...owned, alertId: 'owned-good', symbolCode: '2345' }, claimId = 'c'.repeat(64);
+  const claim = { claimId, alerts: [owned, good], claimedCount: 2,
+    rules: { model: 'gpt-6.1-sol', reasoningEffort: 'xhigh', destination: 'html', workflow: 'premium-legacy-1fa6d89' } };
+  fs.writeFileSync(claimPath, JSON.stringify(claim));
+  const claimBytes = fs.readFileSync(claimPath);
+  const title = '統合報告書 Fixture Report 2026', url = 'https://issuer.example/report.pdf';
+  const label = `2026-11-27 ${title}(10:15)`;
+  const report = { ...owned, auditStatus: 'fail', fields: [{ name: '開示リンク', value: `[${label}](${url})` }],
+    disclosures: [{ title, url, publishedAt: '2026-11-27T10:15:00+09:00', contentReviewed: true,
+      contentSha256: 'd'.repeat(64), publicationSourceUrl: 'https://issuer.example/ir/',
+      publicationRecord: { id: 'original-report', value: '2026-11-27 10:15:00' } }] };
+  const goodReport = { ...good, auditStatus: 'pass', fields: [{ name: '事業概要', value: '保持する会社固有の原稿' }] };
+  const issue = { rule: 'assertNoStaleDisclosureProxyLabels',
+    message: `report ${owned.alertId} disclosure link uses a stale/proxy document instead of a current direct disclosure: ${label}` };
+  let drafts = 0, repairs = 0, fullChecks = 0, htmlChecks = 0, finish = 0;
+  await assert.rejects(runNewAFundamentalStage({
+    config: { pythonPath: 'synthetic-python', nodePath: 'synthetic-node', fundamentalConfigPath: configPath },
+    repo, runtime: path.dirname(runDir), today, startedAt: cutoff, runDir, env: {}, expectedCount: 2,
+    async invokeAnalysis(_exe, _args, options) {
+      if (options.input.includes('実行環境の読み書き確認だけ')) {
+        const input = options.input.match(/。([^。]+runtime-probe-input-[^ ]+\.txt) を読み/)[1];
+        const output = options.input.match(/を (.+runtime-probe-output-[^ ]+\.json) に保存/)[1];
+        fs.writeFileSync(output, JSON.stringify({ probe: fs.readFileSync(input, 'utf8') }));
+        return 0;
+      }
+      const output = options.input.match(/今回の書き込み先は (.+) のみです。$/u)[1];
+      if (path.basename(output).startsWith('initial-drafts-')) {
+        drafts++;
+        fs.writeFileSync(output, JSON.stringify({ claimId, reports: [report, goodReport] }));
+      } else {
+        repairs++;
+        assert.equal(repairs, 1, 'a confirmed source conflict must not start another identical research repair');
+        fs.writeFileSync(output, JSON.stringify({ claimId, reports: [{ ...report,
+          internalReview: { additionalResearchNotes: 'new metadata changes the whole JSON but not the rejected original' } }] }));
+      }
+      return 0;
+    },
+    async runStep(_exe, args, options) {
+      if (args.includes('prepare')) return { stdout: JSON.stringify({ claimed: 2, claimPath, reportsPath }) };
+      if (args.includes('finish')) { finish++; assert.fail('a rejected batch must never reach import/finish'); }
+      if (args.includes('-c')) return { stdout: JSON.stringify({ [owned.alertId]: "forward report requires auditStatus='pass'" }) };
+      assert(args.includes('--dry-run'), 'isolated fixture permits no live post');
+      if (args.includes('post')) {
+        assert(args.includes('--html-only') && args[0] === '--import');
+        fullChecks++;
+        fs.writeFileSync(options.log + '.stderr', JSON.stringify({ ok: false,
+          repairTargets: [{ alertId: owned.alertId, symbolCode: owned.symbolCode, issues: [issue] }] }));
+        throw Error('synthetic shared full validation rejected the exact document title');
+      }
+      assert(args.includes('--save-only'));
+      htmlChecks++;
+      return { stdout: JSON.stringify({ ok: true, dryRun: true, alertId: good.alertId, analysisCutoff: cutoff }) };
+    },
+  }), error => error.cloudFundamentalHeld === true && error.cause?.code === 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CONFLICT');
+  assert.deepEqual({ drafts, repairs, fullChecks, htmlChecks, finish }, { drafts: 1, repairs: 1, fullChecks: 2, htmlChecks: 1, finish: 0 });
+  assert.deepEqual(fs.readFileSync(claimPath), claimBytes);
+  const pending = JSON.parse(fs.readFileSync(path.join(claimDir, 'pending-reports.json')));
+  assert.deepEqual(pending.reports.find(row => row.alertId === good.alertId), goodReport);
+  assert.deepEqual(pending.reports.find(row => row.alertId === owned.alertId).disclosures, report.disclosures);
+  assert.equal(pending.reports.find(row => row.alertId === owned.alertId).auditStatus, 'fail');
+  assert(!fs.existsSync(reportsPath));
+  const checkpoints = fs.readdirSync(claimDir).filter(name => name.startsWith('source-rule-conflict-'));
+  assert.equal(checkpoints.length, 1);
+  const checkpoint = JSON.parse(fs.readFileSync(path.join(claimDir, checkpoints[0])));
+  assert.equal(checkpoint.schema, 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CHECKPOINT_V1');
+  assert.equal(checkpoint.claimId, claimId);
+  assert.equal(checkpoint.conflicts[0].source.contentSha256, report.disclosures[0].contentSha256);
+  assert.notEqual(checkpoint.previousReportsSha256, checkpoint.retainedReportsSha256);
+  assert.equal(checkpoint.imported, 0); assert.equal(checkpoint.posted, 0);
+  assert.equal(checkpoint.retainedReportsSha256, createHash('sha256').update(fs.readFileSync(path.join(claimDir, 'pending-reports.json'))).digest('hex'));
 });
 
 test('Cloud retains good reports, continues beyond two repairs and holds unchanged failed drafts without posting', async t => {
@@ -414,5 +504,144 @@ test('the four reviewed 1878 originals accept only the exact issuer, date, title
       assert.throws(() => capitalBuildEmbed(changed, { htmlOnly: true }),
         error => error.issues?.some(issue => issue.rule === 'assertDisclosureLinksAreDirectDisclosures'));
     }
+  }
+});
+
+
+// Synthetic pure classification fixtures. A descriptor selects a fail-closed
+// source-review checkpoint; it never verifies or permits a disclosure.
+function officialTitleConflictFixture({ publishedAt = '2026-11-27T10:15:00+09:00',
+  cutoff = '2026-12-03T08:47:59.619Z', title = '統合報告書 試験企業 Report 2026' } = {}) {
+  const alertId = 'synthetic-official-title-conflict';
+  const claimId = 'd'.repeat(64);
+  const alert = { alertId, symbolCode: '1234', symbolName: '検証用企業',
+    signalDate: '2026-12-03', analysisCutoff: cutoff };
+  const report = { ...alert, fields: [{ name: '足元材料', value: '保持すべき検証用の本文。' }],
+    disclosures: [{ title, publishedAt, url: 'https://example.com/ir/report-2026.pdf',
+      contentReviewed: true, contentSha256: 'a'.repeat(64), totalPageCount: 2, reviewedPages: [1, 2],
+      publicationSourceUrl: 'https://example.com/ir/releases.json',
+      publicationRecord: { id: 'synthetic-20261127', field: 'published',
+        value: '2026-11-27 10:15:00', title: title + '公開のお知らせ',
+        documentField: 'content', anchorText: title } }] };
+  const jst = new Date(Date.parse(publishedAt) + 9 * 3600_000).toISOString();
+  const label = jst.slice(0, 10) + ' ' + title + '(' + jst.slice(11, 16) + ' JST)';
+  report.fields.push({ name: '開示リンク', value: '[' + label + '](' + report.disclosures[0].url + ')' });
+  const failure = { alertId, symbolCode: alert.symbolCode, issues: [
+    { rule: 'assertNoStaleDisclosureProxyLabels', message: 'report ' + alertId
+      + ' disclosure link uses a stale/proxy document instead of a current direct disclosure: ' + label },
+  ] };
+  return { claim: { claimId, claimedCount: 1, alerts: [alert] },
+    before: { claimId, reports: [structuredClone(report)] },
+    after: { claimId, reports: [structuredClone(report)] },
+    previousFailures: [structuredClone(failure)], failures: [structuredClone(failure)] };
+}
+
+function freezeOfficialTitleConflictFixture(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeOfficialTitleConflictFixture(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function classifyOfficialTitleConflictUnchanged(classify, fixture) {
+  const originalBytes = Buffer.from(JSON.stringify(fixture));
+  freezeOfficialTitleConflictFixture(fixture);
+  const result = classify(fixture);
+  assert(Array.isArray(result), 'the classification is a synchronous pure descriptor array');
+  assert.deepEqual(Buffer.from(JSON.stringify(fixture)), originalBytes,
+    'claim, retained drafts and validator failures must retain their original bytes');
+  return result;
+}
+
+test('repeated official-title conflict selects source-review HOLD without authorizing a disclosure or changing retained drafts', async () => {
+  const { repeatedOfficialTitleConflicts } = await import('./new-a-fundamental-stage.mjs');
+  const fixture = officialTitleConflictFixture();
+  fixture.after.reports[0].fields[0].value += ' 改稿で増えた説明も保持する。';
+  fixture.after.reports[0].internalReview = { attempt: 2, notes: ['原本を再読したという内部記録。'] };
+  const [descriptor, ...extra] = classifyOfficialTitleConflictUnchanged(repeatedOfficialTitleConflicts, fixture);
+  assert(descriptor, 'unchanged source identity and the same official-title rejection must select HOLD');
+  assert.equal(extra.length, 0);
+  assert.equal(descriptor.alertId, fixture.claim.alerts[0].alertId);
+  assert.equal(descriptor.symbolCode, fixture.claim.alerts[0].symbolCode);
+  assert.equal(descriptor.rule, 'assertNoStaleDisclosureProxyLabels');
+  assert.equal(descriptor.message, fixture.failures[0].issues[0].message);
+  assert.equal(descriptor.analysisCutoff, fixture.claim.alerts[0].analysisCutoff);
+  assert.equal(descriptor.source.contentSha256, fixture.after.reports[0].disclosures[0].contentSha256);
+});
+
+test('official-title HOLD classification preserves timezone instants and includes only cutoff and 45-day boundaries', async t => {
+  const { repeatedOfficialTitleConflicts } = await import('./new-a-fundamental-stage.mjs');
+  const publication = '2026-11-27T10:15:00+09:00';
+  const instant = Date.parse(publication);
+  const cases = [
+    { name: 'publication exactly at cutoff', cutoff: publication, expected: 1 },
+    { name: 'publication exactly 45 days before cutoff', cutoff: new Date(instant + 45 * 86400_000).toISOString(), expected: 1 },
+    { name: 'publication older than 45 days by one millisecond', cutoff: new Date(instant + 45 * 86400_000 + 1).toISOString(), expected: 0 },
+    { name: 'publication later than cutoff by one millisecond', cutoff: new Date(instant - 1).toISOString(), expected: 0 },
+  ];
+  for (const scenario of cases) await t.test(scenario.name, () => {
+    const fixture = officialTitleConflictFixture({ publishedAt: publication, cutoff: scenario.cutoff });
+    assert.equal(classifyOfficialTitleConflictUnchanged(repeatedOfficialTitleConflicts, fixture).length, scenario.expected);
+  });
+  const utc = officialTitleConflictFixture({ publishedAt: '2026-11-27T01:15:00Z' });
+  assert.equal(classifyOfficialTitleConflictUnchanged(repeatedOfficialTitleConflicts, utc).length, 1,
+    'UTC publication metadata must agree with the exact JST disclosure label');
+});
+
+test('changed source identities never become a repeated official-title HOLD checkpoint', async t => {
+  const { repeatedOfficialTitleConflicts } = await import('./new-a-fundamental-stage.mjs');
+  const mutations = [
+    ['PDF URL', f => { const report = f.after.reports[0]; report.disclosures[0].url += '?changed=1'; report.fields[1].value = report.fields[1].value.replace('report-2026.pdf)', 'report-2026.pdf?changed=1)'); }],
+    ['PDF title', f => { f.after.reports[0].disclosures[0].title += ' 改訂'; }],
+    ['publication instant', f => { f.after.reports[0].disclosures[0].publishedAt = '2026-11-27T10:16:00+09:00'; }],
+    ['original PDF hash', f => { f.after.reports[0].disclosures[0].contentSha256 = 'b'.repeat(64); }],
+    ['publication source URL', f => { f.after.reports[0].disclosures[0].publicationSourceUrl += '?changed=1'; }],
+    ['publication record', f => { f.after.reports[0].disclosures[0].publicationRecord.id += '-changed'; }],
+    ['report cutoff', f => { f.after.reports[0].analysisCutoff = '2026-12-03T08:48:00Z'; }],
+    ['batch owner', f => { f.after.claimId = 'e'.repeat(64); }],
+    ['owned issuer', f => { f.after.reports[0].symbolCode = '2345'; }],
+    ['unowned alert', f => { f.claim.alerts = []; }],
+  ];
+  for (const [name, mutate] of mutations) await t.test(name, () => {
+    const fixture = officialTitleConflictFixture(); mutate(fixture);
+    assert.deepEqual(classifyOfficialTitleConflictUnchanged(repeatedOfficialTitleConflicts, fixture), []);
+  });
+});
+
+test('incomplete publication evidence and nonmatching validator failures stay outside the narrow source-review HOLD classification', async t => {
+  const { repeatedOfficialTitleConflicts } = await import('./new-a-fundamental-stage.mjs');
+  const mutations = [
+    ['missing PDF hash', f => { for (const batch of [f.before, f.after]) delete batch.reports[0].disclosures[0].contentSha256; }],
+    ['malformed PDF hash', f => { for (const batch of [f.before, f.after]) batch.reports[0].disclosures[0].contentSha256 = 'not-a-sha256'; }],
+    ['unreviewed original', f => { for (const batch of [f.before, f.after]) batch.reports[0].disclosures[0].contentReviewed = false; }],
+    ['missing publication record', f => { for (const batch of [f.before, f.after]) delete batch.reports[0].disclosures[0].publicationRecord; }],
+    ['empty publication record', f => { for (const batch of [f.before, f.after]) batch.reports[0].disclosures[0].publicationRecord = {}; }],
+    ['non-HTTPS publication source', f => { for (const batch of [f.before, f.after]) batch.reports[0].disclosures[0].publicationSourceUrl = 'http://example.com/ir/releases.json'; }],
+    ['publication clock lacks timezone', f => { for (const batch of [f.before, f.after]) batch.reports[0].disclosures[0].publishedAt = '2026-11-27T10:15:00'; }],
+    ['date-only publication', f => { for (const batch of [f.before, f.after]) batch.reports[0].disclosures[0].publishedAt = '2026-11-27'; }],
+    ['rendered time differs', f => { for (const batch of [f.before, f.after]) batch.reports[0].fields[1].value = batch.reports[0].fields[1].value.replace('10:15', '10:16'); }],
+    ['different current rule', f => { f.failures[0].issues[0].rule = 'directUrls'; }],
+    ['different previous rule', f => { f.previousFailures[0].issues[0].rule = 'freshness'; }],
+    ['different validator message', f => { f.failures[0].issues[0].message += ' changed'; }],
+    ['failure belongs to another alert', f => { f.failures[0].alertId = 'unowned-alert'; }],
+    ['failure was resolved', f => { f.failures = []; }],
+    ['no prior failure', f => { f.previousFailures = []; }],
+  ];
+  for (const [name, mutate] of mutations) await t.test(name, () => {
+    const fixture = officialTitleConflictFixture(); mutate(fixture);
+    assert.deepEqual(classifyOfficialTitleConflictUnchanged(repeatedOfficialTitleConflicts, fixture), []);
+  });
+});
+
+test('proxy and other stale-document titles never enter the integrated-report HOLD checkpoint', async t => {
+  const { repeatedOfficialTitleConflicts } = await import('./new-a-fundamental-stage.mjs');
+  for (const title of ['第1期有価証券報告書', 'IRプレゼンテーション補足資料',
+    '統合報告書 新規上場会社紹介レポート', '統合報告書 COMPANY RESEARCH', '統合報告書 フォローアップレポート',
+    '統合報告書 スポンサードリサーチレポート', '統合報告書 調査レポート', '統合報告書 社長名鑑']) {
+    await t.test(title, () => {
+      const fixture = officialTitleConflictFixture({ title });
+      assert.deepEqual(classifyOfficialTitleConflictUnchanged(repeatedOfficialTitleConflicts, fixture), []);
+    });
   }
 });

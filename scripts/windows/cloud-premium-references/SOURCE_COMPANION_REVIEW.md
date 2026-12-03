@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `3571dd2681cdbd5a74806860d2918a8221c2d69b`. Worker SHA-256:
-`e19d0069661d305173d29a41b9b265c12c2e8ec28325be6a1291c69913796f1c`. The prompt, quality examples and
+Premium worker from `0f4669711166ee7b5a03296a8c00757ad66ca120`. Worker SHA-256:
+`89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -87,3 +87,22 @@ Cloud dynamically imports the small resolver only after every reference hash
 has matched, and its full shared CLI receives the exact proof path/SHA. Premium
 uses the same resolver/loader and binds that proof to its normal validation
 receipt. Direct URL, freshness, body, delivery journal and no-send gates remain.
+
+
+The current-source repair is based on the observed Premium canonical de104067
+source and incorporates the individually reviewed date-evidence implementation.
+The unrelated local dirty guide line is preserved outside the candidate and is
+not silently incorporated. The manifest selects the actual dedicated Premium
+topic commit, not the unchanged active Premium runtime or its outstanding owner.
+
+A real integrated-report title is accepted only after fresh individual evidence
+verification within the existing 45-day material window. For Japanese IRpocket
+releases the host binds the official issuer page and PDF origin, its unique
+code-specific loader/configuration and page element, the exact JSONP record,
+raw publication clock, full original hash and complete reviewed page count.
+Downloaded JavaScript is parsed as literal data, never evaluated. The adapter's
+Asia/Tokyo interpretation policy is explicit; it is not falsely attributed to
+a timezone-free raw field. A known clock cannot become date-only and a future
+or older original cannot become current. Existing whole-batch, direct URL,
+freshness, body, capital and no-send checks still apply. Normal delivery repeats
+the source-fact/original-hash checks; no model flag authorizes the exception.

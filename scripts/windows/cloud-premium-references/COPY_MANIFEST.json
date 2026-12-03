@@ -1,16 +1,16 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "3571dd2681cdbd5a74806860d2918a8221c2d69b",
-  "source_branch": "codex/premium-date-evidence-20261201",
+  "source_commit": "0f4669711166ee7b5a03296a8c00757ad66ca120",
+  "source_branch": "codex/premium-verified-originals-20261203",
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
-      "sha256": "e19d0069661d305173d29a41b9b265c12c2e8ec28325be6a1291c69913796f1c"
+      "sha256": "89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1"
     },
     "AUTOMATION_PROMPT.md": {
       "source_path": "premium_worker/AUTOMATION_PROMPT.md",
-      "sha256": "48cb062849fc2170a9428b390e935a0f75797466c53b341ba0416a09edad7b50"
+      "sha256": "5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35"
     },
     "FUNDAMENTAL_EXAMPLES.md": {
       "source_path": "premium_worker/FUNDAMENTAL_EXAMPLES.md",
@@ -26,7 +26,7 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "f4106fe83fe5be6452599163f474b891c257df87ebe367dd214f6c5751fe2a57"
+      "sha256": "3ab6a7fe215e04a4171f41a55e7ea886de8382741308dfbf1198b93866fb611c"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",

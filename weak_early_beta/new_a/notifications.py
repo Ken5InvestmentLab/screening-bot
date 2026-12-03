@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from .files import digest, encode, read
 from .outbox import ATTEMPTED, Outbox, eligible
+from .notification_fundamentals import notification_readiness, WAITING
 
 
 SUMMARY = "DAILY_SUMMARY"
@@ -651,6 +652,21 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
         if (snapshot.get("data_status") not in {"COMPLETED", "COMPLETED_WITH_HELD_SYMBOLS"}
                 or snapshot.get(count_field) != len(signals)):
             raise ValueError("completed New A detection result required")
+    def waiting_receipt(readiness, *, staged=False, checked=False, pending=None):
+        return {
+            "date": date, "dry_run": dry_run, **_counts([]), "strategy": "A_BASE",
+            "source_sha256": snapshot["source_sha256"], "snapshot_sha256": snapshot["payload_sha256"],
+            "status": WAITING, "fundamental_readiness": readiness,
+            "notification_staged": staged, "old_ledger_written": False,
+            "external_sends": 0, "pending_discord_messages": pending,
+            "new_discord_messages": 0, "existing_outbox_checked": checked,
+        }
+
+    readiness = None
+    if not reconcile_only and not local_historical_preview:
+        readiness = notification_readiness(root, date=date, run=run, snapshot=snapshot, publication=publication)
+        if readiness["ready"] is not True:
+            return waiting_receipt(readiness)
     build_summary_details = None
     if _fresh_ordinary_result(run, snapshot, publication):
         build_summary_details = lambda: _summary_details(root, snapshot)
@@ -668,11 +684,12 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
 
     outbox = Outbox(root / "notification-outbox.sqlite")
     try:
+        staged = []
         if not reconcile_only:
             # Only a fresh session can add the optional evening summary; a
             # verified day without signals or entry candidates stays silent.
-            outbox.stage(snapshot, publication, existing_notifications_enabled=True, summary=summary,
-                         build_summary_details=build_summary_details)
+            staged = outbox.stage(snapshot, publication, existing_notifications_enabled=True, summary=summary,
+                                  build_summary_details=build_summary_details)
         rows = outbox.day_rows(date)
         reconciled = False
         if any(status == ATTEMPTED for _, _, status in rows):
@@ -696,6 +713,9 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
                 raise ValueError("existing Cloud report URL is required before send")
             send = transport or default_transport()
             verify_finite_admission()
+            readiness = notification_readiness(root, date=date, run=run, snapshot=snapshot, publication=publication)
+            if readiness["ready"] is not True:
+                return waiting_receipt(readiness, staged=bool(staged), checked=True, pending=int(any(counts.values())))
             batch = outbox.claim_batch(date, lambda current: _batch(snapshot, current, report_url,
                 _company_names(root, run, snapshot)))
             if batch is not None:
@@ -716,6 +736,8 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
         }
         if reconcile_only:
             result["reconciled_batch"] = reconciled
+        elif readiness is not None:
+            result["fundamental_readiness"] = readiness
         return result
     finally:
         outbox.close()

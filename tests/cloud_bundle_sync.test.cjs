@@ -159,3 +159,29 @@ test('Windows CRLF and Git/Linux LF source checkouts produce identical code-only
  assert.deepEqual(await inventory(f.publicDir), before);
  assert.deepEqual(await fs.readFile(generated), memberFrame);
 });
+
+test('published daily waiting for fundamentals routes only to retained recovery and never detection replay', () => {
+ const {newATaskPlan,ENTRY}=require('../scripts/windows/new-a-task-route.cjs');
+ const date='2026-12-03';let delegated=0;
+ const fallback=()=>{delegated++;return {action:'resume-detection'};};
+ const prior={identity:'WEAK_EARLY_CLOUD_DAILY_V1',date,ok:false,completedAt:date+'T09:00:00Z',
+  status:'WAITING_FOR_FUNDAMENTALS',dataPublicationComplete:true,
+  new_a:{entry:ENTRY,strategy:'A_BASE',owner_publication_verified:true,snapshot_sha256:'a'.repeat(64)},
+  notificationReadiness:{ready:false},notifications:{notification_staged:false,external_sends:0}};
+ for(const task of ['cloud-2','cloud-3']){
+  const plan=newATaskPlan(task,date,prior,fallback);
+  assert.equal(plan.action,'recover-fundamentals');assert.equal(plan.fundamentalOnly,true);
+ }
+ assert.equal(delegated,0);
+ for(const change of [p=>{p.ok=true;},p=>{delete p.completedAt;},p=>{p.dataPublicationComplete=false;},
+  p=>{p.identity='unknown';},p=>{p.new_a.owner_publication_verified=false;},
+  p=>{p.new_a.snapshot_sha256='unknown';},p=>{p.notificationReadiness.ready=true;},
+  p=>{p.notifications.notification_staged=true;},p=>{p.notifications.external_sends=1;}]){
+  const changed=structuredClone(prior);change(changed);
+  assert.equal(newATaskPlan('cloud-3',date,changed,fallback).action,'reconcile');
+ }
+ assert.equal(delegated,0);
+ assert.equal(newATaskPlan('cloud-5',date,prior,fallback).action,'separate-reminder');
+ assert.equal(newATaskPlan('cloud-2','2026-12-04',prior,fallback).action,'resume-detection');
+ assert.equal(delegated,1);
+});

@@ -8,6 +8,7 @@ from weak_early_beta.new_a import continuing_acceptance as ca
 
 class DelayedRecoveryTests(unittest.TestCase):
  def setUp(self):
+  gate=patch('weak_early_beta.new_a.notifications.notification_readiness',return_value={'ready':True,'status':'READY'});gate.start();self.addCleanup(gate.stop)
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.repo=Path(self.tmp.name);self.time=datetime.datetime(2026,11,16,15,40,tzinfo=datetime.timezone.utc);self.source='c'*40;self.created_filetime=116444736000000000+int(self.time.timestamp()*10000000)
   for module,name,value in [(d,'now',lambda:self.time),(d,'head',lambda _:self.source),(ca,'now',lambda:self.time),(d,'process_identity',lambda _:dict(alive=True,created_filetime=self.created_filetime))]:
    c=patch.object(module,name,value);c.start();self.addCleanup(c.stop)

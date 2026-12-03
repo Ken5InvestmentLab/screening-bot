@@ -1484,7 +1484,15 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
 
 
     def test_verified_fundamental_originals_rejects_unpinned_scope_bytes_auth_and_config(self):
-        product_paths = frozenset({
+        additions = frozenset({
+            "tests/test_new_a_fundamental_mixed_origin.py",
+            "tests/test_new_a_notification_fundamentals.py",
+            "weak_early_beta/new_a/fundamental_mixed_origin.py",
+            "weak_early_beta/new_a/notification_fundamentals.py",
+        })
+        self.assertEqual(review._VERIFIED_FUNDAMENTAL_ORIGINALS_ADDITIONS, additions)
+        self.assertLessEqual(additions, review._VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS)
+        product_paths = additions | frozenset({
             "scripts/windows/AGENTS.md",
             "scripts/windows/new-a-fundamental-stage.mjs",
             "scripts/windows/test-new-a-fundamental-stage.mjs",
@@ -1532,7 +1540,8 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         extra_path = "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html"
         self.write(extra_path, b"unchanged guide")
         for name in sorted(paths):
-            self.write(name, b"prior " + name.encode())
+            if name not in additions:
+                self.write(name, b"prior " + name.encode())
         baseline = self.commit("Synthetic approved verified-original baseline")
         for name in sorted(product_paths):
             self.write(name, b"reviewed " + name.encode())

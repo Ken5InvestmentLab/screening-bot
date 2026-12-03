@@ -926,6 +926,12 @@ _VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS = frozenset({
     "weak_early_beta/new_a/notification_fundamentals.py",
     "weak_early_beta/new_a/notifications.py",
 })
+_VERIFIED_FUNDAMENTAL_ORIGINALS_ADDITIONS = frozenset({
+    "tests/test_new_a_fundamental_mixed_origin.py",
+    "tests/test_new_a_notification_fundamentals.py",
+    "weak_early_beta/new_a/fundamental_mixed_origin.py",
+    "weak_early_beta/new_a/notification_fundamentals.py",
+})
 _VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_SHA256 = '0ac397911e2d18b2964631134a86c9d2e5452fd276ab9a208b845c151bf207b1'
 
 
@@ -933,7 +939,7 @@ def _member_successor(repo, baseline, candidate):
     if baseline == _VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE:
         if not _VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS or _VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_SHA256 is None:
             raise ValueError("Verified fundamental originals reviewed product bytes are not pinned")
-        paths = _successor_paths(repo, baseline, candidate)
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_VERIFIED_FUNDAMENTAL_ORIGINALS_ADDITIONS)
         if paths != _VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
             raise ValueError("Verified fundamental originals successor differs from the exact reviewed source scope")
         if _product_digest(repo, candidate, _VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS) != _VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_SHA256:

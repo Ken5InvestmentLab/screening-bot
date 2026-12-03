@@ -1481,3 +1481,97 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.write(review.PRESENTATION, b"unreviewed presentation")
             with self.assertRaisesRegex(ValueError, "settled-price successor differs from the exact reviewed source scope"):
                 review.review_member_release_source(self.repo, baseline, self.commit("Changed another asset"))
+
+
+    def test_verified_fundamental_originals_rejects_unpinned_scope_bytes_auth_and_config(self):
+        product_paths = frozenset({
+            "scripts/windows/AGENTS.md",
+            "scripts/windows/new-a-fundamental-stage.mjs",
+            "scripts/windows/test-new-a-fundamental-stage.mjs",
+        })
+        self.assertEqual(review.VERIFIED_FUNDAMENTAL_ORIGINALS_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_VERIFIED_FUNDAMENTAL_ORIGINALS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE,
+                         "5440e30304509bc7d7ad78a9f00fdbc01b7a47f4")
+        self.assertEqual(review._VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS, frozenset({
+            "scripts/windows/AGENTS.md",
+            "scripts/windows/cloud-premium-references/AGENTS.md",
+            "scripts/windows/cloud-premium-references/AUTOMATION_PROMPT.md",
+            "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+            "scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs",
+            "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+            "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+            "scripts/windows/new-a-fundamental-stage.mjs",
+            "scripts/windows/new-a-task-route.cjs",
+            "scripts/windows/test-new-a-fundamental-stage.mjs",
+            "scripts/windows/test-new-a-runner.mjs",
+            "scripts/windows/weak-early-beta-daily-runner.mjs",
+            "tests/cloud_bundle_sync.test.cjs",
+            "tests/test_new_a_connection.py",
+            "tests/test_new_a_delayed_recovery.py",
+            "tests/test_new_a_fundamental_mixed_origin.py",
+            "tests/test_new_a_notification_fundamentals.py",
+            "weak_early_beta/new_a/AGENTS.md",
+            "weak_early_beta/new_a/fundamental_backlog.py",
+            "weak_early_beta/new_a/fundamental_mixed_origin.py",
+            "weak_early_beta/new_a/notification_fundamentals.py",
+            "weak_early_beta/new_a/notifications.py",
+        }))
+        self.assertEqual(review._VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_SHA256, '0ac397911e2d18b2964631134a86c9d2e5452fd276ab9a208b845c151bf207b1')
+        self.assertEqual(review._SUCCESSOR_REVIEW_PATHS, frozenset({
+            "weak_early_beta/new_a/member_release_source_review.py",
+            "weak_early_beta/new_a/member_ordinary_acceptance.py",
+            "tests/test_new_a_member_release_source_review.py",
+            "tests/test_new_a_member_ordinary_acceptance.py",
+        }))
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n',
+            review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        paths = product_paths | review._SUCCESSOR_REVIEW_PATHS
+        extra_path = "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html"
+        self.write(extra_path, b"unchanged guide")
+        for name in sorted(paths):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Synthetic approved verified-original baseline")
+        for name in sorted(product_paths):
+            self.write(name, b"reviewed " + name.encode())
+        product_only = self.commit("Synthetic product-only candidate")
+        product_sha = review._product_digest(self.repo, product_only, product_paths)
+        with (patch.object(review, "_VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE", baseline),
+              patch.object(review, "_VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS", product_paths),
+              patch.object(review, "_VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_SHA256", product_sha)):
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, product_only)
+            for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
+                self.write(name, b"reviewed " + name.encode())
+            candidate = self.commit("Synthetic exact product and four review paths")
+            with patch.object(review, "_VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_SHA256", None):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review.review_member_release_source(self.repo, baseline, candidate)
+            with patch.object(review, "_VERIFIED_FUNDAMENTAL_ORIGINALS_PRODUCT_PATHS", frozenset()):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review.review_member_release_source(self.repo, baseline, candidate)
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.VERIFIED_FUNDAMENTAL_ORIGINALS_REVIEW_SCHEMA)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            self.assertEqual(result["member_database_id"], review.MEMBER_BINDING["database_id"])
+            for name in sorted(product_paths):
+                with self.subTest(altered_product=name):
+                    self.write(name, b"unreviewed verified-original alteration")
+                    altered = self.commit("Synthetic altered product bytes")
+                    with self.assertRaisesRegex(ValueError, "reviewed bytes"):
+                        review.review_member_release_source(self.repo, baseline, altered)
+                    self.write(name, review.git(self.repo, "show", f"{candidate}:{name}"))
+            self.write(review.ENTRY, b"unreviewed owner authorization")
+            with self.assertRaisesRegex(ValueError, "existing Discord or owner authorization"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic changed auth"))
+            self.write(review.ENTRY, review.git(self.repo, "show", f"{candidate}:{review.ENTRY}"))
+            self.write(review.CONFIG, config.replace(b'"tiered"', b'"role_only"'))
+            with self.assertRaisesRegex(ValueError, "approved Worker configuration"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic changed config"))
+            self.write(review.CONFIG, config)
+            self.write(extra_path, b"unreviewed extra product scope")
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic extra path"))

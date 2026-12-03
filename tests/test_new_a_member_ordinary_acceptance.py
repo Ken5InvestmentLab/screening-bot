@@ -906,3 +906,44 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         current = transition.ordinary_runtime_release(self.repo)
         self.assertEqual(current['activation_sha256'], result['after_sha256'])
         self.assertEqual(current['policy_sha256'], previous['policy_sha256'])
+
+
+    def test_verified_fundamental_originals_inherits_tiered_policy_only_with_identical_worker_input(self):
+        schema = member.VERIFIED_FUNDAMENTAL_ORIGINALS_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_VERIFIED_FUNDAMENTAL_ORIGINALS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.LABEL_CONTRAST_REVIEW_SCHEMA], schema)
+        self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)
+        previous = dict(self.deployment, source_commit=self.old_source,
+                        version_id='00000000-0000-4000-8000-000000000208',
+                        deployment_id='00000000-0000-4000-9000-000000000208',
+                        deployed_at=(self.now - datetime.timedelta(minutes=2)).isoformat())
+        self.assertEqual(previous['build_input_sha256'], self.deployment['build_input_sha256'])
+        row = dict(mode='enabled', revision=62, source_commit=self.old_source,
+                   worker_version_id=previous['version_id'])
+        common = {**self.policy, 'policy': row}
+        incumbent = dict(common, schema=member.INCUMBENT_POLICY_SCHEMA, source_commit=self.old_source,
+                         worker_version_id=previous['version_id'], deployment_id=previous['deployment_id'],
+                         observed_at=(self.now - datetime.timedelta(seconds=30)).isoformat())
+        off = dict(common, schema=member.EFFECTIVE_OFF_POLICY_SCHEMA, deployment_id=self.deployment_id)
+        handover = previous, incumbent
+        retained = copy.deepcopy((row, previous, incumbent, off, self.deployment))
+        accepted = member._effective_off(off, MEMBER_BINDING['database_id'], self.deployment, handover,
+                                        source_review_schema=schema)
+        self.assertEqual(accepted, row)
+        source_review = {**self.source_review, 'schema': schema, 'member_audience': 'tiered'}
+        member._check_successor_policy(source_review, previous, self.deployment)
+        plan = {**self.plan, 'predecessor_member_policy': incumbent}
+        result = member._review(plan, self.old, source_review, self.deployment, row, None)
+        self.assertEqual(result['member_audience'], 'tiered')
+        self.assertEqual(result['predecessor_member_policy_sha256'], digest(incumbent))
+        with self.assertRaisesRegex(ValueError, 'verified member audience'):
+            member._review(plan, self.old, dict(source_review, member_audience='role_only'),
+                           self.deployment, row, None)
+        with self.assertRaisesRegex(ValueError, 'successor deployment'):
+            member._effective_off(off, MEMBER_BINDING['database_id'],
+                                  dict(self.deployment, build_input_sha256='f' * 64), handover,
+                                  source_review_schema=schema)
+        with self.assertRaisesRegex(ValueError, 'approved live owner policy'):
+            member._check_successor_policy(source_review, previous,
+                                           dict(self.deployment, policy_sha256='f' * 64))
+        self.assertEqual((row, previous, incumbent, off, self.deployment), retained)

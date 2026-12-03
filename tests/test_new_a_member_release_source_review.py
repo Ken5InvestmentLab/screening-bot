@@ -1584,3 +1584,90 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.write(extra_path, b"unreviewed extra product scope")
             with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
                 review.review_member_release_source(self.repo, baseline, self.commit("Synthetic extra path"))
+
+
+    def test_holding_cards_requires_exact_predecessor_scope_bytes_and_authorization(self):
+        product = "weak-early-beta-gate/scripts/new-a-ui-source/assets/synthetic-holding-card.js"
+        product_paths = frozenset({product, "scripts/windows/test-weak-early-beta-daily-runner.mjs"})
+        self.assertEqual(review.HOLDING_CARDS_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_HOLDING_CARDS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._HOLDING_CARDS_BASELINE,
+                         "c582189d74a5b916ee297c4a8af458ec4d1c5963")
+        self.assertEqual(review._HOLDING_CARDS_PRODUCT_PATHS, frozenset({
+            "scripts/windows/test-weak-early-beta-daily-runner.mjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/frame.html",
+        }))
+        self.assertEqual(review._HOLDING_CARDS_PRODUCT_SHA256,
+                         "96ec1232d2cab48a5e13c29fbb58c0dd882cf0b11f508f546f9d0eac8240c0f7")
+        with (patch.object(review, "_HOLDING_CARDS_PRODUCT_PATHS", None),
+              patch.object(review, "_HOLDING_CARDS_PRODUCT_SHA256", None),
+              patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
+            with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                review._member_successor(self.repo, review._HOLDING_CARDS_BASELINE, "f" * 40)
+        self.assertEqual(review._SUCCESSOR_REVIEW_PATHS, frozenset({
+            "weak_early_beta/new_a/member_release_source_review.py",
+            "weak_early_beta/new_a/member_ordinary_acceptance.py",
+            "tests/test_new_a_member_release_source_review.py",
+            "tests/test_new_a_member_ordinary_acceptance.py",
+        }))
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n',
+            review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        runtime = "scripts/windows/weak-early-beta-daily-runner.mjs"
+        self.write(runtime, b"unchanged runtime")
+        for name in sorted(product_paths | review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Synthetic holding-card accepted predecessor")
+        for name in sorted(product_paths):
+            self.write(name, b"reviewed synthetic holding-card product " + name.encode())
+        product_only = self.commit("Synthetic holding-card product without review metadata")
+        product_sha = review._product_digest(self.repo, product_only, product_paths)
+        with (patch.object(review, "_HOLDING_CARDS_BASELINE", baseline),
+              patch.object(review, "_HOLDING_CARDS_PRODUCT_PATHS", product_paths),
+              patch.object(review, "_HOLDING_CARDS_PRODUCT_SHA256", product_sha)):
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, product_only)
+            for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
+                self.write(name, b"reviewed " + name.encode())
+            candidate = self.commit("Synthetic exact frontend/test and four existing metadata files")
+            for attribute, unpinned in (("_HOLDING_CARDS_PRODUCT_SHA256", None),
+                                        ("_HOLDING_CARDS_PRODUCT_PATHS", frozenset())):
+                with self.subTest(unpinned=attribute), patch.object(review, attribute, unpinned):
+                    with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                        review.review_member_release_source(self.repo, baseline, candidate)
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.HOLDING_CARDS_REVIEW_SCHEMA)
+            self.assertEqual(result["accepted_owner_source"], baseline)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            self.assertEqual(result["member_database_id"], review.MEMBER_BINDING["database_id"])
+            with self.assertRaises(ValueError):
+                review.review_member_release_source(self.repo, self.baseline, candidate)
+            for name, data, error in (
+                (product, b"unreviewed frontend alteration", "reviewed bytes"),
+                ("scripts/windows/test-weak-early-beta-daily-runner.mjs", b"unreviewed test alteration", "reviewed bytes"),
+                (runtime, b"unreviewed runtime alteration", "exact reviewed source scope"),
+                (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
+                (review.ENTRY, b"unreviewed owner authorization", "existing Discord or owner authorization"),
+                (review.CONFIG, config.replace(b'"tiered"', b'"role_only"'), "approved Worker configuration"),
+            ):
+                with self.subTest(altered_path=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        review.review_member_release_source(self.repo, baseline,
+                                                           self.commit("Synthetic rejected modification"))
+            self.git("reset", "--hard", candidate)
+            self.write("unreviewed-new-file.txt", b"unapproved addition")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected new file"))
+            self.git("reset", "--hard", candidate)
+            self.git("rm", "-q", product)
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected deletion"))
+            self.git("reset", "--hard", candidate)
+            self.git("update-index", "--chmod=+x", product)
+            self.git("commit", "-qm", "Synthetic rejected mode change")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.git("rev-parse", "HEAD"))

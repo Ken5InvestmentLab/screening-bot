@@ -595,7 +595,7 @@ test('notification reconciliation sends the exact preview counts and confirms ze
     onProgress: async event => { progress.push(event); },
   });
   assert.deepEqual(calls, ['preview', 'send', 'reconcile']);
-  assert.deepEqual(result, { preview: initial, notifications: actual, remaining });
+  assert.deepEqual(result, { preview: initial, notifications: actual, remaining, readiness: undefined });
   assert.equal(progress.length, 3);
   assert.deepEqual(progress.map(item => item.phase), ['preview', 'sent', 'reconcile']);
   assert.deepEqual(progress.map(item => item.receipt), [initial, actual, remaining]);

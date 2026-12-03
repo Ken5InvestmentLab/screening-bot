@@ -134,7 +134,9 @@ def _ledger_rows(root, value, audit):
             and set(value.get("outbox", {})) == set(SENT), "ledger evidence inventory differs")
     for name, tables, filename in (("pipeline", PIPELINE, "daily-live.sqlite"),
                                    ("outbox", SENT, "notification-outbox.sqlite")):
-        path = bounded(root / filename)
+        # The live ledger is larger than an individual JSON evidence artifact;
+        # it is opened by SQLite read-only, not loaded as an unbounded byte blob.
+        path = bounded(root / filename, limit=512 * 1024 * 1024)
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")

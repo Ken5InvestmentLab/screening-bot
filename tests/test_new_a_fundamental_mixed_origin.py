@@ -269,6 +269,16 @@ class MixedOriginTests(unittest.TestCase):
             db.execute("UPDATE symbol_days SET value='changed'"); db.commit()
         with self.assertRaisesRegex(ValueError, "old decisions"): self.validate()
 
+    def test_live_sqlite_can_exceed_single_json_evidence_limit(self):
+        # The actual ledger is 75MB. Read only the named typed tables, rather
+        # than rejecting it under the unrelated 32MB JSON-artifact limit.
+        with closing(sqlite3.connect(self.root / "daily-live.sqlite")) as db:
+            db.execute("CREATE TABLE unrelated_large_blob(value BLOB)")
+            db.execute("INSERT INTO unrelated_large_blob VALUES(zeroblob(33554433))")
+            db.commit()
+        self.assertGreater((self.root / "daily-live.sqlite").stat().st_size, 32 * 1024 * 1024)
+        self.validate()
+
     def waiting(self):
         base = self.fixture.origin.parent
         def write(name, value): atomic_write(base / name, value)

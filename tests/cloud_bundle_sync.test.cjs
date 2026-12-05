@@ -87,6 +87,18 @@ test('actual sync builds the exact data-free public inventory and a worker-only 
  checkHelp(freeHome);
  assert.equal(freeHome,premiumHome);
  assert.equal(freeSettings,premiumSettings);
+ for (const html of [freeHome, freeSettings]) {
+  for (const name of ['member-presentation', 'member-loader']) {
+   assert.match(html, new RegExp('<script src="/new-a-assets/' + name + '[.]js" defer fetchpriority="high"></script>'));
+  }
+  const logos = [...html.matchAll(/<img\b[^>]*class="(?:brand|footer)-logo[^>]*>/g)];
+  assert.equal(logos.length, 8);
+  for (const [logo] of logos) {
+   assert.match(logo, /loading="lazy"/);
+   assert.match(logo, /decoding="async"/);
+   assert.match(logo, /fetchpriority="low"/);
+  }
+ }
  assert.match(freeHome, /<title>ダッシュボード \| 天底極致 Cloud 2\.0<\/title>/);
  assert.match(freeHome, /aria-current="page" href="\.\/weak_early_beta_latest\.html">ダッシュボード<\/a>/);
  assert.match(freeHome, /href="\.\/weak_early_beta_analytics\.html">アナリティクス<\/a>/);

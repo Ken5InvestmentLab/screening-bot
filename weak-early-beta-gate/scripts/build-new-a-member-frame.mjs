@@ -19,7 +19,7 @@ export async function buildNewAMemberFrame(gate, html, settingsModal, settingsTr
   const ownerGuard = '<script src="/auth/guard.js" defer></script>';
   const ownerLoader = '<script src="/new-a-assets/owner-loader.js" defer></script>';
   const memberScripts = ['member-presentation', 'member-loader']
-    .map(name => '<script src="/new-a-assets/' + name + '.js" defer></script>')
+    .map(name => '<script src="/new-a-assets/' + name + '.js" defer fetchpriority="high"></script>')
     .join('');
   assert(html.includes(ownerGuard) && html.includes(ownerLoader), 'Owner shell scripts changed');
   const shell = html
@@ -38,7 +38,7 @@ export async function buildNewAMemberFrame(gate, html, settingsModal, settingsTr
     '  const title = page === "analytics" ? "アナリティクス" : page === "settings" ? "設定" : "ダッシュボード";',
     '  const content = \'<p id="member-state" role="status">読込中</p><button id="member-retry" hidden>再試行</button><div id="member-content"></div>\';',
     '  const view = page === "settings" ? \'<section class="panel cloud-settings" aria-labelledby="cloud-settings-title"><h1 id="cloud-settings-title">設定</h1>\' + content + \'</section>\' : content;',
-    '  const pageScript = page === "settings" ? \'<script src="/new-a-assets/member-settings.js" defer></script>\' : page === "analytics" ? \'<script src="/new-a-assets/reference-analytics.js" defer></script>\' : "";',
+    '  const pageScript = page === "settings" ? \'<script src="/new-a-assets/member-settings.js" defer fetchpriority="high"></script>\' : page === "analytics" ? \'<script src="/new-a-assets/reference-analytics.js" defer fetchpriority="high"></script>\' : "";',
     '  const selected = "./weak_early_beta_" + (page === "home" ? "latest" : page) + ".html";',
     '  return SHELL.replaceAll("{{INITIAL_THEME}}", "dark").replace("{{INITIAL_THEME_SCRIPT}}", "").replaceAll("{{TITLE}}", title).replaceAll("{{PAGE}}", page).replace("{{MEMBER_PAGE_SCRIPTS}}", pageScript).replace("{{HELP_DIALOG}}", HELP_DIALOG).replace("{{SETTINGS_DIALOG}}", page !== "settings" ? SETTINGS_DIALOG : "").replace("{{SETTINGS_TRIGGER}}", page !== "settings" ? SETTINGS_TRIGGER : "").replace("{{VIEW}}", view).replace(\'class="nav-link" href="\' + selected + \'"\', \'class="nav-link active" aria-current="page" href="\' + selected + \'"\');',
     '}',

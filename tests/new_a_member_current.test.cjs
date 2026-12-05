@@ -103,6 +103,52 @@ test('keeps the published day during owner staging and switches only on member a
   assert.deepEqual({ ...await f.read() }, current);
 });
 
+test('starts independent owner and member evidence reads together and checks the marker afterward', async t => {
+  const f = publishedFixture(t);
+  const dataset = f.owner.stage(canonicalManifest());
+  f.owner.point(dataset, 4);
+  const expected = f.source(dataset, 4);
+  f.stage(expected);
+  const started = [];
+  let releaseOpeningReads;
+  let markerRead = false;
+  const openingReads = new Promise(resolve => { releaseOpeningReads = resolve; });
+  function gated(binding, name, openingQuery) {
+    return { withSession(constraint) {
+      const session = binding.withSession(constraint);
+      return { prepare(sql) {
+        const wrap = statement => ({
+          bind: (...values) => wrap(statement.bind(...values)),
+          first() {
+            if (openingQuery(sql)) {
+              started.push(name);
+              return openingReads.then(() => statement.first());
+            }
+            if (name === 'member' && sql === 'SELECT identity, digest FROM private_projection_ready WHERE singleton = 1') {
+              markerRead = true;
+            }
+            return statement.first();
+          },
+        });
+        return wrap(session.prepare(sql));
+      } };
+    } };
+  }
+  const read = createNewAMemberCurrentReader(
+    gated(f.owner.binding, 'owner', sql => sql.includes('FROM new_a_active_pointer')),
+    gated(f.binding, 'member', sql => sql.includes('JOIN private_projection_manifest')),
+  );
+  const pending = read();
+  try {
+    assert.deepEqual(started, ['owner', 'member'], 'neither initial query waits for the other database');
+    assert.equal(markerRead, false, 'the final primary marker must wait for verified evidence');
+  } finally {
+    releaseOpeningReads();
+  }
+  assert.deepEqual({ ...await pending }, expected);
+  assert.equal(markerRead, true);
+});
+
 test('fails closed when a member publication or its retained owner evidence is unavailable', async t => {
   const f = publishedFixture(t);
   const first = f.owner.stage(canonicalManifest());

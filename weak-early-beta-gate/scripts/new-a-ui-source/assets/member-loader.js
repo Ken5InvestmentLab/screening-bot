@@ -12,28 +12,55 @@
   const isToken = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   const requiresLogin = response => response.type === 'opaqueredirect' || response.status === 401;
   const denied = response => requiresLogin(response) || response.status === 403;
-  function request(path, options = {}) {
-    return fetch(base + path, { credentials: 'same-origin', cache: 'no-store', redirect: 'manual', ...options });
+  async function request(path, options = {}, consume = response => response) {
+    const { signal: parent, timeout = 12000, ...init } = options;
+    const controller = new AbortController();
+    const fallback = typeof g.AbortSignal?.timeout === 'function' ? null : new AbortController();
+    const deadline = fallback ? fallback.signal : g.AbortSignal.timeout(timeout);
+    const timer = fallback ? g.setTimeout(() => fallback.abort(Error(unavailable)), timeout) : null;
+    const abort = () => controller.abort(parent?.aborted ? parent.reason : deadline.reason);
+    let rejectAborted;
+    const aborted = new Promise((_, reject) => {
+      rejectAborted = () => reject(controller.signal.reason ?? Error(unavailable));
+    });
+    controller.signal.addEventListener('abort', rejectAborted, { once: true });
+    parent?.addEventListener('abort', abort, { once: true });
+    deadline.addEventListener('abort', abort, { once: true });
+    if (parent?.aborted) abort();
+    try {
+      // Keep the deadline active through the response body, not just its headers.
+      return await Promise.race([
+        fetch(base + path, { credentials: 'same-origin', cache: 'no-store', redirect: 'manual', ...init,
+          signal: controller.signal }).then(consume),
+        aborted,
+      ]);
+    } finally {
+      if (timer !== null) g.clearTimeout(timer);
+      parent?.removeEventListener('abort', abort);
+      deadline.removeEventListener('abort', abort);
+      controller.signal.removeEventListener('abort', rejectAborted);
+    }
   }
   async function read(path, options = {}) {
     const { signal, generation, session } = options;
     const headers = {};
     if (session) headers['x-cloud-member-session'] = session;
     if (generation) headers['x-cloud-generation'] = generation;
-    const response = await request(path, { signal, headers });
-    if (response.status === 409) throw Error(changed);
-    if (denied(response)) {
-      const error = Error(accessDenied);
-      error.requiresLogin = requiresLogin(response);
-      throw error;
-    }
-    if (!response.ok) {
-      const error = Error(unavailable);
-      error.missing = response.status === 404;
-      error.status = response.status;
-      throw error;
-    }
-    return response.json();
+    return request(path, { signal, headers }, response => {
+      if (response.status === 409) throw Error(changed);
+      if (denied(response)) {
+        const error = Error(accessDenied);
+        error.requiresLogin = requiresLogin(response);
+        throw error;
+      }
+      if (!response.ok) {
+        const error = Error(unavailable);
+        error.missing = response.status === 404;
+        error.status = response.status;
+        throw error;
+      }
+      return response.json();
+    });
   }
   g.NewAMemberTransport = {
     history: (page, options) => read('history.json?page=' + page + (options?.preset ? '&preset=' + encodeURIComponent(options.preset) : ''), options),
@@ -469,7 +496,7 @@
     if (accessCheck) return accessCheck;
     const check = (async () => {
       try {
-        const response = await request('session', { signal: AbortSignal.timeout(8000) });
+        const response = await request('session', { timeout: 8000 });
         const session = response.headers.get('x-cloud-member-session');
         const access = response.headers.get('x-cloud-member-access');
         if (response.status !== 204 || !isToken(session) || (access !== 'premium' && access !== 'free')) {

@@ -63,13 +63,18 @@ export function createNewAMemberCurrentReader(
   return async () => {
     if (!db) return null;
     try {
-      const row = await db.withSession('first-primary').prepare(activeReady).bind(maxManifestBytes).first<ActiveRow>();
+      // These independent opening reads share no bookmark. Start both primary
+      // queries together; the separate member marker read below still verifies
+      // that the published selection did not change while evidence was checked.
+      const [row, published] = await Promise.all([
+        db.withSession('first-primary').prepare(activeReady).bind(maxManifestBytes).first<ActiveRow>(),
+        member === undefined ? null : member.withSession('first-primary').prepare(publishedReady).bind(maxProjectionBytes)
+          .first<{ identity: unknown; digest: unknown; json: unknown }>(),
+      ]);
       const official = await verifiedOwner(row);
       if (!official || member === undefined) return official;
       // The private owner can advance before member staging finishes. Continue
       // serving only the last fully published, independently verified generation.
-      const published = await member.withSession('first-primary').prepare(publishedReady).bind(maxProjectionBytes)
-        .first<{ identity: unknown; digest: unknown; json: unknown }>();
       if (!published || typeof published.identity !== 'string' || typeof published.digest !== 'string'
         || !sha256.test(published.digest) || typeof published.json !== 'string'
         || await digest(published.json) !== published.digest) return null;

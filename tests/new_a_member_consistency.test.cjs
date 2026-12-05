@@ -158,6 +158,40 @@ const nextToken = 'b'.repeat(64);
 const initialSession = 'c'.repeat(64);
 const nextSession = 'd'.repeat(64);
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('older browser abort signals use a cleared timer and always reject with a usable error', async () => {
+  const timers = new Map();
+  let nextTimer = 0;
+  let requestSignal;
+  class OlderController {
+    constructor() { this.signal = new EventTarget(); this.signal.aborted = false; }
+    abort() {
+      if (this.signal.aborted) return;
+      this.signal.aborted = true;
+      this.signal.dispatchEvent(new Event('abort'));
+    }
+  }
+  const context = {
+    AbortController: OlderController,
+    AbortSignal: {},
+    setTimeout(callback, milliseconds) { timers.set(++nextTimer, { callback, milliseconds }); return nextTimer; },
+    clearTimeout(timer) { timers.delete(timer); },
+    fetch: (_route, init) => { requestSignal = init.signal; return new Promise(() => {}); },
+  };
+  vm.runInNewContext(loader, context);
+  const request = context.NewAMemberTransport.reference('dashboard.return_priority');
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].milliseconds, 12000);
+  [...timers.values()][0].callback();
+  await assert.rejects(request, /現在読み込めません/);
+  assert.equal(requestSignal.aborted, true);
+  assert.equal(timers.size, 0);
+
+  context.fetch = async () => Response.json({ generation: initialToken });
+  assert.equal((await context.NewAMemberTransport.analytics()).generation, initialToken);
+  assert.equal(timers.size, 0);
+});
+
 function element(type) {
   let content = '';
   const node = {
@@ -278,7 +312,7 @@ function browser(options = {}) {
       }
       disconnect() { this.disconnected = true; }
     },
-    AbortSignal,
+    AbortSignal: options.abortSignal ?? AbortSignal,
     AbortController,
     addEventListener(name,handler) { windowEvents[name]=handler; },
     CloudSettingsDialog:settingsDialog,
@@ -306,10 +340,13 @@ function browser(options = {}) {
       const url = new URL(route, 'https://example.invalid');
       const name = url.pathname.split('/').at(-1);
       requests.push({ name, url, init });
-      if (name === 'session') return new Response(null, {
-        status: access,
-        headers: access === 204 && session ? { 'x-cloud-member-session': session, 'x-cloud-member-access': tier } : undefined,
-      });
+      if (name === 'session') {
+        const response = await options.readSession?.(init);
+        return response ?? new Response(null, {
+          status: access,
+          headers: access === 204 && session ? { 'x-cloud-member-session': session, 'x-cloud-member-access': tier } : undefined,
+        });
+      }
       if (options.read) {
         const result = await options.read(name, url, init);
         if (result) return result;
@@ -388,6 +425,93 @@ test('approved reference renders with pinned member scope and uses neither legac
     assert.deepEqual(view.referenceMounts, mode === 'analytics' ? [view.referenceRoot] : []);
     assert.equal(view.nodes['member-state'].textContent,'');
   }
+});
+
+test('a stalled dashboard request or response body stops loading and can retry without a late repaint', async () => {
+  for (const stall of ['headers', 'body']) {
+    const pending = Promise.withResolvers();
+    const deadlines = [];
+    let recovering = false;
+    const view = browser({
+      historyOffscreen: true,
+      abortSignal: {
+        timeout(milliseconds) {
+          const controller = new AbortController();
+          deadlines.push({ milliseconds, controller });
+          return controller.signal;
+        },
+      },
+      read(name, url) {
+        if (name !== 'reference.json') return null;
+        const report = { ...navigationView, item: url.searchParams.get('item') };
+        if (recovering) return Response.json(report);
+        return stall === 'headers' ? pending.promise : { ok: true, status: 200, json: () => pending.promise };
+      },
+    });
+    await flush();
+    assert.equal(view.nodes['member-state'].textContent, '読込中', stall);
+    assert.equal(view.nodes['member-retry'].hidden, true, stall);
+    assert.equal(view.referenceRoot.children.length, 0, stall);
+    const request = view.requests.find(call => call.name === 'reference.json');
+    for (const deadline of deadlines.filter(value => value.milliseconds === 12000)) {
+      deadline.controller.abort(Error('synthetic request deadline'));
+    }
+    await flush();
+    assert.equal(request.init.signal.aborted, true, stall);
+    assert.equal(view.nodes['member-state'].textContent, '現在読み込めません', stall);
+    assert.equal(view.nodes['member-retry'].hidden, false, stall);
+    assert.equal(view.nodes['member-content'].innerHTML, '', stall);
+
+    recovering = true;
+    view.nodes['member-retry'].events.click();
+    await flush();
+    assert.equal(view.referenceRoot.children.length, 1, stall);
+    assert.equal(view.nodes['member-state'].textContent, '', stall);
+    const obsolete = { ...navigationView, generation: nextToken };
+    pending.resolve(stall === 'headers' ? Response.json(obsolete) : obsolete);
+    await flush();
+    assert.equal(view.referenceRoot.children.length, 1, stall);
+    assert.equal(view.nodes['member-state'].textContent, '', stall);
+    assert.equal(view.nodes['member-content'].innerHTML, 'synthetic-reference-slot', stall);
+  }
+});
+
+test('a stalled session check enforces its shorter deadline and successful requests release old deadlines', async () => {
+  const pending = Promise.withResolvers();
+  const deadlines = [];
+  let stalled = true;
+  const view = browser({
+    historyOffscreen: true,
+    abortSignal: {
+      timeout(milliseconds) {
+        const controller = new AbortController();
+        deadlines.push({ milliseconds, controller });
+        return controller.signal;
+      },
+    },
+    readSession: () => stalled ? pending.promise : null,
+    read: name => name === 'reference.json' ? Response.json(navigationView) : null,
+  });
+  await flush();
+  assert.deepEqual(view.requests.map(call => call.name), ['session']);
+  assert.equal(deadlines[0].milliseconds, 8000);
+  assert.equal('timeout' in view.requests[0].init, false);
+  deadlines[0].controller.abort(Error('synthetic session deadline'));
+  await flush();
+  assert.equal(view.requests[0].init.signal.aborted, true);
+  assert.equal(view.nodes['member-state'].textContent, '現在読み込めません');
+  assert.equal(view.nodes['member-retry'].hidden, false);
+  assert.equal(view.nodes['member-content'].innerHTML, '');
+
+  stalled = false;
+  view.nodes['member-retry'].events.click();
+  await flush();
+  assert.equal(view.referenceRoot.children.length, 1);
+  for (const deadline of deadlines) deadline.controller.abort(Error('completed request deadline'));
+  pending.resolve(new Response(null, { status: 403 }));
+  await flush();
+  assert.equal(view.nodes['member-state'].textContent, '');
+  assert.equal(view.nodes['member-content'].innerHTML, 'synthetic-reference-slot');
 });
 
 test('dashboard cards render before offscreen or stalled history and history uses the active generation', async () => {

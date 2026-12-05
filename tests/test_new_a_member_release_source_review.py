@@ -1681,13 +1681,16 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.assertEqual(review._LOADING_PERFORMANCE_BASELINE,
                          "4b6ce15f654e53b907a7ab340ed9025bf69e731d")
         self.assertEqual(review._LOADING_PERFORMANCE_PRODUCT_PATHS, frozenset({
+            'tests/cloud_bundle_sync.test.cjs',
             'tests/new_a_member_consistency.test.cjs',
             'tests/new_a_member_current.test.cjs',
             'weak-early-beta-gate/AGENTS.md',
+            'weak-early-beta-gate/scripts/build-new-a-member-frame.mjs',
             'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+            'weak-early-beta-gate/scripts/new-a-ui-source/frame.html',
             'weak-early-beta-gate/src/new-a-member-current.ts',
         }))
-        self.assertEqual(review._LOADING_PERFORMANCE_PRODUCT_SHA256, '83f150052708830d8bd27a05d78c858090798c80ff821a3f59079950a424bdd9')
+        self.assertEqual(review._LOADING_PERFORMANCE_PRODUCT_SHA256, '2c15c48a5362bdd07286192c3011fa2fbeb50d4f31cdb2c5642182860d52dd5b')
         with (patch.object(review, "_LOADING_PERFORMANCE_PRODUCT_PATHS", None),
               patch.object(review, "_LOADING_PERFORMANCE_PRODUCT_SHA256", None),
               patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):

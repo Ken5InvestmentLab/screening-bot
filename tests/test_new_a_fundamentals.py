@@ -6,7 +6,7 @@ from unittest.mock import patch
 import unittest
 
 from weak_early_beta.new_a.files import atomic_write, digest, encode, file_sha, private_root, read
-from weak_early_beta.new_a.fundamentals import HISTORICAL_SCHEMA, retain_verified_for_publication, stage
+from weak_early_beta.new_a.fundamentals import HISTORICAL_SCHEMA, publication_readiness, retain_verified_for_publication, stage
 from weak_early_beta.new_a.cli import publish
 from weak_early_beta.new_a.publisher import LocalD1, publish_bundle, verify_dataset
 from weak_early_beta.historical_fundamentals import FIELD_ORDER
@@ -288,7 +288,7 @@ class NewAFundamentalTests(unittest.TestCase):
             "name": part.name, "sha256": file_sha(part), "rows": len(rows),
             "bytes": len(content.encode()),
         }]
-        atomic_write(folder / "manifest.json", manifest)
+        (folder / "manifest.json").write_bytes(encode(manifest).encode())
         receipt = read(folder / "receipt.json")
         atomic_write(folder / "receipt.json", {**receipt, "manifest_sha256": file_sha(folder / "manifest.json")})
 
@@ -298,7 +298,118 @@ class NewAFundamentalTests(unittest.TestCase):
         self.addCleanup(db.close)
         return db
 
-    def test_publication_retains_old_analysis_when_new_research_is_held(self):
+    def test_missing_claim_cannot_publish_even_with_a_forged_complete_flag(self):
+        run_path = self.root / "latest-run.json"
+        before = read(run_path)
+        atomic_write(run_path, {**before, "fundamentals": {"status": "COMPLETE", "imported": 1}})
+        old_publication = {"as_of": "2026-11-17", "published": True, "snapshot_sha256": "1" * 64}
+        atomic_write(self.root / "latest-publication.json", old_publication)
+        snapshot_sha = file_sha(self.target / "snapshot.json")
+        base_sha = file_sha(self.base / "manifest.json")
+        with patch("weak_early_beta.new_a.cli.publish_bundle", side_effect=AssertionError("Remote write forbidden")):
+            receipt = publish(self.root, object())
+        self.assertEqual(receipt["status"], "WAITING_FOR_FUNDAMENTALS")
+        self.assertEqual(receipt["verified"], 0)
+        self.assertEqual(read(self.root / "latest-publication.json"), old_publication)
+        self.assertEqual(file_sha(self.target / "snapshot.json"), snapshot_sha)
+        self.assertEqual(file_sha(self.base / "manifest.json"), base_sha)
+        self.assertFalse((self.root / "notification-outbox.sqlite").exists())
+
+    def test_all_receipt_fields_and_each_current_body_are_revalidated(self):
+        prepared = self.prepare()
+        self.finish(self.emit_reports(prepared, [self.report(read(prepared["claimPath"])["alerts"][0])]))
+        run = read(self.root / "latest-run.json")
+        positive = self.root / "fundamentals/verified" / (self.day + ".json")
+        original = read(positive)
+        mutations = {
+            "model": "unapproved-model", "reasoningEffort": "low", "schema": "other",
+            "snapshotSha256": "0" * 64, "sha256": "0" * 64,
+            "reports": [], "presentation": {},
+        }
+        with patch("weak_early_beta.new_a.cli.publish_bundle", side_effect=AssertionError("Remote write forbidden")):
+            for field, value in mutations.items():
+                with self.subTest(field=field):
+                    atomic_write(positive, {**original, field: value})
+                    receipt = publish(self.root, object())
+                    self.assertFalse(receipt["ready"])
+                    self.assertEqual(receipt["status"], "WAITING_FOR_FUNDAMENTALS")
+                    self.assertEqual(read(self.root / "latest-run.json"), run)
+        atomic_write(positive, original)
+        self.assertTrue(publication_readiness(self.root, run)["ready"])
+        folder = Path(run["bundle_directory"])
+        original_rows = read(folder / "presentation-000.json")
+        from copy import deepcopy
+        for field, value in [("symbol", "9999"), ("signalDate", "2026-11-17"),
+                             ("analysisCutoff", "2026-11-18T09:00:00Z"), ("fundamental", None)]:
+            with self.subTest(presentation_field=field):
+                rows = deepcopy(original_rows)
+                rows[0][field] = value
+                self.replace_presentation(folder, rows)
+                self.assertFalse(publication_readiness(self.root, run)["ready"])
+        self.replace_presentation(folder, original_rows)
+        self.assertTrue(publication_readiness(self.root, run)["ready"])
+
+    def test_partial_two_symbol_receipt_never_publishes_a_complete_subset(self):
+        extra = {**self.event, "symbol": "9999", "episode_id": "other", "event_id": "d" * 64}
+        self.build("2026-11-19", [])
+        self.build("2026-11-20", [
+            {**self.event, "session": "2026-11-20", "candidate_date": "2026-11-20"},
+            {**extra, "session": "2026-11-20", "candidate_date": "2026-11-20"},
+        ])
+        rows = [{**self.row, "signalDate": self.target_day, "identity": f"3133|{self.target_day}|test-episode"},
+                {**self.row, "symbol": "9999", "signalDate": self.target_day,
+                 "identity": f"9999|{self.target_day}|other"}]
+        self.replace_presentation(self.base, rows)
+        prepared = self.prepare()
+        alerts = read(prepared["claimPath"])["alerts"]
+        self.finish(self.emit_reports(prepared, [self.report(alert) for alert in alerts]))
+        positive = self.root / "fundamentals/verified" / (self.target_day + ".json")
+        partial = read(positive)
+        partial["reports"].pop()
+        partial["sha256"] = digest({key: value for key, value in partial.items() if key != "sha256"})
+        atomic_write(positive, partial)
+        with patch("weak_early_beta.new_a.cli.publish_bundle", side_effect=AssertionError("Remote write forbidden")):
+            receipt = publish(self.root, object())
+        self.assertEqual((receipt["required"], receipt["verified"], receipt["ready"]), (2, 0, False))
+        self.assertFalse((self.root / "latest-publication.json").exists())
+
+    def test_completed_receipt_uses_original_claim_name_and_ignores_stale_held_metadata(self):
+        self.row.update(companyName="", nameStatus="NAME_UNVERIFIED")
+        self.replace_presentation(self.base, [self.row])
+        prepared = self.prepare()
+        claim = read(prepared["claimPath"])
+        self.assertEqual(claim["alerts"][0]["symbolName"], "")
+        claim_sha = file_sha(prepared["claimPath"])
+        self.finish(self.emit_reports(prepared, [self.report(claim["alerts"][0])]))
+        run = read(self.root / "latest-run.json")
+        folder = Path(run["bundle_directory"])
+        rows = read(folder / "presentation-000.json")
+        rows[0].update(companyName="正式な参照社名", nameStatus="CURRENT_SOURCE_REFERENCE_NOT_HISTORICAL_NAME")
+        self.replace_presentation(folder, rows)
+        atomic_write(self.root / "latest-run.json", {**run, "fundamentals": {"status": "HELD", "imported": 0}})
+        run = read(self.root / "latest-run.json")
+        ready = publication_readiness(self.root, run)
+        self.assertEqual((ready["status"], ready["verified"], ready["ready"]), ("COMPLETE", 1, True))
+        receipt = publish(self.root, self.local_owner())
+        self.assertTrue(receipt["active_readback_verified"])
+        self.assertEqual(file_sha(prepared["claimPath"]), claim_sha)
+
+    def test_clean_zero_without_a_claim_publishes_and_preserves_past_analysis(self):
+        prepared = self.prepare()
+        self.finish(self.emit_reports(prepared, [self.report(read(prepared["claimPath"])["alerts"][0])]))
+        prior = read(Path(read(self.root / "latest-run.json")["bundle_directory"]) / "presentation-000.json")[0]
+        prior_sha = file_sha(self.root / "fundamentals/verified" / (self.day + ".json"))
+        self.build("2026-11-19", [])
+        ready = publication_readiness(self.root, read(self.root / "latest-run.json"))
+        self.assertEqual((ready["required"], ready["verified"], ready["status"]), (0, 0, "NO_NEW_SIGNALS"))
+        receipt = publish(self.root, self.local_owner())
+        self.assertTrue(receipt["active_readback_verified"])
+        run = read(self.root / "latest-run.json")
+        self.assertEqual(read(Path(run["bundle_directory"]) / "presentation-000.json")[0], prior)
+        self.assertFalse((self.target / "fundamental-analysis/claim.json").exists())
+        self.assertEqual(file_sha(self.root / "fundamentals/verified" / (self.day + ".json")), prior_sha)
+
+    def test_held_research_preserves_prior_inputs_and_never_publishes(self):
         self.row["identity"] = f"3133|{self.day}|1"
         new_day = "2026-11-19"
         new_event = {**self.event, "symbol": "9999", "session": new_day,
@@ -324,16 +435,10 @@ class NewAFundamentalTests(unittest.TestCase):
         before = read(self.root / "latest-run.json")
         with patch("weak_early_beta.new_a.fundamentals.stage", side_effect=AssertionError("No new research")):
             receipt = publish(self.root, self.local_owner())
-        applied = read(self.root / "latest-run.json")
-        output = Path(applied["bundle_directory"])
-        actual = read(output / "presentation-000.json")
-        self.assertEqual(actual[0]["fundamental"], old_report)
-        self.assertIsNone(actual[1]["fundamental"])
-        self.assertEqual(actual[1], new_row)
-        self.assertEqual({k: v for k, v in actual[0].items() if k not in {"fundamental", "analysisCutoff"}},
-                         {k: v for k, v in self.row.items() if k not in {"fundamental", "analysisCutoff"}})
-        self.assertEqual(applied["retained_fundamentals"]["visible"], 1)
-        self.assertFalse(applied["retained_fundamentals"]["newResearch"])
+        self.assertEqual(read(self.root / "latest-run.json"), before)
+        self.assertEqual(receipt["status"], "WAITING_FOR_FUNDAMENTALS")
+        self.assertFalse(receipt["published"])
+        self.assertFalse((self.root / "latest-publication.json").exists())
         self.assertEqual(receipt["snapshot_sha256"], before["snapshot_sha256"])
         self.assertEqual(file_sha(prepared["claimPath"]), claim_sha)
         self.assertEqual(file_sha(self.target / "snapshot.json"), snapshot_sha)
@@ -369,6 +474,7 @@ class NewAFundamentalTests(unittest.TestCase):
         self.assertEqual(run, read(self.root / "latest-run.json"))
 
     def test_invalid_retained_history_blocks_publication_without_erasing_previous_data(self):
+        self.build("2026-11-19", [])
         sha = self.store_historical_ledger({})
         (self.root / "fundamentals/historical" / (sha + ".json")).write_text("{}", encoding="utf-8")
         run = read(self.root / "latest-run.json")

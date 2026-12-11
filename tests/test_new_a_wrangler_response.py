@@ -95,6 +95,18 @@ class UploadFailureRecognition(unittest.TestCase):
                 text.replace('"notes": []','"text": "different"')]:
    with self.subTest(value=value):
     self.assertEqual(self.category(value),'remote_d1_operation_failed_reconcile_before_retry')
+ def test_exact_upload_service_unavailable_uses_existing_reconciled_group_retry_category(self):
+  value=self.upload_error()
+  value['error']['text']=value['error']['text'].replace('InternalError','ServiceUnavailable').replace(
+   'We encountered an internal error. Please try again.',
+   'Please look at https://www.cloudflarestatus.com for issues or contact customer support.')
+  text=json.dumps(value)
+  self.assertEqual(self.category(text),'remote_d1_upload_internal_error_reconcile_before_retry')
+  self.assertEqual(self.category(text,query=True),'remote_d1_operation_failed_reconcile_before_retry')
+  for changed in [text.replace('ServiceUnavailable','Unknown'),text.replace('cloudflarestatus.com','example.com')]:
+   self.assertEqual(self.category(changed),'remote_d1_operation_failed_reconcile_before_retry')
+  self.assertEqual(self.category(text,stderr='[code: 10000]'),'remote_d1_operation_failed_reconcile_before_retry')
+  self.assertEqual(self.category(text,stderr='[code: 7403]'),'remote_d1_authorization_failed_reconcile_before_retry')
 
 class PrivateTransportFixture(unittest.TestCase):
  def setUp(self):

@@ -9,13 +9,14 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
 import subprocess
 from uuid import uuid4
 
-from .files import atomic_write, digest, file_sha, private_root, read
+from .files import atomic_write, digest, encode, file_sha, private_root, read
 from .fundamentals import _manifest, _rows, _receipt, _history, make_claim, approved_recovery_source
 from .publication import validate_for_owner_read
 
@@ -127,6 +128,11 @@ def validate_origin(repo, runtime, ctx, origin_path, origin_sha256):
     from .fundamental_publication_origin import SCHEMA as DATA_HELD_ORIGIN, validate_failed_publication
     if value.get("schema") == DATA_HELD_ORIGIN:
         return validate_failed_publication(repo, runtime, ctx, path, value, pins)
+    from .fundamental_unpublished_origin import validate_unpublished
+    if (value.get("identity") == "WEAK_EARLY_CLOUD_DAILY_V1"
+            and value.get("status") == "WAITING_FOR_FUNDAMENTALS"
+            and value.get("dataPublicationComplete") is False):
+        return validate_unpublished(repo, runtime, ctx, path, value, pins)
     from .fundamental_mixed_origin import MIXED, WAITING, validate_mixed, validate_waiting
     if value.get("schema") == MIXED:
         return validate_mixed(repo, runtime, ctx, path, value, pins)
@@ -227,6 +233,29 @@ def _ledger(path):
             columns = [r[1] for r in db.execute("PRAGMA table_info(" + q(table) + ")")]
             rows = db.execute("SELECT * FROM " + q(table) + " ORDER BY " + ",".join(map(q, columns))).fetchall()
             result[table] = {"columns": columns, "rows": len(rows), "sha256": digest(rows)}
+    return result
+
+
+def _sent_rows(path):
+    """Actual original SENT values, kept separately from the bounded lease body."""
+    path = Path(path)
+    check(path.resolve() == path and path.is_file() and not path.is_symlink(), "SENT ledger path differs")
+    result = {}
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for name, identity in (("new_a_delivery", "event_id"), ("new_a_discord_batch", "batch_id")):
+            if name not in tables:
+                continue  # Before the first standard Outbox() there can be no such SENT rows.
+            columns = [row[1] for row in db.execute("PRAGMA table_info(" + name + ")")]
+            expected_columns = (["event_id", "payload_json", "status", "receipt_json"] if name == "new_a_delivery" else
+                                ["batch_id", "signal_date", "payload_json", "status", "receipt_json"])
+            check(columns == expected_columns,
+                  "original standard SENT columns differ")
+            rows = db.execute("SELECT * FROM " + name + " WHERE status='SENT' ORDER BY " + identity).fetchall()
+            result[name] = {"columns": columns, "rows": [list(row) for row in rows]}
+    check(len(encode(result).encode("utf-8")) <= 8 * 1024 * 1024, "original SENT evidence is too large")
     return result
 
 
@@ -344,7 +373,52 @@ def _source_guard(repo, lease):
     _clean_head(repo, lease["source_commit"])
 
 
-def _primary(repo, root, run, config):
+def _unpublished_primary(repo, root, run, config):
+    """Verify the genuine prior owner/member, without relabelling it as today."""
+    from .member_publication import ready_identity
+    from .member_publisher import read_member_marker
+    from .operational_admission import read_active_metadata
+    from .publisher import WranglerD1, validate_manifest
+    from . import member_rollout
+    owner = WranglerD1(repo, root / "sql", execute=True, node=config["nodePath"], require_primary=True)
+    member = WranglerD1(repo, root / "sql", execute=True, node=config["nodePath"],
+                        binding="CLOUD_MEMBER_DB", require_primary=True)
+    try:
+        publication = owned(root / "latest-publication.json")
+        local = owned(root / "latest-member-publication.json")
+        row, manifest, active = read_active_metadata(owner)
+        validate_manifest(manifest)
+        ready = ready_identity(row, manifest)
+        check(publication.get("schema") == "NEW_A_PRIVATE_PUBLICATION_RECEIPT_V1"
+              and all(publication.get(key) is True for key in (
+                  "published", "active_readback_verified", "existing_owner_gate_verified"))
+              and not any(key in publication for key in ("delayed_recovery", "operational_admission"))
+              and all(publication.get(key) == row[key] for key in (
+                  "dataset_id", "revision", "source_version", "manifest_sha256"))
+              and publication.get("as_of") == manifest["as_of"] < run["latest_session"]
+              and publication.get("snapshot_sha256") == manifest["daily_snapshot_sha256"],
+              "unpublished research predecessor owner primary differs")
+        marker = read_member_marker(member)
+        check(marker is not None and json.loads(marker["identity"]) == ready
+              and local.get("schema") == "NEW_A_MEMBER_PUBLICATION_V1"
+              and local.get("source") == ready and marker["digest"] == local.get("projection_sha256")
+              and local.get("published") is local.get("active_readback_verified") is True,
+              "unpublished research predecessor member primary differs")
+        stored = member.query("SELECT digest,json FROM private_projection_manifest WHERE identity=?", (marker["identity"],))
+        check(len(stored) == 1 and stored[0]["digest"] == marker["digest"]
+              and hashlib.sha256(stored[0]["json"].encode()).hexdigest() == marker["digest"]
+              and json.loads(stored[0]["json"]).get("source") == ready,
+              "unpublished research predecessor member manifest differs")
+        return {"ready": ready, "owner_active_sha256": active, "member": marker,
+                "member_policy": member_rollout._policy(member)}
+    finally:
+        member.close()
+        owner.close()
+
+
+def _primary(repo, root, run, config, *, unpublished=False):
+    if unpublished:
+        return _unpublished_primary(repo, root, run, config)
     from .member_publication import current_owner_input, ready_identity
     from .member_publisher import read_member_marker
     from .publisher import WranglerD1
@@ -411,7 +485,9 @@ def _resolve_origin(repo, runtime, ctx, origin_path, origin_sha256):
     matches = []
     for file in Path(runtime).glob("daily-*/result.json"):
         value = owned(file)
-        if value.get("date") == ctx["day"] and value.get("ok") is True:
+        unpublished = (value.get("status") == "WAITING_FOR_FUNDAMENTALS"
+                       and value.get("dataPublicationComplete") is False and value.get("publicationBlocked") is True)
+        if value.get("date") == ctx["day"] and (value.get("ok") is True or unpublished):
             if value.get("new_a", {}).get("snapshot_sha256") == ctx["snapshot"]["payload_sha256"]:
                 matches.append(file)
     check(len(matches) == 1, "the exact origin is missing or ambiguous; supply its supported original and fixed SHA")
@@ -438,16 +514,21 @@ def begin(repo, runtime, claim_path, *, origin_path=None, origin_sha256=None, ar
     ctx = context(repo, claim_path)
     origin_path, origin_sha256 = _resolve_origin(repo, runtime, ctx, origin_path, origin_sha256)
     origin = validate_origin(repo, runtime, ctx, origin_path, origin_sha256)
+    unpublished = origin.get("unpublished") is True
     root = ctx["root"]
     run = owned(root / "latest-run.json")
     check(run["latest_session"] >= ctx["day"], "retained day is after the current generation")
+    if unpublished:
+        check(run["latest_session"] == ctx["day"] and run["snapshot_sha256"] == ctx["snapshot"]["payload_sha256"]
+              and run["source_sha256"] == ctx["snapshot"]["source_sha256"],
+              "unpublished analysis requires the exact original current producer")
     manifest, _ = _manifest(Path(run["bundle_directory"]))
     current_rows = {row["identity"]: row for row in _rows(Path(run["bundle_directory"]), manifest)}
     check(all(alert["episodeIdentity"] in current_rows for alert in ctx["claim"]["alerts"]),
           "the current published input does not contain every retained episode")
     positive = root / "fundamentals/verified" / (ctx["day"] + ".json")
     check(not positive.exists(), "this day already has a verified receipt; publish or reconcile it without reanalysis")
-    primary = _primary(repo, root, run, config)
+    primary = _primary(repo, root, run, config, unpublished=True) if unpublished else _primary(repo, root, run, config)
     preserved = _preserved(repo, root, origin)
     work = runtime / "fundamental-backlog" / uuid4().hex
     lease = {"schema": SCHEMA, "source_commit": source, "day": ctx["day"],
@@ -458,6 +539,14 @@ def begin(repo, runtime, claim_path, *, origin_path=None, origin_sha256=None, ar
              "preserved": preserved, "work": str(work), "token": uuid4().hex,
              "arbitration_sha256": arbitration_sha256, "host_pid": arbitrator["pid"], "host_nonce": arbitrator["nonce"],
              "research_input_sha256": research_input_sha256}
+    if unpublished:
+        sent = _sent_rows(root / "notification-outbox.sqlite")
+        sent_file = work / "predecessor-sent-rows.json"
+        sent_file.parent.mkdir(parents=True)
+        _immutable(sent_file, sent)
+        sent_sha = file_sha(sent_file)
+        lease.update(unpublished=True, origin_kind=origin["kind"],
+                     predecessor_sent_rows={"path": str(sent_file), "sha256": sent_sha})
     lock = runtime / "fundamental-recovery.lock"
     with lock.open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(lease, separators=(",", ":")) + "\n")
@@ -466,6 +555,20 @@ def begin(repo, runtime, claim_path, *, origin_path=None, origin_sha256=None, ar
         _verify(repo, runtime, lease_sha, full=False)
         claim_copy = work / "fundamental-analysis/claim.json"
         claim_copy.parent.mkdir(parents=True)
+        extra = {}
+        if unpublished:
+            check(file_sha(sent_file) == sent_sha, "saved original SENT evidence differs")
+            admitted = work / "admitted-unpublished-lease.json"
+            with admitted.open("xb") as stream:
+                stream.write(lock.read_bytes())
+                stream.flush()
+                os.fsync(stream.fileno())
+            check(file_sha(admitted) == lease_sha and owned(admitted, limit=256 * 1024) == lease,
+                  "saved actual unpublished admission differs from the original lease bytes")
+            extra = {"unpublished": True, "predecessor": primary,
+                     "admittedLeaseFile": str(admitted), "admittedLeaseSha256": lease_sha,
+                     "predecessorPublicationSha256": file_sha(root / "latest-publication.json"),
+                     "predecessorMemberPublicationSha256": file_sha(root / "latest-member-publication.json")}
         claim_copy.write_bytes(ctx["claim_path"].read_bytes())
         pending = ctx["claim_path"].parent / "pending-reports.json"
         if pending.exists() and research_input_sha256 is None:
@@ -476,7 +579,7 @@ def begin(repo, runtime, claim_path, *, origin_path=None, origin_sha256=None, ar
         _record_coverage(root, coverage(repo))
         return {"schema": SCHEMA, "source_commit": source, "leaseSha256": lease_sha,
                 "claimPath": str(claim_copy), "reportPath": str(claim_copy.parent / "reports.json"),
-                "claimedCount": ctx["claim"]["claimedCount"], "date": ctx["day"], "work": str(work)}
+                "claimedCount": ctx["claim"]["claimedCount"], "date": ctx["day"], "work": str(work), **extra}
     except BaseException:
         if lock.exists() and file_sha(lock) == lease_sha:
             lock.unlink()
@@ -498,6 +601,8 @@ def _verify(repo, runtime, lease_sha256, *, full=True, expected_receipt=None):
     check(ctx["day"] == lease["day"] and file_sha(ctx["claim_path"]) == lease["claim_sha256"]
           and file_sha(ctx["snapshot_file"]) == lease["snapshot_sha256"], "original claim or snapshot changed")
     origin = validate_origin(repo, runtime, ctx, lease["origin_file"], lease["origin_sha256"])
+    check((origin.get("unpublished") is True) == (lease.get("unpublished") is True),
+          "research publication boundary changed")
     check(all(file_sha(path) == pin for path, pin in origin["files"].items()), "original origin evidence changed")
     check(file_sha(ctx["root"] / "latest-run.json") == lease["preserved"]["files"][str(ctx["root"] / "latest-run.json")],
           "current producer changed")
@@ -510,7 +615,10 @@ def _verify(repo, runtime, lease_sha256, *, full=True, expected_receipt=None):
             current["files"].pop(str(destination))
         check(current == lease["preserved"], "current data, prior verified reports or SENT changed")
         config = owned(repo / ".cache/weak_early_beta/daily-runner.config.json")
-        check(_primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config) == lease["primary"],
+        current_primary = (_primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config, unpublished=True)
+                           if lease.get("unpublished") is True else
+                           _primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config))
+        check(current_primary == lease["primary"],
               "current owner/member primary changed")
     work = Path(lease["work"])
     check(work.resolve() == work and work.parent == runtime / "fundamental-backlog", "recovery work escaped its owner")

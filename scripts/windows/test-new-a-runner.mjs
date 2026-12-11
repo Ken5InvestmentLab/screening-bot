@@ -48,7 +48,7 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
   probeFundamentalModel:async()=>{assert(detected>0);calls.push({args:['fundamental-model-preflight']});if(!modelOK)throw Error('model unavailable');},
   runNewAFundamentalStage:async({expectedCount})=>{
    assert.equal(expectedCount,detected);calls.push({args:['new-a-fundamental']});
-   if(!fundamentalOK)throw Object.assign(Error('synthetic analysis failed'),fundamentalInvariant?{}:{cloudFundamentalHeld:true});
+   if(!fundamentalOK||detected>0&&!config.fundamentalConfigPath)throw Object.assign(Error('synthetic analysis failed'),fundamentalInvariant?{}:{cloudFundamentalHeld:true});
    if(detected>0){metadata={...metadata,source_version:'e'.repeat(64)};write(path.join(local,'latest-run.json'),metadata);}
    return {ok:true,status:detected?'COMPLETE':'NO_NEW_SIGNALS',imported:detected,posted:0};
   },drainFundamentalQueue:()=>{throw Error('FUNDAMENTAL_QUEUE_MUST_NOT_RUN');},assertHtmlImports:()=>{throw Error('FUNDAMENTAL_STATE_MUST_NOT_READ');},
@@ -92,6 +92,14 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
    }
    if(args.includes('is-business-day'))return{code:0,stdout:'{"business_day":true}',stderr:''};
    if(args.includes('system-log'))return{code:0,stdout:'{"synthetic":true}',stderr:''};
+   if(args.includes('weak_early_beta.new_a.fundamentals')&&args.includes('prepare'))return{code:0,
+    stdout:JSON.stringify({claimed:detected,claimPath:path.join(local,'synthetic-claim.json'),reportsPath:path.join(local,'synthetic-reports.json')}),stderr:''};
+   if(args.includes('publication-readiness')){
+    const ready=detected===0||fundamentalOK&&modelOK&&Boolean(config.fundamentalConfigPath);
+    return{code:0,stdout:JSON.stringify({schema:'NEW_A_LOCAL_PUBLICATION_FUNDAMENTALS_V1',date:today,
+     snapshot_sha256:metadata.snapshot_sha256,required:detected,verified:ready?detected:0,ready,
+     status:ready?(detected?'COMPLETE':'NO_NEW_SIGNALS'):'WAITING_FOR_FUNDAMENTALS',published:false,notifications_sent:0}),stderr:''};
+   }
    if(args[1]==='weak_early_beta.cli'&&args[2]==='daily'){
     const error=detectFailure?.(args,options);
     if(error)throw error;
@@ -146,28 +154,38 @@ test('Fundamental analysis covers the current batch before report and publicatio
  assert(before>=0&&before<detection&&detection<analysis&&analysis<publish);
  assert.equal(result.new_a.source_version,'e'.repeat(64));
 });
-test('Fundamental research failure is held while one detection and publication finish',async()=>{
+test('Fundamental research failure preserves detection and stops before all publication',async()=>{
  const f=runnerFixture({detected:2,fundamentalOK:false});f.config.fundamentalConfigPath='SYNTHETIC';
  const result=await f.run();
- assert.equal(result.ok,true);assert.equal(result.fundamental.status,'HELD');
+ assert.equal(result.ok,false);assert.equal(result.fundamental.status,'HELD');
+ assert.equal(result.status,'WAITING_FOR_FUNDAMENTALS');assert.equal(result.dataPublicationComplete,false);
  assert.equal(result.fundamental.claimRetained,true);
  assert.equal(f.calls.filter(c=>c.args.includes('daily')&&c.args.includes('--strategy')).length,1);
- assert(f.calls.some(c=>c.args.includes('publish')));
+ assert(!f.calls.some(c=>c.args.includes('publish')||c.args.includes('publish-member')||c.args.includes('notify')));
 });
 
-test('Published data with held research waits without send or owner-notice staging',async()=>{
+test('Missing fundamental configuration retains a claim and never publishes nonzero detections',async()=>{
+ const f=runnerFixture({detected:2});
+ const result=await f.run();
+ assert.equal(result.status,'WAITING_FOR_FUNDAMENTALS');
+ assert.equal(result.fundamental.claimRetained,true);assert.equal(result.fundamentalClaim.claimed,2);
+ assert(f.calls.some(c=>c.args.includes('weak_early_beta.new_a.fundamentals')&&c.args.includes('prepare')));
+ assert(!f.calls.some(c=>c.args.includes('publish')||c.args.includes('publish-member')||c.args.includes('notify')));
+});
+
+test('Unpublished held research waits without member publication, send or repeated detection',async()=>{
  const f=runnerFixture({detected:2,pending:2,fundamentalOK:false,fundamentalWaiting:true,
   approvedWorker:ordinaryFixture(),memberEnabled:true,noticeConfigured:true});
  f.config.fundamentalConfigPath='SYNTHETIC';
  const result=await f.run();
  assert.equal(result.ok,false);assert.equal(result.status,'WAITING_FOR_FUNDAMENTALS');
- assert.equal(result.dataPublicationComplete,true);assert.equal(result.fundamental.status,'HELD');
- assert.equal(result.memberPublication.published,true);assert.equal(result.notifications.external_sends,0);
- assert.equal(result.notifications.pending_discord_messages,null);
- assert.equal(result.notificationReadiness.ready,false);assert.equal(result.error,undefined);
+ assert.equal(result.dataPublicationComplete,false);assert.equal(result.fundamental.status,'HELD');
+ assert.equal(result.memberPublication,undefined);assert.equal(result.notifications.external_sends,0);
+ assert.equal(result.publicationReadiness.ready,false);assert.equal(result.error,undefined);
  assert.equal(f.context.process.exitCode,0);
  const notifications=f.calls.filter(c=>c.args.includes('notify'));
- assert.equal(notifications.length,1);assert(notifications[0].args.includes('--dry-run'));
+ assert.equal(notifications.length,0);
+ assert(!f.calls.some(c=>c.args.includes('publish')||c.args.includes('publish-member')));
  assert(!f.calls.some(c=>c.args.includes('weak_early_beta.new_a.owner_notice_host')));
  assert(!f.calls.some(c=>c.args.includes('system-log')&&c.args.includes('error')));
  assert.equal(fs.existsSync(stagingPath(f.runtime,result)),false);
@@ -175,7 +193,7 @@ test('Published data with held research waits without send or owner-notice stagi
  const frozen=fs.readFileSync(path.join(f.runtime,'daily-latest.json'),'utf8'),count=f.calls.length;
  assert.deepEqual(await f.run(),result);
  assert.equal(fs.readFileSync(path.join(f.runtime,'daily-latest.json'),'utf8'),frozen);
- assert.equal(f.calls.length,count,'directmain leaves frozen WAITING work to analysis-only recovery');
+ assert.equal(f.calls.length,count,'directmain keeps the unpublished WAITING snapshot without replay');
 });
 test('Health success alone cannot complete owner publication or trigger notify',async()=>{
  const f=runnerFixture({gateAccepted:false});const result=await f.run();assert.equal(result.ok,false);assert(!f.calls.some(c=>c.args.includes('weak_early_beta.new_a.cli')&&c.args.includes('notify')));receipts.push({case:'owner_proof_required_beyond_health',passed:true});
@@ -503,13 +521,14 @@ test('a research arbitrator interleaved before daily wx is rejected after wx wit
 });
 
 
-test('Unavailable fundamental model does not create a claim and still publishes detection',async()=>{
+test('Unavailable fundamental model retains detection without publishing it',async()=>{
  const f=runnerFixture({detected:2,modelOK:false});f.config.fundamentalConfigPath='SYNTHETIC';
  const result=await f.run();
- assert.equal(result.ok,true);assert.equal(result.fundamental.reason,'model_preflight_failed');
+ assert.equal(result.ok,false);assert.equal(result.fundamental.reason,'model_preflight_failed');
+ assert.equal(result.status,'WAITING_FOR_FUNDAMENTALS');assert.equal(result.dataPublicationComplete,false);
  assert(!f.calls.some(c=>c.args.includes('new-a-fundamental')));
  assert.equal(f.calls.filter(c=>c.args.includes('daily')&&c.args.includes('--strategy')).length,1);
- assert(f.calls.some(c=>c.args.includes('publish')));
+ assert(!f.calls.some(c=>c.args.includes('publish')||c.args.includes('publish-member')||c.args.includes('notify')));
 });
 test('Fundamental ownership or import invariant failure still stops publication',async()=>{
  const f=runnerFixture({detected:2,fundamentalOK:false,fundamentalInvariant:true});

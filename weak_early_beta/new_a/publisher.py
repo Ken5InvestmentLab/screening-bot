@@ -40,6 +40,9 @@ _CLI_NOTICES={
 _UPLOAD_INTERNAL_ERROR = ('File could not be uploaded. Please retry.\nGot response: '
  '<?xml version="1.0" encoding="UTF-8"?><Error><Code>InternalError</Code>'
  '<Message>We encountered an internal error. Please try again.</Message></Error>')
+_UPLOAD_SERVICE_UNAVAILABLE = ('File could not be uploaded. Please retry.\nGot response: '
+ '<?xml version="1.0" encoding="UTF-8"?><Error><Code>ServiceUnavailable</Code>'
+ '<Message>Please look at https://www.cloudflarestatus.com for issues or contact customer support.</Message></Error>')
 
 def _is_upload_internal_error(stdout):
  """Recognize only Wrangler's pre-ingestion upload failure, never SQL errors."""
@@ -62,7 +65,7 @@ def _is_upload_internal_error(stdout):
   data=json.loads(''.join(lines),object_pairs_hook=unique)
  except (ValueError,TypeError):return False
  return (isinstance(data,dict) and set(data)=={'error'} and isinstance(data['error'],dict)
-         and data['error'].get('text')==_UPLOAD_INTERNAL_ERROR)
+         and data['error'].get('text') in {_UPLOAD_INTERNAL_ERROR,_UPLOAD_SERVICE_UNAVAILABLE})
 
 def _decode_wrangler_output(stdout,*,returncode=0,stderr='',import_progress=False):
  """Decode one document with only the existing allowlisted CLI notices."""
@@ -70,7 +73,7 @@ def _decode_wrangler_output(stdout,*,returncode=0,stderr='',import_progress=Fals
   raise RemoteD1Error(category,provider_codes=codes,returncode=returncode)
  if returncode:
   codes=sorted({int(value) for pair in re.findall(r'\[code:\s*(\d+)\]|"code"\s*:\s*(\d+)',(stdout or '')+'\n'+(stderr or '')) for value in pair if value})
-  if 7403 not in codes and import_progress and _is_upload_internal_error(stdout):
+  if not codes and import_progress and _is_upload_internal_error(stdout):
    reject('remote_d1_upload_internal_error_reconcile_before_retry',codes)
   reject('remote_d1_authorization_failed_reconcile_before_retry' if 7403 in codes else 'remote_d1_operation_failed_reconcile_before_retry',codes)
  if not isinstance(stdout,str) or not stdout.strip('\ufeff \t\r\n'):

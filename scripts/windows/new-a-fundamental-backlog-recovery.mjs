@@ -47,7 +47,7 @@ export function seedRetainedResearch({input, sha256, claim, destination}) {
   return {path:file, sha256};
 }
 
-async function recoverUnderArbitration({repo, claimPath, origin=null, originSha256=null,
+export async function recoverUnderArbitration({repo, claimPath, origin=null, originSha256=null,
   issuerDateEvidence=null, browserSourceReadback=null, runStep, runResearch=runPremiumResearch,
   invokeAnalysis=command, loadEnvironment=loadFundamentalEnvironment, researchInput=null,
   researchInputSha256=null}, arbitration) {
@@ -90,6 +90,9 @@ async function recoverUnderArbitration({repo, claimPath, origin=null, originSha2
   let result = {identity:SCHEMA, date:prepared.date, source_commit:prepared.source_commit, work,
     ok:false, originalClaimSha256:hash(originalClaimRaw), detectionExecuted:false,
     notificationsSent:0, productionPublished:false, startedAt:new Date().toISOString()};
+  if (prepared.unpublished === true) result.unpublishedAdmission = {
+    path:prepared.admittedLeaseFile, sha256:prepared.admittedLeaseSha256,
+  };
   let finishAttempted = false, finishConfirmed = false;
   const verifyOwner = () => {
     arbitration.assertOwner();

@@ -1,0 +1,191 @@
+"""Real local claims/receipts with isolated publication and transport boundaries."""
+from pathlib import Path
+from unittest.mock import patch
+import unittest
+
+from tests import test_new_a_fundamentals as fixtures
+from weak_early_beta.new_a.files import atomic_write, file_sha, read
+from weak_early_beta.new_a.fundamental_unpublished_delivery import continue_delivery, verified_research, SCHEMA
+
+
+class UnpublishedDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        f = fixtures.NewAFundamentalTests(methodName="runTest")
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        self.f = f
+        prepared = f.prepare()
+        self.claim_path = Path(prepared["claimPath"])
+        self.prepared = prepared
+        self.origin = f.runtime / "original-archive/result.json"
+        atomic_write(self.origin, {"startedAt": f.start, "date": f.day, "ok": False})
+        self.original = self.origin.read_bytes()
+        latest = f.runtime / "daily-latest.json"
+        latest.write_bytes(self.original)
+        work = f.runtime / "fundamental-backlog/actual-lease"
+        work.mkdir(parents=True)
+        self.value = {"repo": f.repo, "runtime": f.runtime, "root": f.root, "config": {"nodePath": "synthetic"},
+                      "arbitration_sha256": "a" * 64,
+                      "ctx": {"day": f.day, "claim": read(self.claim_path), "claim_path": self.claim_path,
+                              "snapshot": read(f.target / "snapshot.json"), "snapshot_file": f.target / "snapshot.json"},
+                      "lease": {"work": str(work), "source_commit": "e" * 40, "origin_file": str(self.origin),
+                                "origin_sha256": file_sha(self.origin), "claim_sha256": file_sha(self.claim_path),
+                                "snapshot_sha256": file_sha(f.target / "snapshot.json")}}
+        self.calls = []
+        self.ready = {"status": "READY", "as_of": f.day, "dataset_id": "a-fixture", "source_version": "c" * 64, "revision": 8}
+        self.transport_pending = True
+        self.unknown = False
+
+    def complete(self):
+        atomic_write(self.f.runtime / "daily-latest.json", {"startedAt": self.f.start, "date": self.f.day, "stage": "fundamental"})
+        self.f.finish(self.f.emit_reports(self.prepared, [self.f.report(self.value["ctx"]["claim"]["alerts"][0])]))
+        (self.f.runtime / "daily-latest.json").write_bytes(self.original)
+        self.ready["source_version"] = read(self.f.root / "latest-run.json")["source_version"]
+
+    def owner(self, *, expected_revision):
+        self.assertEqual(expected_revision, self.ready["revision"])
+        self.calls.append("owner")
+        return {"published": True, "active_readback_verified": True, "existing_owner_gate_verified": True,
+                "as_of": self.f.day, "snapshot_sha256": self.value["ctx"]["snapshot"]["payload_sha256"],
+                "dataset_id": self.ready["dataset_id"], "source_version": self.ready["source_version"]}
+
+    def member(self):
+        self.calls.append("member")
+        return {"published": True, "active_readback_verified": True, "source": self.ready}
+
+    def notify(self, *, dry_run, reconcile_only=False):
+        self.calls.append("GET-reconcile" if reconcile_only else "preview" if dry_run else "POST")
+        if reconcile_only and self.unknown:
+            raise ValueError("existing unknown ATTEMPTED outcome")
+        if not dry_run and not reconcile_only:
+            self.transport_pending = False
+        return {"date": self.f.day, "pending_discord_messages": int(self.transport_pending),
+                "external_sends": int(not dry_run and not reconcile_only)}
+
+    def deliver(self):
+        with patch("weak_early_beta.new_a.fundamental_unpublished_delivery.guard"), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_primaries", return_value=self.ready), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", return_value="e" * 64), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", return_value=True):
+            return continue_delivery(self.value, object(), object(), notify=self.notify,
+                                     publish_owner=self.owner, publish_member=self.member)
+
+    def test_incomplete_receipt_never_calls_publication_or_transport(self):
+        with self.assertRaisesRegex(ValueError, "all retained fundamentals"):
+            self.deliver()
+        self.assertEqual(self.calls, [])
+
+        self.assertEqual(self.origin.read_bytes(), self.original)
+
+    def test_complete_continuation_orders_normal_stages_and_preserves_original_failure(self):
+        self.complete()
+        result = self.deliver()
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["identity"], SCHEMA)
+        self.assertFalse(result["detectionExecuted"])
+        self.assertEqual(result["notificationsSent"], 1)
+        self.assertEqual(self.origin.read_bytes(), self.original)
+        self.assertEqual(read(self.f.runtime / "daily-latest.json"), result)
+
+    def test_unknown_attempted_blocks_post_and_keeps_original_terminal(self):
+        self.complete()
+        self.unknown = True
+        with self.assertRaisesRegex(ValueError, "unknown ATTEMPTED"):
+            self.deliver()
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile"])
+        self.assertEqual((self.f.runtime / "daily-latest.json").read_bytes(), self.original)
+
+    def test_already_sent_reconciliation_does_not_send_again(self):
+        self.complete()
+        self.transport_pending = False
+        result = self.deliver()
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "preview"])
+        self.assertEqual(result["notificationsSent"], 0)
+
+    def test_member_failure_prevents_any_notification_and_allows_exact_stage_retry(self):
+        self.complete()
+        with patch.object(self, "member", side_effect=ValueError("member interrupted")):
+            with self.assertRaisesRegex(ValueError, "member interrupted"):
+                self.deliver()
+        self.assertEqual(self.calls, ["owner"])
+        self.calls.clear()
+        self.assertTrue(self.deliver()["ok"])
+        self.assertEqual(self.origin.read_bytes(), self.original)
+
+    def test_live_worker_failure_and_changed_terminal_stop_before_owner_mutation(self):
+        self.complete()
+        with patch("weak_early_beta.new_a.fundamental_unpublished_delivery.guard"), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_primaries", return_value=self.ready), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", side_effect=ValueError("live Worker changed")):
+            with self.assertRaisesRegex(ValueError, "live Worker changed"):
+                continue_delivery(self.value, object(), object(), notify=self.notify,
+                                  publish_owner=self.owner, publish_member=self.member)
+        self.assertEqual(self.calls, [])
+        atomic_write(self.f.runtime / "daily-latest.json", {"date": "2026-11-19", "other": True})
+        with self.assertRaisesRegex(ValueError, "another daily terminal"):
+            self.deliver()
+        self.assertEqual(self.calls, [])
+
+    def test_past_day_only_gets_prior_outcome_and_records_real_notice_hold(self):
+        self.complete()
+        with patch("weak_early_beta.new_a.fundamental_unpublished_delivery.guard"), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_primaries", return_value=self.ready), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", return_value="e" * 64), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", return_value=False):
+            result = continue_delivery(self.value, object(), object(), notify=self.notify,
+                                       publish_owner=self.owner, publish_member=self.member)
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile"])
+        self.assertEqual(result["status"], "PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD")
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["productionPublished"])
+        self.assertTrue(result["notificationDeferred"])
+        self.assertEqual(self.origin.read_bytes(), self.original)
+
+    def test_direct_delivery_requires_exact_saved_full_validation_and_finish(self):
+        self.complete()
+        f, ctx, lease = self.f, self.value["ctx"], self.value["lease"]
+        work = Path(lease["work"])
+        stage = f.repo / "scripts/windows/new-a-fundamental-stage.mjs"
+        stage.parent.mkdir(parents=True)
+        stage.write_bytes(b"// selected synthetic stage")
+        folder = work / "fundamental-analysis"
+        folder.mkdir()
+        (folder / "claim.json").write_bytes(self.claim_path.read_bytes())
+        saved = read(f.root / "fundamentals/verified" / (f.day + ".json"))
+        atomic_write(folder / "reports.json", {"claimId": ctx["claim"]["claimId"], "reports": saved["reports"]})
+        atomic_write(folder / "validation-targets.json", {"claimId": ctx["claim"]["claimId"], "pass": 0, "repairTargets": []})
+        full = work / "fundamental-validation/legacy-0-full.stdout"
+        atomic_write(full, {"ok": True, "posted": 0,
+                           "results": [{"alertId": ctx["claim"]["alerts"][0]["alertId"], "dryRun": True}]})
+        lease_sha = "e" * 64
+        atomic_write(work / "research-result.json", {"schema": "NEW_A_BACKLOG_FULL_RESEARCH_RESULT_V1", "ok": True,
+                     "claim_sha256": lease["claim_sha256"], "reports_sha256": file_sha(folder / "reports.json"),
+                     "lease_sha256": lease_sha, "posted": 0, "stage_sha256": file_sha(stage),
+                     "full_validation_stdout_sha256": file_sha(full)})
+        atomic_write(work / "verified-result.json", {"schema": "NEW_A_RETAINED_FUNDAMENTAL_RECOVERY_V1", "ok": True,
+                     "status": "VERIFIED_NOT_PUBLISHED", "day": f.day, "claimId": ctx["claim"]["claimId"],
+                     "imported": 1, "posted": 0, "productionPublished": False, "detectionExecuted": False,
+                     "receiptSha256": saved["sha256"]})
+        verified_research(f.repo, f.root, work, lease, lease_sha, ctx)
+        with self.assertRaisesRegex(ValueError, "full research bytes differ"):
+            verified_research(f.repo, f.root, work, lease, "f" * 64, ctx)
+        atomic_write(full, {"ok": True, "posted": 0, "results": []})
+        with self.assertRaisesRegex(ValueError, "validation is incomplete"):
+            verified_research(f.repo, f.root, work, lease, lease_sha, ctx)
+
+    def test_midnight_crossing_after_preview_does_not_post(self):
+        self.complete()
+        with patch("weak_early_beta.new_a.fundamental_unpublished_delivery.guard"), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_primaries", return_value=self.ready), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", return_value="e" * 64), patch(
+                "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", side_effect=[True, False]):
+            result = continue_delivery(self.value, object(), object(), notify=self.notify,
+                                       publish_owner=self.owner, publish_member=self.member)
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview"])
+        self.assertEqual(result["status"], "PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD")
+        self.assertFalse(result["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

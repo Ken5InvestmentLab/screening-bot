@@ -660,6 +660,12 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
           skippedAlreadyPublished: true, new_a: saved.new_a, notificationReadiness: saved.notificationReadiness });
         return; // The analysis-only recovery entry owns this work; never replay detection or notices.
       }
+      if (plan.action === 'recover-unpublished-fundamentals') {
+        preservePriorCompletion = true;
+        Object.assign(result, { ok: false, status: 'WAITING_FOR_FUNDAMENTALS', dataPublicationComplete: false,
+          publicationBlocked: true, new_a: saved.new_a, publicationReadiness: saved.publicationReadiness });
+        return; // Preserve the unpublished snapshot and claim for analysis-only recovery.
+      }
       if (saved.date === today && ["observe", "reconcile"].includes(plan.action)) { preservePriorCompletion = true; throw new Error("Same-day New A receipt requires reconciliation"); }
       if (saved.date === today && plan.action === "resume-detection" && !prior) { preservePriorCompletion = true; throw new Error("Detection recovery requires the immutable task-entry receipt"); }
     } else if (reconciliationFile) throw new Error('Original preflight record missing');
@@ -807,6 +813,17 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
       await checkApprovedWorker(approvedRelease, result.startCommit, 'approved-release-after-detection');
     }
     await sendSystemLog('detected', ['--count', String(result.selectorRows)]);
+    // Record the genuine detection-time claim even when the model is unavailable.
+    // A later recovery must keep this cutoff rather than invent a new one.
+    if (regularAnalysis) {
+      saveProgress('fundamental');
+      const retainedClaim = JSON.parse((await requireOk(python, ['-B', '-m', 'weak_early_beta.new_a.fundamentals',
+        'prepare', '--runtime', runtime, '--date', today, '--owner-start', startedAt,
+        '--analysis-start', new Date().toISOString()],
+      { cwd: repo, env, log: path.join(runDir, 'fundamental-claim'), capture: true })).stdout.trim());
+      if (retainedClaim.claimed !== result.selectorRows) throw new Error('Retained analysis claim differs from detection');
+      result.fundamentalClaim = retainedClaim;
+    }
     if (regularAnalysis && !fundamentalUnavailable) {
       saveProgress('fundamental');
       try {
@@ -820,7 +837,36 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
       }
     }
 
-
+    saveProgress('fundamental-publication-readiness');
+    const publicationInput = readJson(path.join(repo, '.cache', 'weak_early_beta', 'new-a-private', 'latest-run.json'));
+    const stopForIncompleteFundamentals = readiness => {
+      if (readiness?.schema !== 'NEW_A_LOCAL_PUBLICATION_FUNDAMENTALS_V1' || readiness.date !== today ||
+          readiness.snapshot_sha256 !== publicationInput.snapshot_sha256 || readiness.required !== result.selectorRows ||
+          !Number.isSafeInteger(readiness.verified) || readiness.verified < 0 || readiness.verified > readiness.required ||
+          readiness.published !== false || readiness.notifications_sent !== 0 || typeof readiness.ready !== 'boolean') {
+        throw new Error('New A publication analysis proof differs from the detection batch');
+      }
+      result.publicationReadiness = readiness;
+      if (readiness.ready) {
+        if (readiness.verified !== readiness.required ||
+            readiness.status !== (readiness.required ? 'COMPLETE' : 'NO_NEW_SIGNALS')) {
+          throw new Error('New A publication analysis proof is incomplete');
+        }
+        return false;
+      }
+      if (readiness.status !== 'WAITING_FOR_FUNDAMENTALS') throw new Error('Unknown publication analysis status');
+      Object.assign(result, { ok: false, status: 'WAITING_FOR_FUNDAMENTALS', dataPublicationComplete: false,
+        publicationBlocked: true, notifications: { external_sends: 0, notification_staged: false } });
+      result.fundamental = { ...result.fundamental, ok: false, status: 'HELD', imported: 0, posted: 0, claimRetained: true };
+      result.new_a.snapshot_sha256 = publicationInput.snapshot_sha256;
+      saveProgress('fundamental-publication-readiness', { publicationReadiness: readiness });
+      return true;
+    };
+    if (!delayedPlan) {
+      const analysisProof = await requireOk(python, ['-B', '-m', 'weak_early_beta.new_a.cli', 'publication-readiness'],
+        { cwd: repo, env, log: path.join(runDir, 'new-a-publication-readiness'), capture: true });
+      if (stopForIncompleteFundamentals(JSON.parse(analysisProof.stdout.trim()))) return;
+    }
     saveProgress('report');
     await requireOk(python, ['-m', 'weak_early_beta.cli', 'report', '--strategy', 'new-a'], { cwd: repo, env, log: path.join(runDir, 'report') });
     saveProgress('canonical-input');
@@ -874,7 +920,9 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
         approvedRelease, headSha, 'approved-release-before-publication');
     }
     saveProgress('private-data-publication');
-    await requireOk(python, ['-m', 'weak_early_beta.new_a.cli', 'publish', '--remote'], { cwd: repo, env, log: path.join(runDir, 'new-a-publish'), capture: true });
+    const publicationAttempt = await requireOk(python, ['-m', 'weak_early_beta.new_a.cli', 'publish', '--remote'], { cwd: repo, env, log: path.join(runDir, 'new-a-publish'), capture: true });
+    const publicationOutcome = JSON.parse(publicationAttempt.stdout.trim());
+    if (publicationOutcome.status === 'WAITING_FOR_FUNDAMENTALS' && stopForIncompleteFundamentals(publicationOutcome)) return;
     const published = readJson(path.join(repo, '.cache', 'weak_early_beta', 'new-a-private', 'latest-publication.json'));
     const detected = readJson(path.join(repo, '.cache', 'weak_early_beta', 'new-a-private', 'latest-run.json'));
     const operational = published.operational_gate_continuity_verified === true && published.existing_owner_gate_verified === false && published.owner_http_observed === false && isDeepStrictEqual(published.operational_admission,activation.operational_admission);

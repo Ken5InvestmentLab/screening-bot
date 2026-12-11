@@ -40,7 +40,11 @@
   exact snapshot/cutoff. Never forge a successful daily or a daily lock.
   Track analysis for every new `WATCH_STARTED` even in stage-only recovery;
   `NOT_REQUESTED` is not analysis completion. If held, retain its real result,
-  claim and reason while the verified detection/publication may continue.
+  claim and reason in unpublished `WAITING_FOR_FUNDAMENTALS`. Publish the target
+  day's owner/member generation only after every required live claim has its
+  genuine verified receipt and exact attached presentation. Keep the previous
+  public generation until that check passes, then notify after publication.
+- A genuine unpublished terminal uses `scripts/windows/new-a-unpublished-fundamental-recovery.mjs` through the existing task entry. Admit only its original archived detection, claim/cutoff and no-publication proof, pin the actual predecessor owner/member primaries under a real analysis lease, then reuse the ordinary publication and notification functions after every report is verified. A saved verified receipt skips research on a stage retry; reconcile unknown Discord attempts by GET before any normal send. Keep the original waiting archive and old SENT rows unchanged, and record the actual continuation separately.
 - Ordinary publication always retains hash-verified historical and forward
   analyses for the exact presentation episodes, independently of new research.
   Re-publishing an already completed snapshot may restore this presentation

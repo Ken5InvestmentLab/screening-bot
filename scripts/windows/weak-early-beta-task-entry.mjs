@@ -71,6 +71,18 @@ export async function taskEntry(configPath, { task = 'cloud-3', start = false, r
       reconciliation = verifyPreflightReconciliation({repo:config.repoPath,runtime,date:invocation.value.date,head:readiness.result.head,prior,file:reconciliationFile});
       plan = { action:'resume-preflight', originalRunId:prior.startedAt, reconciliation_sha256:reconciliation.digest };
     }
+    if(plan.action==='recover-unpublished-fundamentals') {
+      if(!start)return invocation.update({status:'ready-unpublished-fundamental-recovery',plan,externalSideEffects:false});
+      const args=[path.join(config.repoPath,'scripts/windows/new-a-unpublished-fundamental-recovery.mjs'),
+        '--entry-invocation',invocation.value.id];
+      const log=path.join(runtime,`task-entry-${invocation.value.id}.log`),output=fs.openSync(log,'a');
+      try {
+        const child=launch(config.nodePath,args,{cwd:config.repoPath,detached:true,windowsHide:true,stdio:['ignore',output,output]});
+        await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+        invocation.update({status:'launched-unpublished-fundamental-recovery',childPid:child.pid,log,plan});child.unref();
+      } finally {fs.closeSync(output);}
+      return invocation.value;
+    }
     if (!['none', 'resume-detection', 'resume-preflight'].includes(plan.action)) return invocation.update({ status: plan.action, plan });
     if (task === 'cloud-5') return invocation.update({ status: 'reconcile', reason: 'Reminder recovery must reconcile its own delivery receipts; daily launcher not used' });
     let preProviderRecovery;

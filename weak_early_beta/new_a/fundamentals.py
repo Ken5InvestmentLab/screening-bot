@@ -215,6 +215,80 @@ def _rows(folder, manifest):
     return [row for part in manifest["collections"]["presentation"] for row in _part(folder, part)]
 
 
+def publication_readiness(root, run, *, require_attached=True):
+    """Verify this unpublished LIVE batch locally before any remote publication."""
+    root = Path(root).resolve()
+    _check(run.get("identity") == "NEW_A_CLOUD_DAILY_V1" and run.get("strategy") == "A_BASE"
+           and run.get("detection_executed") is True and run.get("dry_run") is False
+           and HEX.fullmatch(run.get("source_sha256", "")), "publication requires the exact live producer")
+    snapshot = validate_for_owner_read(read(run["snapshot_file"]),
+                                       {"owner": True, "role_authorized": True, "current": True})
+    day = run["latest_session"]
+    _check(snapshot["as_of"] == day and snapshot["payload_sha256"] == run["snapshot_sha256"]
+           and snapshot["source_sha256"] == run["source_sha256"], "publication snapshot differs")
+    required = snapshot["new_live_signals"]
+    _check(type(required) is int and required >= 0, "publication fundamental count is invalid")
+    live = [event for event in snapshot["events"] if event.get("is_new_live_signal") is True]
+    _check(len(live) == required and all(event.get("kind") == "WATCH_STARTED"
+           and event.get("session") == day for event in live), "publication live signal inventory differs")
+    result = {"schema": "NEW_A_LOCAL_PUBLICATION_FUNDAMENTALS_V1", "date": day,
+              "snapshot_sha256": snapshot["payload_sha256"], "required": required,
+              "verified": 0, "ready": False, "status": "WAITING_FOR_FUNDAMENTALS",
+              "published": False, "notifications_sent": 0}
+    # Existing historical and finite delayed imports have their own provenance.
+    if snapshot["observation_kind"] != "LIVE_OBSERVATION":
+        _check(required == 0, "non-live snapshot contains new live fundamentals")
+        return {**result, "ready": True, "status": "NO_NEW_SIGNALS"}
+    target = root / "runs" / day / run["source_sha256"] / "live"
+    _check(Path(run["snapshot_file"]).resolve() == target / "snapshot.json",
+           "publication claim escaped its original snapshot")
+    claim_path = target / "fundamental-analysis/claim.json"
+    positive = root / "fundamentals/verified" / (day + ".json")
+    if not required and not claim_path.exists() and not positive.exists():
+        return {**result, "ready": True, "status": "NO_NEW_SIGNALS"}
+    if not claim_path.is_file() or required and not positive.is_file():
+        return {**result, "reason": "original_claim_or_verified_receipt_missing"}
+    try:
+        from .fundamental_backlog import retained_claim_profile
+        original, _ = _manifest(target / "bundle")
+        _check(original["as_of"] == day and original["daily_snapshot_sha256"] == snapshot["payload_sha256"]
+               and claim_path.resolve() == claim_path and positive.resolve() == positive,
+               "publication original analysis path or snapshot differs")
+        claim = read(claim_path)
+        retained_claim_profile(snapshot, _rows(target / "bundle", original), claim)
+        _check(claim["claimedCount"] == required, "publication claim count differs")
+        if not required:
+            _check(not positive.exists(), "zero signals conflict with a verified receipt")
+            return {**result, "ready": True, "status": "NO_NEW_SIGNALS"}
+        saved = read(positive)
+        expected = _receipt(day, snapshot, claim, saved["reports"])
+        _check(digest(saved) == digest(expected), "publication verified receipt differs")
+        if require_attached:
+            from copy import deepcopy
+            from . import fundamental_corrections as editorial
+            bundle = Path(run["bundle_directory"])
+            manifest, _ = _manifest(bundle)
+            _check(bundle.resolve() == bundle and bundle.parent == target
+                   and manifest["source_version"] == run["source_version"]
+                   and manifest["as_of"] == day
+                   and manifest["daily_snapshot_sha256"] == snapshot["payload_sha256"],
+                   "publication presentation generation differs")
+            rows = deepcopy(_rows(bundle, manifest))
+            editorial.normalize(rows, editorial.retained(root))
+            indexed = {row["identity"]: row for row in rows}
+            _check(len(indexed) == len(rows), "publication presentation identity is ambiguous")
+            for alert in claim["alerts"]:
+                key = alert["episodeIdentity"]
+                row = indexed.get(key, {})
+                _check(row.get("symbol") == alert["symbolCode"] and row.get("signalDate") == alert["signalDate"]
+                       and row.get("analysisCutoff") == alert["analysisCutoff"]
+                       and row.get("fundamental") == saved["presentation"][key],
+                       "publication presentation lacks exact verified analysis")
+        return {**result, "ready": True, "status": "COMPLETE", "verified": required}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {**result, "reason": "original_claim_receipt_or_presentation_unverified"}
+
+
 def _project(claim, reports):
     validate_forward_reports(claim, reports, html_only=True)
     by_alert = {report["alertId"]: report for report in reports}
@@ -416,7 +490,7 @@ def _bundle(base, manifest, receipt, target, rows, analyses, *, correction_root=
 
 
 def retain_verified_for_publication(root, run):
-    """Attach proven earlier analyses even when today's research was held.
+    """Retain proven earlier analyses without changing research or public state.
 
     This is a presentation-only publication step. It never reads a pending
     claim, creates an analysis receipt, runs detection, or sends notifications.

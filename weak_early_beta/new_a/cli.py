@@ -10,14 +10,18 @@ def remote_database(root):
  activation=read(Path(root)/'activation.json')
  node=read(ROOT/'.cache/weak_early_beta/daily-runner.config.json')['nodePath'] if activation.get('operational_admission') else 'node'
  return WranglerD1(ROOT,Path(root)/'sql',execute=True,node=node)
-def publish(root,db,*,owner_verified=False,operational_verified=False):
+def publish(root,db,*,owner_verified=False,operational_verified=False,expected_revision=None):
  run=read(Path(root)/'latest-run.json')
  from .operational_admission import action_context
  admission=action_context(Path(root).resolve().parents[2],date=run.get('latest_session'),run=run,snapshot=read(run['snapshot_file']),required=True) if operational_verified else None
  if run.get('strategy')!='A_BASE' or not run.get('detection_executed'):raise ValueError('completed New A detection required')
  if not operational_verified and not run.get('delayed_recovery'):
-  from .fundamentals import retain_verified_for_publication
+  from .fundamentals import publication_readiness,retain_verified_for_publication
+  readiness=publication_readiness(root,run,require_attached=False)
+  if not readiness['ready']:return readiness
   run=retain_verified_for_publication(Path(root),run)
+  readiness=publication_readiness(root,run)
+  if not readiness['ready']:return readiness
  context=None
  if run.get('delayed_recovery'):
   from . import delayed_recovery as delayed
@@ -34,7 +38,7 @@ def publish(root,db,*,owner_verified=False,operational_verified=False):
   stored,manifest=verify_dataset(db,active['dataset_id'])
   if logical_manifest(manifest)!=expected_finite_manifest(Path(root).resolve().parents[2]):raise ValueError('finite partial publication differs')
   receipt=publication_receipt(active,manifest,active['revision'],True,db.external)
- else:receipt=publish_bundle(db,run['bundle_directory'],**({'expected_revision':context['expected_revision']} if context else {}))
+ else:receipt=publish_bundle(db,run['bundle_directory'],**({'expected_revision':context['expected_revision']} if context else {'expected_revision':expected_revision} if expected_revision is not None else {}))
  receipt['existing_owner_gate_verified']=owner_verified
  if admission:
   receipt.update(operational_gate_continuity_verified=True,owner_http_observed=False,operational_admission=read(Path(root)/'activation.json')['operational_admission'])
@@ -45,6 +49,7 @@ def main(argv=None):
  p=argparse.ArgumentParser();sub=p.add_subparsers(dest='command',required=True);pub=sub.add_parser('publish');pub.add_argument('--remote',action='store_true');pub.add_argument('--local',action='store_true');n=sub.add_parser('notify');n.add_argument('--date',required=True);mode=n.add_mutually_exclusive_group();mode.add_argument('--dry-run',action='store_true');mode.add_argument('--reconcile-only',action='store_true');n.add_argument('--report-url',default='')
  member=sub.add_parser('publish-member')
  member.add_argument('--remote',action='store_true',required=True)
+ sub.add_parser('publication-readiness')
  baseline=sub.add_parser('accept-source-baseline')
  baseline.add_argument('--review-file',required=True)
  baseline.add_argument('--review-sha256',required=True)
@@ -56,6 +61,11 @@ def main(argv=None):
   if command=='prepare-release':initial.add_argument('--bundle',required=True);initial.add_argument('--expected-revision',type=int,default=0)
   else:initial.add_argument('--version-receipt',required=True);initial.add_argument('--expected-revision',type=int,required=True)
  args=p.parse_args(argv);root=private_root(ROOT)
+ if args.command=='publication-readiness':
+  from .fundamentals import publication_readiness
+  require_activation(root,ROOT)
+  receipt=publication_readiness(root,read(root/'latest-run.json'),require_attached=False)
+  print(json.dumps(receipt,ensure_ascii=False));return receipt
  if args.command=='accept-source-baseline':
   from .files import verify_bootstrap,file_sha
   from .pipeline import Pipeline

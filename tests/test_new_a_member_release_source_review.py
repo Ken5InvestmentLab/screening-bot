@@ -1679,7 +1679,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_BASELINE,
                          "0c059d12cfe61bd33706d8a0d5d96196311b0f88")
         self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256,
-                         "d526e7c0bdcb1911bde97ee9150b64af65ad70f1468cd8ba2c554e048e37f3e5")
+                         "25656b78968314ffb7124a73013eff68394a02adba169395172959094ba0b960")
         expected = frozenset({
             "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
             "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
@@ -1689,10 +1689,16 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             "scripts/windows/test-new-a-fundamental-stage.mjs",
             "scripts/windows/test-new-a-runner.mjs",
             "scripts/windows/weak-early-beta-daily-runner.mjs",
+            'tests/test_new_a_fixed_source_recovery.py',
+            'tests/test_new_a_fundamental_publication_origin.py',
+            'weak_early_beta/new_a/fundamental_backlog.py',
+            'weak_early_beta/new_a/fundamental_publication_origin.py',
         })
         self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_PATHS, expected)
         self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_ADDITIONS,
-                         frozenset({"scripts/windows/test-issuer-date-evidence.mjs"}))
+                         frozenset({"scripts/windows/test-issuer-date-evidence.mjs",
+                                    "weak_early_beta/new_a/fundamental_publication_origin.py",
+                                    "tests/test_new_a_fundamental_publication_origin.py"}))
         with (patch.object(review, "_ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256", None),
               patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
             with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
@@ -1727,6 +1733,9 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             for name, data, error in (
                 ("scripts/windows/cloud-premium-references/issuer-date-evidence.mjs", b"unreviewed rule", "reviewed bytes"),
                 ("scripts/windows/test-issuer-date-evidence.mjs", b"unreviewed test", "reviewed bytes"),
+                ("weak_early_beta/new_a/fundamental_publication_origin.py", b"changed origin gate", "reviewed bytes"),
+                ("weak_early_beta/new_a/fundamental_backlog.py", b"changed backlog", "reviewed bytes"),
+                ("tests/test_new_a_fundamental_publication_origin.py", b"changed synthetic test", "reviewed bytes"),
                 (runtime, b"changed runtime", "exact reviewed source scope"),
                 (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
                 (review.ENTRY, b"changed owner authorization", "existing Discord or owner authorization"),

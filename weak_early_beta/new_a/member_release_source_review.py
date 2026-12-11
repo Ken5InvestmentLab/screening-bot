@@ -965,18 +965,24 @@ _LOADING_PERFORMANCE_PRODUCT_SHA256 = '2c15c48a5362bdd07286192c3011fa2fbeb50d4f3
 _ISSUER_DATE_AND_CACHE_NAMES_BASELINE = "0c059d12cfe61bd33706d8a0d5d96196311b0f88"
 _ISSUER_DATE_AND_CACHE_NAMES_ADDITIONS = frozenset({
     "scripts/windows/test-issuer-date-evidence.mjs",
+    "weak_early_beta/new_a/fundamental_publication_origin.py",
+    "tests/test_new_a_fundamental_publication_origin.py",
 })
 _ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_PATHS = frozenset({
-    "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
-    "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
-    "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
-    "scripts/windows/new-a-fundamental-stage.mjs",
-    "scripts/windows/test-issuer-date-evidence.mjs",
-    "scripts/windows/test-new-a-fundamental-stage.mjs",
-    "scripts/windows/test-new-a-runner.mjs",
-    "scripts/windows/weak-early-beta-daily-runner.mjs",
+    'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
+    'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md',
+    'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs',
+    'scripts/windows/new-a-fundamental-stage.mjs',
+    'scripts/windows/test-issuer-date-evidence.mjs',
+    'scripts/windows/test-new-a-fundamental-stage.mjs',
+    'scripts/windows/test-new-a-runner.mjs',
+    'scripts/windows/weak-early-beta-daily-runner.mjs',
+    'tests/test_new_a_fixed_source_recovery.py',
+    'tests/test_new_a_fundamental_publication_origin.py',
+    'weak_early_beta/new_a/fundamental_backlog.py',
+    'weak_early_beta/new_a/fundamental_publication_origin.py',
 })
-_ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256 = "d526e7c0bdcb1911bde97ee9150b64af65ad70f1468cd8ba2c554e048e37f3e5"
+_ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256 = "25656b78968314ffb7124a73013eff68394a02adba169395172959094ba0b960"
 
 
 def _member_successor(repo, baseline, candidate):

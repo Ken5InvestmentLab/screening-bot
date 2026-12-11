@@ -1139,7 +1139,7 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
                                   source_review_schema="UNREVIEWED_SCHEMA")
         self.assertEqual((row, previous, incumbent, off, self.deployment), retained)
 
-    def test_analysis_before_publication_inherits_exact_policy_and_requires_same_build_new_deployment(self):
+    def test_analysis_before_publication_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
         schema = member.ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA
         self.assertEqual(schema, "NEW_A_MEMBER_ANALYSIS_BEFORE_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1")
         self.assertEqual(member.MEMBER_SUCCESSORS[member.ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA], schema)
@@ -1152,10 +1152,11 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
             _, selected = member._predecessor(self.operating, {"application_id": "a" * 64})
             self.assertEqual(selected, schema)
         previous = dict(self.deployment, source_commit=self.old_source,
+                        build_input_sha256="e" * 64,
                         version_id="00000000-0000-4000-8000-000000000211",
                         deployment_id="00000000-0000-4000-9000-000000000211",
                         deployed_at=(self.now - datetime.timedelta(minutes=2)).isoformat())
-        self.assertEqual(previous["build_input_sha256"], self.deployment["build_input_sha256"])
+        self.assertNotEqual(previous["build_input_sha256"], self.deployment["build_input_sha256"])
         row = dict(mode="enabled", revision=65, source_commit=self.old_source,
                    worker_version_id=previous["version_id"])
         common = {**self.policy, "policy": row}
@@ -1173,10 +1174,10 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
                                 source_review, self.deployment, row, None)
         self.assertEqual(result["member_audience"], "tiered")
         self.assertEqual(result["predecessor_member_policy_sha256"], digest(incumbent))
-        changed_build = ("f" if self.deployment["build_input_sha256"] != "f" * 64 else "e") * 64
+        same_build = previous["build_input_sha256"]
         with self.assertRaisesRegex(ValueError, "successor deployment"):
             member._effective_off(off, MEMBER_BINDING["database_id"],
-                                  dict(self.deployment, build_input_sha256=changed_build), handover,
+                                  dict(self.deployment, build_input_sha256=same_build), handover,
                                   source_review_schema=schema)
         with self.assertRaisesRegex(ValueError, "approved live owner policy"):
             member._check_successor_policy(source_review, previous,

@@ -251,8 +251,7 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
                                                                  APPEND_FUNDAMENTAL_RECOVERY_REVIEW_SCHEMA, CAPITAL_CUTOFF_REVIEW_SCHEMA,
                                                                  FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA, FUNDAMENTAL_COVERAGE_COMPATIBILITY_REVIEW_SCHEMA,
                                                                   VERIFIED_FUNDAMENTAL_ORIGINALS_REVIEW_SCHEMA,
-                                                                  ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA,
-                                                                  ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA})
+                                                                  ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA})
                and oldest_observation <= observed <= changed_at,
                "successor deployment or incumbent observation differs")
     row = policy["policy"]

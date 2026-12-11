@@ -995,32 +995,8 @@ _ANALYSIS_BEFORE_PUBLICATION_ADDITIONS = frozenset({
     "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
     "weak_early_beta/new_a/fundamental_unpublished_origin.py",
 })
-_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS = frozenset({
-    ".github/workflows/weak-early-beta-reliability.yml",
-    "scripts/windows/AGENTS.md",
-    "scripts/windows/new-a-fundamental-backlog-recovery.mjs",
-    "scripts/windows/new-a-task-route.cjs",
-    "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
-    "scripts/windows/test-new-a-runner.mjs",
-    "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
-    "scripts/windows/weak-early-beta-daily-runner.mjs",
-    "scripts/windows/weak-early-beta-task-entry.mjs",
-    "tests/test_new_a_connection.py",
-    "tests/test_new_a_fundamental_unpublished_origin.py",
-    "tests/test_new_a_fundamentals.py",
-    "tests/test_new_a_notification_assets.py",
-    "tests/test_new_a_unpublished_delivery.py",
-    "tests/test_new_a_wrangler_response.py",
-    "weak_early_beta/new_a/AGENTS.md",
-    "weak_early_beta/new_a/cli.py",
-    "weak_early_beta/new_a/fundamental_backlog.py",
-    "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
-    "weak_early_beta/new_a/fundamental_unpublished_origin.py",
-    "weak_early_beta/new_a/fundamentals.py",
-    "weak_early_beta/new_a/notifications.py",
-    "weak_early_beta/new_a/publisher.py",
-})
-_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 = "fa9e9e424fbdfd176cb3bbc7ecb0d69fc8fe337dc6089b1e2494e134dcfd01a2"
+_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS = frozenset(['.github/workflows/weak-early-beta-reliability.yml', 'scripts/windows/AGENTS.md', 'scripts/windows/new-a-fundamental-backlog-recovery.mjs', 'scripts/windows/new-a-task-route.cjs', 'scripts/windows/new-a-unpublished-fundamental-recovery.mjs', 'scripts/windows/test-new-a-runner.mjs', 'scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs', 'scripts/windows/weak-early-beta-daily-runner.mjs', 'scripts/windows/weak-early-beta-task-entry.mjs', 'tests/new_a_member_consistency.test.cjs', 'tests/new_a_role_presentation_candidate.test.cjs', 'tests/test_new_a_connection.py', 'tests/test_new_a_delayed_recovery.py', 'tests/test_new_a_fundamental_publication_origin.py', 'tests/test_new_a_fundamental_unpublished_origin.py', 'tests/test_new_a_fundamentals.py', 'tests/test_new_a_notification_assets.py', 'tests/test_new_a_unpublished_delivery.py', 'tests/test_new_a_wrangler_response.py', 'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js', 'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js', 'weak-early-beta-gate/scripts/new-a-ui-source/frame.html', 'weak_early_beta/new_a/AGENTS.md', 'weak_early_beta/new_a/cli.py', 'weak_early_beta/new_a/fundamental_backlog.py', 'weak_early_beta/new_a/fundamental_unpublished_delivery.py', 'weak_early_beta/new_a/fundamental_unpublished_origin.py', 'weak_early_beta/new_a/fundamentals.py', 'weak_early_beta/new_a/notifications.py', 'weak_early_beta/new_a/publisher.py'])
+_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 = '1ed62f42c91502f671049d2637b99ce6cb617c613e2fac5af6d3cd1306e8199a'
 
 
 def _member_successor(repo, baseline, candidate):

@@ -782,7 +782,7 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
       const replayDirectory=delayedFile?path.join(path.dirname(delayedFile),'replay-acquisition'):null;
       if (preProviderRecovery) preProviderAcquisitionStarted = true;
       try {
-        await requireOk(python, ['-m', 'weak_early_beta.cli', 'daily', '--strategy', 'new-a', ...(delayedPlan?['--as-of',today,'--retained-acquisition',replayDirectory,'--delayed-recovery',delayedFile]:nativeRecovery?['--as-of',today,'--retained-acquisition',nativeRecovery.directory]:prior&&!preProviderRecovery?[]:['--refresh-live'])], {
+        await requireOk(python, ['-m', 'weak_early_beta.cli', 'daily', '--strategy', 'new-a', ...(delayedPlan?['--as-of',today,'--retained-acquisition',replayDirectory,'--delayed-recovery',delayedFile]:nativeRecovery?['--as-of',today,'--retained-acquisition',nativeRecovery.directory]:prior&&!preProviderRecovery?['--refresh-universe']:['--refresh-live'])], {
           cwd: repo, env: { ...env, PYTHONFAULTHANDLER: '1', CLOUD_DAILY_ACQUISITION_DIR: acquisitionDirectory }, log: path.join(runDir, `detect-${attempt}`),
         });
       } catch (error) {

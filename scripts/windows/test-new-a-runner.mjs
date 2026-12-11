@@ -457,6 +457,22 @@ test('Approved Worker probe verifies exact origin, source, version, build, polic
  await assert.rejects(verifyAcceptedWorker(release,'9'.repeat(40),makeFetch()),/no exact Worker and build identity/);
 });
 
+test('cache-only recovery refreshes JPX names once without redownloading prices or replaying history',async()=>{
+ const f=runnerFixture({approvedWorker:ordinaryFixture()}),prior={identity:'WEAK_EARLY_CLOUD_DAILY_V1',date:f.today,startedAt:'2026-11-13T08:00:00.000Z',completedAt:'2026-11-13T09:00:00.000Z',stage:'detection',ok:false,new_a:{strategy:'A_BASE',entry:'new-a-verified-daily-v1'}};
+ const receipt=path.join(f.runtime,'recovery-input-cache-only-synthetic.json');write(receipt,prior);write(path.join(f.runtime,'daily-latest.json'),prior);const preserved=fs.readFileSync(receipt);
+ await f.context.runnerMain(path.join(f.repo,'synthetic-daily-config.json'),{resumeReceipt:receipt});
+ const result=JSON.parse(fs.readFileSync(path.join(f.runtime,'daily-latest.json'),'utf8'));
+ assert.equal(result.ok,true);assert.equal(result.originalRunId,prior.startedAt);
+ const daily=f.calls.filter(c=>c.args[1]==='weak_early_beta.cli'&&c.args[2]==='daily');
+ assert.equal(daily.length,1);
+ assert.deepEqual(daily[0].args,['-m','weak_early_beta.cli','daily','--strategy','new-a','--refresh-universe']);
+ assert(!daily[0].args.some(value=>['--refresh-live','--retained-acquisition','--from-date','--as-of'].includes(value)));
+ assert.equal(daily[0].pythonFaulthandler,'1');assert(fs.readFileSync(receipt).equals(preserved));
+ assert.equal(f.calls.filter(c=>c.args[1]==='weak_early_beta.new_a.cli'&&c.args[2]==='publish').length,1);
+ const count=f.calls.length;await f.run();assert.equal(f.calls.length,count,'completed resume is never repeated');
+ receipts.push({case:'cache_only_resume_refreshes_official_names_without_price_redownload',passed:true,actualExternalCalls:0});
+});
+
 test('Native source recovery uses retained packets, one normal publication and no repeated completed run',async()=>{
  const proof={schema:'CLOUD_NATIVE_SOURCE_REPLAY_V1',directory:'SYNTHETIC_RETAINED_PRIVATE_PARTS',requests:1,network_fallback:false};
  const f=runnerFixture({nativeProof:proof,approvedWorker:ordinaryFixture(),noticeConfigured:true}),prior={identity:'WEAK_EARLY_CLOUD_DAILY_V1',date:f.today,startedAt:'2026-11-13T08:00:00.000Z',completedAt:'2026-11-13T09:00:00.000Z',stage:'detection',ok:false,new_a:{strategy:'A_BASE',entry:'new-a-verified-daily-v1'}};

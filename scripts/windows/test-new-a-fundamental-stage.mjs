@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import './test-issuer-date-evidence.mjs';
 import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
 import { runNewAFundamentalStage, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
 

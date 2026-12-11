@@ -110,6 +110,26 @@ test('resolver -> exact host load -> fresh reverify consumes pinned linked profi
   assert.equal(f.calls.filter(url => url === profileUrl).length, 2);
 });
 
+test('fresh profile asset changes preserve exact identity and both raw hashes', async t => {
+  const f = fixture(t); const result = await resolveIssuerDateEvidence(f.options);
+  const proof = JSON.parse(fs.readFileSync(result.path));
+  const profile = proof.alerts[0].sources[0].issuerIdentityProfile;
+  const loaded = loadIssuerDateEvidence({ file: result.path, sha256: result.sha256, privateWorkspace: f.workspace,
+    reports: [f.report], state: f.state, now: f.now });
+  const changed = Buffer.from(profileBody + '\n<link rel="stylesheet" href="/style.css?=651"><script src="/script.js?=651"></script>');
+  f.originals.set(profileUrl, changed);
+  await loaded.reverify({ fetchImpl: f.fetchImpl });
+  const identity = loaded.freshObservations[0].issuerIdentityProfile;
+  assert.equal(identity.symbolName, name);
+  assert.equal(identity.formalName, '株式会社' + name);
+  assert.equal(identity.reviewedSourceSha256, profile.sourceSha256);
+  assert.equal(identity.sourceSha256, digest(changed));
+  assert.notEqual(identity.sourceSha256, identity.reviewedSourceSha256);
+  loaded.assertUnchanged();
+  fs.appendFileSync(profile.sourcePath, 'local mutation');
+  assert.throws(loaded.assertUnchanged, /reviewed evidence changed/);
+});
+
 test('ordinary direct-name path still verifies without a profile', async t => {
   const f = fixture(t, false); const result = await resolveIssuerDateEvidence(f.options);
   assert(result); assert(!f.calls.includes(profileUrl));
@@ -136,7 +156,7 @@ test('local pinned profile tampering and fresh identity/link/PDF changes all fai
   const loaded = load();
   f.originals.set(profileUrl, Buffer.from(profileBody.replace(name, '別会社')));
   await assert.rejects(loaded.reverify({ fetchImpl: f.fetchImpl }), error =>
-    error.repairTargets?.[0]?.issues.some(issue => /fresh official issuer profile differs/.test(issue.message)));
+    error.repairTargets?.[0]?.issues.some(issue => /unique official company-name/.test(issue.message)));
   f.originals.set(profileUrl, Buffer.from(profileBody));
   f.originals.set(sourceUrl, Buffer.from(row));
   await assert.rejects(loaded.reverify({ fetchImpl: f.fetchImpl }), error =>

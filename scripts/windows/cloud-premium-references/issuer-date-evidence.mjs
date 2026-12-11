@@ -353,11 +353,13 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
             check(!clocked && source.issuerIdentityMarker === norm(state.claims[alert.alertId].symbolName),
               'fresh linked profile must retain the owned date-only issuer identity');
             const original = await freshOriginal(profile.url, 4 * 1024 * 1024, fetchImpl, cache);
-            check(hash(original) === profile.sourceSha256, 'fresh official issuer profile differs from pinned original');
+            // The reviewed local artifact stays byte-pinned. A live company page may
+            // change asset cache keys while still proving the exact owned name.
+            // Revalidate that name and its issuer link against the fresh page.
             const identity = verifyIssuerProfileIdentity({ sourceBody: body, sourceUrl: source.sourceUrl,
               documentUrl: source.url, profileBody: original.toString('utf8'), profileUrl: profile.url,
               formalName: profile.formalName, symbolName: state.claims[alert.alertId].symbolName });
-            profileObservation = { ...identity, sourceSha256: hash(original) };
+            profileObservation = { ...identity, sourceSha256: hash(original), reviewedSourceSha256: profile.sourceSha256 };
           } else check(body.includes(source.issuerIdentityMarker), 'fresh official issuer identity differs');
           if (clocked) {
             const issuer = await freshOriginal(source.issuerUrl, 4 * 1024 * 1024, fetchImpl, cache);

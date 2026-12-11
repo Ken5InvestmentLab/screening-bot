@@ -1,7 +1,7 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `19859f7717c15134fcb5abcb11e9d68cdf0bc290`. Worker SHA-256:
+Premium worker from `0a43affbe3b623add1594af27cd3c9d9b891e997`. Worker SHA-256:
 `89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
@@ -113,7 +113,8 @@ publication date. Unrelated navigation is not evidence; selected duplicates,
 known-clock downgrades, injected inactive rows and changed originals still fail.
 For date-only HTML only, a genuinely linked same-origin company profile may
 prove the unchanged formal claim name through its unique company-name table
-row. The host retains and freshly revalidates the profile bytes and exact SHA.
+row. The host retains the original profile bytes and exact SHA, then validates the
+unchanged formal identity and issuer link against fresh profile bytes.
 Aliases and cross-origin substitutions remain forbidden. The selected worker,
 guide, examples, inventory, browser adapter and saved prompt bytes are unchanged.
 This source contains the actual shared resolver change; it is not relabeled
@@ -122,3 +123,10 @@ as an exact copy of the earlier unchanged Premium commit.
 <!-- issuer-profile-locator -->
 個別の掲載行に正式社名がなく、同じ公式サイトの会社概要で社名を確認する場合だけ、disclosureへ `"issuerIdentityProfile":{"url":"https://issuer.example/company/summary/","formalName":"株式会社検証会社"}` を指定します。例は架空です。実際の掲載ページからリンクされた同一originの会社概要と、claimの正式社名に一意に一致する社名欄を確認してください。hostが掲載ページ・会社概要・原本を取得して照合します。別名、推測したURL、モデル自身のpass宣言ではこの証拠を代用できません。元のcutoff、date-only精度、資料hash、確認した頁数を保持します。
 <!-- /issuer-profile-locator -->
+
+The December 11 profile refresh repair retains immutable original profile hashes
+and validates each fresh profile through the same unique company-name row,
+formal claim name and same-origin issuer link. Dynamic asset query parameters
+may change the full HTML bytes. The observation records both the reviewed raw
+hash and the fresh raw hash without equating them. Local proof tampering, a
+changed company name, changed publication row/date/clock or PDF hash still fails.

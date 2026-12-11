@@ -319,12 +319,107 @@ class OriginFixture(unittest.TestCase):
 
 class DispatchTests(unittest.TestCase):
     def test_original_backlog_ast_unchanged_except_new_dispatch(self):
-        candidate=ast.parse((TREE/'weak_early_beta/new_a/fundamental_backlog.py').read_text(encoding='utf-8'))
-        function=next(n for n in candidate.body if isinstance(n,ast.FunctionDef) and n.name=='validate_origin')
-        nodes=[n for n in function.body if (isinstance(n,ast.ImportFrom) and n.module=='fundamental_publication_origin')
-            or (isinstance(n,ast.If) and isinstance(n.test,ast.Compare) and isinstance(n.test.comparators[0],ast.Name) and n.test.comparators[0].id=='DATA_HELD_ORIGIN')]
-        self.assertEqual(len(nodes),2)
-        function.body=[n for n in function.body if n not in nodes]
-        self.assertEqual(hashlib.sha256(ast.dump(candidate).encode()).hexdigest(),'c5916263f67dc9783eea8752caa0346d18a9e3c50e3fbb48138a71232e56afd2')
+        candidate = ast.parse((TREE / 'weak_early_beta/new_a/fundamental_backlog.py').read_text(encoding='utf-8'))
+        functions = {node.name: node for node in candidate.body if isinstance(node, ast.FunctionDef)}
+
+        def fingerprint(node):
+            return hashlib.sha256(ast.dump(node).encode()).hexdigest()
+
+        def restore(body, label, added='', published='', *, exact_hash=None):
+            """Undo only one exact reviewed statement in its original block."""
+            if exact_hash is None:
+                node, = ast.parse(added).body
+                exact_hash = fingerprint(node)
+            matches = [index for index, node in enumerate(body) if fingerprint(node) == exact_hash]
+            self.assertEqual(len(matches), 1, label)
+            index, = matches
+            body[index:index + 1] = ast.parse(published).body
+
+        def expression(source):
+            return ast.parse(source, mode='eval').body
+
+        # The existing data-held dispatch and the new unpublished-origin dispatch
+        # are distinct. Restore the module as it was before either was added.
+        validate = functions['validate_origin'].body
+        restore(validate, 'data-held import',
+                'from .fundamental_publication_origin import SCHEMA as DATA_HELD_ORIGIN, validate_failed_publication')
+        restore(validate, 'data-held dispatch',
+                'if value.get("schema") == DATA_HELD_ORIGIN:\n'
+                '    return validate_failed_publication(repo, runtime, ctx, path, value, pins)')
+        restore(validate, 'unpublished import', 'from .fundamental_unpublished_origin import validate_unpublished')
+        restore(validate, 'unpublished dispatch',
+                'if (value.get("identity") == "WEAK_EARLY_CLOUD_DAILY_V1"\n'
+                '    and value.get("status") == "WAITING_FOR_FUNDAMENTALS"\n'
+                '    and value.get("dataPublicationComplete") is False):\n'
+                '    return validate_unpublished(repo, runtime, ctx, path, value, pins)')
+
+        restore(candidate.body, 'unpublished lease fsync import', 'import os')
+        restore(candidate.body, 'unpublished SENT-size import',
+                'from .files import atomic_write, digest, encode, file_sha, private_root, read',
+                'from .files import atomic_write, digest, file_sha, private_root, read')
+        restore(candidate.body, 'unpublished-only SENT evidence reader',
+                exact_hash='442a26ebf5103aa96f8f9ba823ef6a48ec7a88c86fe538fa79d248ed071ab55e')
+        restore(candidate.body, 'unpublished-only primary reader',
+                exact_hash='f0393e5089e08d50205d3946ff20378e416d287e38e3f81ccf6c53bd10774c48')
+
+        primary = functions['_primary']
+        self.assertEqual([ast.dump(arg) for arg in primary.args.kwonlyargs], [ast.dump(ast.arg(arg='unpublished'))])
+        self.assertEqual([ast.dump(value) for value in primary.args.kw_defaults], [ast.dump(ast.Constant(value=False))])
+        primary.args.kwonlyargs.clear()
+        primary.args.kw_defaults.clear()
+        restore(primary.body, 'unpublished primary dispatch',
+                'if unpublished:\n    return _unpublished_primary(repo, root, run, config)')
+
+        search, = (node for node in functions['_resolve_origin'].body if isinstance(node, ast.For)
+                   and ast.dump(node.iter) == ast.dump(expression('Path(runtime).glob("daily-*/result.json")')))
+        restore(search.body, 'unpublished origin archive eligibility',
+                'unpublished = (value.get("status") == "WAITING_FOR_FUNDAMENTALS"\n'
+                '               and value.get("dataPublicationComplete") is False\n'
+                '               and value.get("publicationBlocked") is True)')
+        eligible, = (node for node in search.body if isinstance(node, ast.If))
+        self.assertEqual(ast.dump(eligible.test), ast.dump(expression(
+            'value.get("date") == ctx["day"] and (value.get("ok") is True or unpublished)')))
+        eligible.test = expression('value.get("date") == ctx["day"] and value.get("ok") is True')
+
+        begin = functions['begin'].body
+        restore(begin, 'unpublished origin flag', 'unpublished = origin.get("unpublished") is True')
+        restore(begin, 'unpublished exact producer guard',
+                'if unpublished:\n'
+                '    check(run["latest_session"] == ctx["day"] and run["snapshot_sha256"] == ctx["snapshot"]["payload_sha256"]\n'
+                '          and run["source_sha256"] == ctx["snapshot"]["source_sha256"],\n'
+                '          "unpublished analysis requires the exact original current producer")')
+        restore(begin, 'unpublished primary choice',
+                'primary = _primary(repo, root, run, config, unpublished=True) if unpublished else _primary(repo, root, run, config)',
+                'primary = _primary(repo, root, run, config)')
+        restore(begin, 'unpublished SENT/lease evidence',
+                exact_hash='e14c57ddbdbff8efc2080bc92becd8b020d54107968609db6a94d6ef8aa9ca86')
+
+        admission, = (node for node in begin if isinstance(node, ast.Try))
+        restore(admission.body, 'unpublished return fields initialized', 'extra = {}')
+        restore(admission.body, 'unpublished admitted lease evidence',
+                exact_hash='884fa91974cf1402f15e25d77e9f6f323c09aad55b257000bd3b43b8bbf7bd1d')
+        result, = (node.value for node in admission.body if isinstance(node, ast.Return))
+        self.assertIsInstance(result, ast.Dict)
+        self.assertIsNone(result.keys[-1])
+        self.assertEqual(ast.dump(result.values[-1]), ast.dump(expression('extra')))
+        result.keys.pop()
+        result.values.pop()
+
+        verify = functions['_verify'].body
+        restore(verify, 'unpublished validation retains lease kind',
+                'check((origin.get("unpublished") is True) == (lease.get("unpublished") is True),\n'
+                '      "research publication boundary changed")')
+        full, = (node for node in verify if isinstance(node, ast.If)
+                 and ast.dump(node.test) == ast.dump(expression('full')))
+        restore(full.body, 'unpublished reconciles its original primary',
+                'current_primary = (_primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config, unpublished=True)\n'
+                '                   if lease.get("unpublished") is True else\n'
+                '                   _primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config))')
+        restore(full.body, 'published primary comparison remains exact',
+                'check(current_primary == lease["primary"], "current owner/member primary changed")',
+                'check(_primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config) == lease["primary"],\n'
+                '      "current owner/member primary changed")')
+
+        self.assertEqual(fingerprint(candidate), 'c5916263f67dc9783eea8752caa0346d18a9e3c50e3fbb48138a71232e56afd2')
 
 if __name__=='__main__':unittest.main(verbosity=2)

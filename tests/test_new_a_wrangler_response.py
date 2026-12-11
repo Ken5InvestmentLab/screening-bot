@@ -133,13 +133,89 @@ class PrivateTransport(PrivateTransportFixture):
   with patch('weak_early_beta.new_a.publisher.subprocess.run',return_value=self.fake(response([]))) as run:
    with self.assertRaises(RemoteD1Error):self.db.batch([('SELECT 1',()),('SELECT 2',())])
    run.assert_called_once();self.assertEqual(list(self.root.glob('*.sql')),[])
- def test_nonzero_and_timeout_clean_private_file_without_retry(self):
-  for outcome in [self.fake('',1),subprocess.TimeoutExpired(['SYNTHETIC'],120)]:
+ def test_select_retries_two_transient_outcomes_with_identical_private_file(self):
+  seen=[]
+  value='SYNTHETIC_PRIVATE_PARAMETER'
+  statuses=iter([self.fake('',1),self.fake(''),self.fake(response([{'returned':1}],[{'returned':2}]))])
+  def transport(args,**options):
+   seen.append((args,options,Path(args[-1]).read_bytes()))
+   return next(statuses)
+  with patch('weak_early_beta.new_a.publisher.subprocess.run',side_effect=transport), \
+       patch('weak_early_beta.new_a.publisher.time.sleep') as sleep, \
+       self.assertLogs('weak_early_beta.new_a.publisher',level='WARNING') as log:
+   rows=self.db.batch([('SELECT ? AS label',(value,)),('SELECT 2 AS label',())])
+  self.assertEqual(rows,[[{'returned':1}],[{'returned':2}]])
+  self.assertEqual(len(seen),3)
+  self.assertTrue(all(item==seen[0] for item in seen))
+  self.assertEqual(seen[0][2],f"SELECT '{value}' AS label;\nSELECT 2 AS label;".encode())
+  self.assertNotIn(value,' '.join(seen[0][0]))
+  self.assertEqual([call.args for call in sleep.call_args_list],[(1,),(2,)])
+  self.assertEqual(len(log.output),2)
+  self.assertNotIn(value,' '.join(log.output))
+  self.assertNotIn('SELECT 2',' '.join(log.output))
+  self.assertEqual(list(self.root.glob('*.sql')),[])
+
+ def test_select_exhaustion_keeps_three_attempts_and_sanitizes_timeout(self):
+  for outcome in [self.fake('',1),subprocess.TimeoutExpired(['SYNTHETIC_PRIVATE'],120,output='PRIVATE')]:
    with self.subTest(outcome=type(outcome).__name__):
     kwargs={'side_effect':outcome} if isinstance(outcome,Exception) else {'return_value':outcome}
-    with patch('weak_early_beta.new_a.publisher.subprocess.run',**kwargs) as run:
-     with self.assertRaises((RemoteD1Error,subprocess.TimeoutExpired)):self.db.query('SELECT 1')
-     run.assert_called_once();self.assertEqual(list(self.root.glob('*.sql')),[])
+    with patch('weak_early_beta.new_a.publisher.subprocess.run',**kwargs) as run, \
+         patch('weak_early_beta.new_a.publisher.time.sleep') as sleep, \
+         self.assertLogs('weak_early_beta.new_a.publisher',level='WARNING') as log:
+     with self.assertRaises((RemoteD1Error,subprocess.TimeoutExpired)) as caught:self.db.query('SELECT 1')
+    self.assertEqual(run.call_count,3)
+    self.assertEqual([call.args for call in sleep.call_args_list],[(1,),(2,)])
+    self.assertNotIn('PRIVATE',str(caught.exception)+' '.join(log.output))
+    self.assertIsNone(getattr(caught.exception,'output',None))
+    self.assertEqual(list(self.root.glob('*.sql')),[])
+
+ def test_known_codes_authorization_and_semantic_failures_do_not_retry(self):
+  for stdout,stderr,code,category in [
+      ('','[code: 7403] SYNTHETIC_PRIVATE',1,'authorization_failed'),
+      ('','[code: 9001] SYNTHETIC_PRIVATE',1,'operation_failed'),
+      ('{"error":{"text":"SYNTHETIC_PRIVATE"}}','',0,'operation_unconfirmed'),
+      ('arbitrary SYNTHETIC_PRIVATE diagnostic','',0,'response_unrecognized')]:
+   with self.subTest(category=category):
+    with patch('weak_early_beta.new_a.publisher.subprocess.run',return_value=SimpleNamespace(
+         stdout=stdout,stderr=stderr,returncode=code)) as run, \
+         patch('weak_early_beta.new_a.publisher.time.sleep') as sleep:
+     with self.assertRaisesRegex(RemoteD1Error,category) as caught:self.db.query('SELECT 1')
+    run.assert_called_once()
+    sleep.assert_not_called()
+    self.assertNotIn('SYNTHETIC_PRIVATE',str(caught.exception))
+  self.assertEqual(list(self.root.glob('*.sql')),[])
+
+ def test_mutation_transport_is_never_retried_by_select_policy(self):
+  for outcome in [self.fake('',1),self.fake(''),subprocess.TimeoutExpired(['SYNTHETIC'],120)]:
+   with self.subTest(outcome=type(outcome).__name__):
+    kwargs={'side_effect':outcome} if isinstance(outcome,Exception) else {'return_value':outcome}
+    with patch('weak_early_beta.new_a.publisher.subprocess.run',**kwargs) as run, \
+         patch('weak_early_beta.new_a.publisher.time.sleep') as sleep:
+     with self.assertRaises((RemoteD1Error,subprocess.TimeoutExpired)):self.db.query('UPDATE t SET v=?',(1,))
+    run.assert_called_once()
+    self.assertIn('--file',run.call_args.args[0])
+    sleep.assert_not_called()
+  self.assertEqual(list(self.root.glob('*.sql')),[])
+
+ def test_select_retry_budget_is_shared_by_the_adapter(self):
+  with patch('weak_early_beta.new_a.publisher.subprocess.run',return_value=self.fake('',1)) as run, \
+       patch('weak_early_beta.new_a.publisher.time.sleep') as sleep, \
+       self.assertLogs('weak_early_beta.new_a.publisher',level='WARNING') as log:
+   for index in range(7):
+    previous=run.call_count
+    with self.assertRaisesRegex(RemoteD1Error,'operation_failed'):self.db.query('SELECT ?',(index,))
+    self.assertEqual(run.call_count-previous,3 if index<6 else 1)
+  self.assertEqual(len(log.output),12)
+  self.assertEqual([call.args for call in sleep.call_args_list],[(1,),(2,)]*6)
+  self.assertEqual(list(self.root.glob('*.sql')),[])
+
+ def test_readable_but_out_of_scope_statement_is_not_retried(self):
+  with patch('weak_early_beta.new_a.publisher.subprocess.run',return_value=self.fake('',1)) as run, \
+       patch('weak_early_beta.new_a.publisher.time.sleep') as sleep:
+   with self.assertRaisesRegex(RemoteD1Error,'operation_failed'):self.db.query('SELECT 1;')
+  run.assert_called_once()
+  sleep.assert_not_called()
+
  def test_empty_batch_has_no_provider_request(self):
   with patch('weak_early_beta.new_a.publisher.subprocess.run',return_value=self.fake('[]')) as run:
    self.assertEqual(self.db.batch([]),[]);run.assert_not_called()

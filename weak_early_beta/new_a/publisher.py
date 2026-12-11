@@ -1,6 +1,7 @@
 """immutable parts→検証→READY→atomic pointer。通常Wrangler認証だけを使う。"""
-import copy,datetime,hashlib,json,os,re,sqlite3,subprocess,tempfile
+import copy,datetime,hashlib,json,logging,os,re,sqlite3,subprocess,tempfile,time
 from pathlib import Path
+from threading import Lock
 from .files import encode,read,atomic_write
 def hash_text(value):return hashlib.sha256(value.encode()).hexdigest()
 def literal(value):
@@ -163,6 +164,14 @@ def _import_statement_allowed(sql):
  unquoted=re.sub(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]",' ',sql)
  return not re.search(r"[;'\"`\[\]]|--|/\*|\bRETURNING\b",unquoted,re.I)
 
+_SELECT_TRANSPORT_FAILURES={
+ 'remote_d1_operation_failed_reconcile_before_retry',
+ 'remote_d1_response_empty_reconcile_before_retry',
+}
+_MAX_SELECT_ATTEMPTS=3
+_MAX_SELECT_RETRIES=12
+_LOGGER=logging.getLogger(__name__)
+
 _OWNER_BINDING='CLOUD_DB'
 _MEMBER_BINDING='CLOUD_MEMBER_DB'
 _MEMBER_DATABASE_ID='72edf9bf-b033-463b-a053-ff259db17cb5'
@@ -213,6 +222,8 @@ class WranglerD1:
   if binding not in (_OWNER_BINDING,_MEMBER_BINDING):raise ValueError('unsupported D1 binding')
   self.repo=Path(repo).resolve();self.directory=Path(private_directory).resolve();self.node=node;self.external=True
   self.binding=binding;self.require_primary=binding==_MEMBER_BINDING or require_primary
+  self._select_retries=0
+  self._select_retry_lock=Lock()
   if not self.directory.is_relative_to(self.repo/'.cache/weak_early_beta/new-a-private'):raise ValueError('private SQL directory required')
   self.cli=self.repo/'weak-early-beta-gate/node_modules/wrangler/bin/wrangler.js'
   if not self.cli.is_file():raise ValueError('existing Wrangler unavailable')
@@ -245,8 +256,27 @@ class WranglerD1:
     bridge=Path(__file__).with_name('wrangler-query.cjs')
     command=[self.node,str(bridge),str(self.cli),name]
     if member_arguments:command.append(self.binding)
-    result=subprocess.run(command,**options)
-    return parse_wrangler_query_results(result.stdout,len(statements),returncode=result.returncode,stderr=result.stderr,require_primary=self.require_primary)
+    # Match the original retry contract on the input SQL as well as the
+    # compiled read-only routing. Reuse the exact temporary file and command.
+    max_attempts=_MAX_SELECT_ATTEMPTS if all(is_read_only_select(sql) for sql,_ in statements) else 1
+    for attempt in range(1,max_attempts+1):
+     try:
+      result=subprocess.run(command,**options)
+      return parse_wrangler_query_results(result.stdout,len(statements),returncode=result.returncode,
+                                         stderr=result.stderr,require_primary=self.require_primary)
+     except (RemoteD1Error,subprocess.TimeoutExpired) as error:
+      timeout=isinstance(error,subprocess.TimeoutExpired)
+      if not timeout and (error.provider_codes or str(error) not in _SELECT_TRANSPORT_FAILURES):raise
+      with self._select_retry_lock:
+       retry=attempt<max_attempts and self._select_retries<_MAX_SELECT_RETRIES
+       if retry:self._select_retries+=1
+       total_retries=self._select_retries
+      if not retry:
+       if timeout:raise subprocess.TimeoutExpired('D1 read-only SELECT',options['timeout']) from None
+       raise
+      _LOGGER.warning('D1 SELECT transport retry binding=%s attempt=%d retries=%d category=%s',
+                      self.binding,attempt,total_retries,'read_timeout' if timeout else str(error))
+      time.sleep(attempt)
    # Keep the existing file-import transport, statement order, limits and timeout.
    result=subprocess.run([self.node,str(self.cli),'d1','execute',self.binding,'--remote','--file',name,'--yes','--json',*member_arguments],**options)
    return parse_wrangler_import_ack(result.stdout,len(statements),returncode=result.returncode,stderr=result.stderr)

@@ -1005,8 +1005,10 @@ _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS = frozenset({
     "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
     "scripts/windows/weak-early-beta-daily-runner.mjs",
     "scripts/windows/weak-early-beta-task-entry.mjs",
+    "tests/test_new_a_connection.py",
     "tests/test_new_a_fundamental_unpublished_origin.py",
     "tests/test_new_a_fundamentals.py",
+    "tests/test_new_a_notification_assets.py",
     "tests/test_new_a_unpublished_delivery.py",
     "tests/test_new_a_wrangler_response.py",
     "weak_early_beta/new_a/AGENTS.md",
@@ -1015,9 +1017,10 @@ _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS = frozenset({
     "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
     "weak_early_beta/new_a/fundamental_unpublished_origin.py",
     "weak_early_beta/new_a/fundamentals.py",
+    "weak_early_beta/new_a/notifications.py",
     "weak_early_beta/new_a/publisher.py",
 })
-_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 = "bb4e16b60e3356a327c515c54106052fd1cc9d67e27deb7ec25784b55a97b571"
+_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 = "fa9e9e424fbdfd176cb3bbc7ecb0d69fc8fe337dc6089b1e2494e134dcfd01a2"
 
 
 def _member_successor(repo, baseline, candidate):

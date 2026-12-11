@@ -1,7 +1,7 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `0f4669711166ee7b5a03296a8c00757ad66ca120`. Worker SHA-256:
+Premium worker from `19859f7717c15134fcb5abcb11e9d68cdf0bc290`. Worker SHA-256:
 `89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
@@ -106,3 +106,15 @@ a timezone-free raw field. A known clock cannot become date-only and a future
 or older original cannot become current. Existing whole-batch, direct URL,
 freshness, body, capital and no-send checks still apply. Normal delivery repeats
 the source-fact/original-hash checks; no model flag authorizes the exception.
+
+The December 11 shared individual-date repair first selects the exact HTTPS
+URL/title row, then strictly validates its selected link scope and unique
+publication date. Unrelated navigation is not evidence; selected duplicates,
+known-clock downgrades, injected inactive rows and changed originals still fail.
+For date-only HTML only, a genuinely linked same-origin company profile may
+prove the unchanged formal claim name through its unique company-name table
+row. The host retains and freshly revalidates the profile bytes and exact SHA.
+Aliases and cross-origin substitutions remain forbidden. The selected worker,
+guide, examples, inventory, browser adapter and saved prompt bytes are unchanged.
+This source contains the actual shared resolver change; it is not relabeled
+as an exact copy of the earlier unchanged Premium commit.

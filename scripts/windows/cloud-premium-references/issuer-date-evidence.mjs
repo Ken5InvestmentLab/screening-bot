@@ -63,6 +63,38 @@ function links(raw, base) {
   return [...raw.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)]
     .map(m => ({ url: https(new URL(m[1].replace(/&amp;/g, '&'), base).href).href, title: plain(m[2]) }));
 }
+// Select the exact intended anchor before validating a reviewed row. A page's
+// unrelated navigation is not publication evidence; selected rows remain strict.
+const publicationHtml = value => String(value).replace(/<!--[\s\S]*?-->/g, '')
+  .replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+function intendedAnchors(raw, base, expectedUrl, expectedTitle) {
+  return [...raw.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)]
+    .filter(match => {
+      if (expectedTitle !== undefined && plain(match[2]) !== norm(expectedTitle)) return false;
+      try { return new URL(match[1].replace(/&amp;/g, '&'), base).href === expectedUrl; }
+      catch { return false; }
+    });
+}
+// A linked company-profile table may establish the unchanged formal claim name.
+// No alias list, parent-company substitution or cross-origin identity is accepted.
+export function verifyIssuerProfileIdentity({ sourceBody, sourceUrl, documentUrl,
+  profileBody, profileUrl, formalName, symbolName }) {
+  const source = https(sourceUrl), profile = https(profileUrl), document = https(documentUrl);
+  check(source.origin === profile.origin && source.origin === document.origin && profileUrl !== sourceUrl,
+    'issuer profile and original must remain on the exact official source origin');
+  check(norm(symbolName) && typeof formalName === 'string'
+    && [norm(symbolName), '株式会社' + norm(symbolName), norm(symbolName) + '株式会社'].includes(norm(formalName)),
+    'issuer profile must retain the exact owned formal name without aliases');
+  check(intendedAnchors(publicationHtml(sourceBody), sourceUrl, profileUrl).length > 0,
+    'official publication page must link the exact issuer profile');
+  const rows = [...publicationHtml(profileBody).matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)]
+    .map(match => match[0]).filter(raw => [...raw.matchAll(/<th\b[^>]*>[\s\S]*?<\/th>/gi)]
+      .some(match => plain(match[0]) === '社名'));
+  check(rows.length === 1 && plain(field(rows[0], { tag: 'th' })) === '社名'
+    && plain(field(rows[0], { tag: 'td' })) === norm(formalName),
+    'exact unique official company-name table row is missing or differs');
+  return { profileUrl, formalName: norm(formalName), symbolName: norm(symbolName) };
+}
 async function freshOriginal(url, maximum, fetchImpl, cache) {
   https(url);
   if (cache.has(url)) {
@@ -92,12 +124,16 @@ export function individualIssuerPublication(body, sourceUrl, record) {
   https(sourceUrl);
   check(record && ['tr', 'li', 'article', 'a', 'dt-dd'].includes(record.tag) && record.publicationField,
     'a reviewed individual record and publication field are required');
+  https(record.listedUrl);
+  check(typeof record.title === 'string' && norm(record.title), 'an exact individual publication title is required');
   const re = record.tag === 'dt-dd' ? /<dt\b[^>]*>[\s\S]*?<\/dt>\s*<dd\b[^>]*>[\s\S]*?<\/dd>/gi
     : new RegExp(`<${record.tag}\\b[^>]*>[\\s\\S]*?<\\/${record.tag}>`, 'gi');
-  const matches = [...String(body).matchAll(re)].map(m => m[0]).filter(raw =>
-    links(record.linkField ? field(raw, record.linkField) : raw, sourceUrl)
-      .some(link => link.url === record.listedUrl && link.title === norm(record.title)));
+  const matches = [...publicationHtml(body).matchAll(re)].map(m => m[0]).filter(raw =>
+    intendedAnchors(raw, sourceUrl, record.listedUrl, record.title).length > 0);
   check(matches.length === 1, 'exact dated issuer row is missing or ambiguous');
+  const selected = record.linkField ? field(matches[0], record.linkField) : matches[0];
+  check(links(selected, sourceUrl).filter(link => link.url === record.listedUrl
+    && link.title === norm(record.title)).length === 1, 'exact individual publication anchor is missing or duplicated');
   const metadata = field(matches[0], record.publicationField), text = plain(metadata);
   const values = [...text.matchAll(/(20\d{2})[年/.-]\s*(\d{1,2})[月/.-]\s*(\d{1,2})日?/g)]
     .map(m => date(`${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`));
@@ -248,7 +284,14 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
           'date-only metadata or exact prior-day label differs');
       }
       const body = read(source.sourcePath, source.sourceSha256, 4 * 1024 * 1024).toString('utf8');
-      check(body.includes(source.issuerIdentityMarker), 'official issuer identity marker is missing');
+      if (source.issuerIdentityProfile) {
+        const profile = source.issuerIdentityProfile;
+        check(!clocked && source.issuerIdentityMarker === norm(claim.symbolName),
+          'linked profile must preserve the owned date-only issuer identity');
+        verifyIssuerProfileIdentity({ sourceBody: body, sourceUrl: source.sourceUrl, documentUrl: source.url,
+          profileBody: read(profile.sourcePath, profile.sourceSha256, 4 * 1024 * 1024).toString('utf8'),
+          profileUrl: profile.url, formalName: profile.formalName, symbolName: claim.symbolName });
+      } else check(body.includes(source.issuerIdentityMarker), 'official issuer identity marker is missing');
       if (clocked) check(https(source.issuerUrl).origin === url.origin,
         'the integrated PDF must remain on its linked official issuer origin');
       if (clocked) verifyIrpocketIssuerChain({
@@ -302,9 +345,20 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       for (const { source, alert } of originals) {
         try {
           const body = (await freshOriginal(source.sourceUrl, 4 * 1024 * 1024, fetchImpl, cache)).toString('utf8');
-          check(body.includes(source.issuerIdentityMarker), 'fresh official issuer identity differs');
           const clocked = source.format === 'irpocket-release-jst-v1';
           let chainObservation = null;
+          let profileObservation = null;
+          if (source.issuerIdentityProfile) {
+            const profile = source.issuerIdentityProfile;
+            check(!clocked && source.issuerIdentityMarker === norm(state.claims[alert.alertId].symbolName),
+              'fresh linked profile must retain the owned date-only issuer identity');
+            const original = await freshOriginal(profile.url, 4 * 1024 * 1024, fetchImpl, cache);
+            check(hash(original) === profile.sourceSha256, 'fresh official issuer profile differs from pinned original');
+            const identity = verifyIssuerProfileIdentity({ sourceBody: body, sourceUrl: source.sourceUrl,
+              documentUrl: source.url, profileBody: original.toString('utf8'), profileUrl: profile.url,
+              formalName: profile.formalName, symbolName: state.claims[alert.alertId].symbolName });
+            profileObservation = { ...identity, sourceSha256: hash(original) };
+          } else check(body.includes(source.issuerIdentityMarker), 'fresh official issuer identity differs');
           if (clocked) {
             const issuer = await freshOriginal(source.issuerUrl, 4 * 1024 * 1024, fetchImpl, cache);
             const loader = await freshOriginal(source.loaderUrl, 1024 * 1024, fetchImpl, cache);
@@ -332,6 +386,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
             ...(clocked ? { publicationAt: publication.publicationAt, sourcePublishedValue: publication.sourcePublishedValue,
               sourceTimeZone: publication.sourceTimeZone, timeZoneBasis: publication.timeZoneBasis, issuerChain: chainObservation } : {}),
             sourceHtmlSha256: hash(Buffer.from(body)), documentSha256: hash(pdf),
+            ...(profileObservation ? { issuerIdentityProfile: profileObservation } : {}),
             verificationMethod: 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH' });
         } catch (error) {
           failures.push({ alertId: alert.alertId, symbolCode: alert.symbolCode,
@@ -407,7 +462,20 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         check(disclosure.publicationSourceUrl && record, 'individual publicationSourceUrl and publicationRecord locator are required');
         const source = await retrieve(disclosure.publicationSourceUrl, 4 * 1024 * 1024);
         const issuerIdentityMarker = norm(claim.symbolName);
-        check(plain(source.raw.toString('utf8')).includes(issuerIdentityMarker), 'retrieved official source does not identify the owned issuer');
+        let issuerIdentityProfile = null;
+        if (disclosure.issuerIdentityProfile) {
+          const locator = disclosure.issuerIdentityProfile;
+          check(!clocked, 'linked issuer profiles are only supported for individually dated HTML records');
+          check(https(locator.url).origin === https(disclosure.publicationSourceUrl).origin
+            && https(url).origin === https(disclosure.publicationSourceUrl).origin,
+            'issuer profile and original must remain on the exact official source origin');
+          const original = await retrieve(locator.url, 4 * 1024 * 1024);
+          verifyIssuerProfileIdentity({ sourceBody: source.raw.toString('utf8'), sourceUrl: disclosure.publicationSourceUrl,
+            documentUrl: url, profileBody: original.raw.toString('utf8'), profileUrl: locator.url,
+            formalName: locator.formalName, symbolName: claim.symbolName });
+          issuerIdentityProfile = { url: locator.url, formalName: norm(locator.formalName),
+            sourcePath: original.path, sourceSha256: original.sha256 };
+        } else check(plain(source.raw.toString('utf8')).includes(issuerIdentityMarker), 'retrieved official source does not identify the owned issuer');
         const original = await retrieve(url, 16 * 1024 * 1024);
         check(original.raw.subarray(0, 5).toString() === '%PDF-' && hex(disclosure.contentSha256)
           && original.sha256 === disclosure.contentSha256, 'retrieved PDF differs from the individually read original hash');
@@ -419,6 +487,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
           readComplete: true, pagesRead: disclosure.reviewedPageCount, totalPages: disclosure.reviewedPageCount,
           verificationMethod: 'HOST_INDEPENDENT_ISSUER_ROW_AND_ORIGINAL_HASH',
           contentReviewBasis: 'RETAINED_REPORT_CONTENT_REVIEW_WITH_MATCHED_ORIGINAL_HASH' };
+        if (issuerIdentityProfile) entry.issuerIdentityProfile = issuerIdentityProfile;
         if (clocked) {
           const issuerUrls = [...new Set([disclosure.publicationIssuerUrl || report.sourceChecks?.find(item => item.role === 'official_ir' && item.checked === true)?.url].filter(Boolean))];
           check(issuerUrls.length === 1, 'the owned official issuer publication page is required');

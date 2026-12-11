@@ -590,7 +590,8 @@ class BatchedDiscord(unittest.TestCase):
             if len(heading + " ・ ".join(trial)) > 4096:
                 break
             lines = trial
-        self.events(len(lines))
+        monitor_count = len(lines) + 20  # Force the long-list fallback with the leading asset block.
+        self.events(monitor_count)
         candidates = tuple(str(1000 + i) for i in range(170))
         self.prepare_next_session(symbols=candidates, previous="2026-05-29")
         for i in range(47):
@@ -621,7 +622,7 @@ class BatchedDiscord(unittest.TestCase):
         self.assertTrue(all(len(field["value"]) <= 1024 for field in embed["fields"]))
         self.assertEqual(list(files), ["files[0]"])
         rows = list(csv.reader(io.StringIO(files["files[0]"][1].decode("utf-8-sig"))))[1:]
-        self.assertEqual(len(rows), len(lines) + len(candidates) + 47)
+        self.assertEqual(len(rows), monitor_count + len(candidates) + 47)
         self.assertTrue(any(row[:3] == ["終了後に確認した始値", self.day, "5000"] for row in rows))
 
     def test_closing_outcome_alone_can_send_and_preserves_exact_reconciliation(self):

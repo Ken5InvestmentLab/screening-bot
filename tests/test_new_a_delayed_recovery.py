@@ -136,10 +136,31 @@ class DelayedRecoveryTests(unittest.TestCase):
  def test_original_retained_packets_are_not_mutated_by_runtime_replay(self):
   _,_,reference=self.running();context=d.runtime_context(self.repo,reference);clone=Path(context['replay_directory']);self.assertNotEqual(clone,self.archive);self.assertEqual(file_sha(clone/'manifest.json'),file_sha(self.archive/'manifest.json'));(clone/'manifest.json').write_text('SYNTHETIC REPLAY STATUS');self.assertEqual(d.verify_retained(self.repo,self.plan['source']),self.archive)
  def test_late_notifications_use_same_outbox_and_never_send_twice(self):
-  from weak_early_beta.new_a.notifications import JST,notify_day
-  root,snapshot,publication=self.snapshot();calls=[]
-  def send(payload):calls.append(payload);return dict(confirmed=True,message_id='SYNTHETIC-'+str(len(calls)))
-  sent=notify_day(root,date=d.TARGET,dry_run=False,report_url='https://synthetic.invalid/',transport=send);self.assertEqual(sent['external_sends'],1);self.assertEqual(len(calls),1);self.assertTrue(all(c['observation_kind']==d.KIND and c['observed_at']==self.time.isoformat() for c in calls));self.assertEqual(calls[0]['payload']['embeds'][0]['fields'][1]['value'],self.time.astimezone(JST).strftime('%Y-%m-%d %H:%M:%S'));notify_day(root,date=d.TARGET,dry_run=False,report_url='https://synthetic.invalid/',transport=send);self.assertEqual(len(calls),1)
+     from weak_early_beta.new_a.notifications import JST, notify_day
+
+     root, _, _ = self.snapshot()
+     calls = []
+
+     def send(payload):
+         calls.append(payload)
+         return dict(confirmed=True, message_id='SYNTHETIC-' + str(len(calls)))
+
+     sent = notify_day(root, date=d.TARGET, dry_run=False, report_url='https://synthetic.invalid/', transport=send)
+     self.assertEqual(sent['external_sends'], 1)
+     self.assertEqual(len(calls), 1)
+     self.assertEqual(calls[0]['observation_kind'], d.KIND)
+     self.assertEqual(calls[0]['signal_date'], d.TARGET)
+     self.assertEqual(calls[0]['observed_at'], self.time.isoformat())
+     embed = calls[0]['payload']['embeds'][0]
+     self.assertEqual(embed['title'], f'天底極致 Cloud 2.0｜{d.TARGET}（遅延実行）')
+     self.assertFalse({'検出日', '新規検出'} & {field['name'] for field in embed['fields']})
+     observed = [field['value'] for field in embed['fields'] if field['name'] == '実際の観測日時（日本時間）']
+     self.assertEqual(observed, [self.time.astimezone(JST).strftime('%Y-%m-%d %H:%M:%S')])
+     self.assertNotEqual(observed[0].split()[0], d.TARGET)
+
+     repeated = notify_day(root, date=d.TARGET, dry_run=False, report_url='https://synthetic.invalid/', transport=send)
+     self.assertEqual(repeated['external_sends'], 0)
+     self.assertEqual(len(calls), 1)
  def test_late_uncertain_delivery_is_never_reset_or_resent(self):
   from weak_early_beta.new_a.notifications import notify_day
   root,snapshot,publication=self.snapshot();calls=[]

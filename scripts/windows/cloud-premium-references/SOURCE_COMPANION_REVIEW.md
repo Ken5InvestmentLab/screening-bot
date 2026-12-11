@@ -118,3 +118,7 @@ Aliases and cross-origin substitutions remain forbidden. The selected worker,
 guide, examples, inventory, browser adapter and saved prompt bytes are unchanged.
 This source contains the actual shared resolver change; it is not relabeled
 as an exact copy of the earlier unchanged Premium commit.
+
+<!-- issuer-profile-locator -->
+個別の掲載行に正式社名がなく、同じ公式サイトの会社概要で社名を確認する場合だけ、disclosureへ `"issuerIdentityProfile":{"url":"https://issuer.example/company/summary/","formalName":"株式会社検証会社"}` を指定します。例は架空です。実際の掲載ページからリンクされた同一originの会社概要と、claimの正式社名に一意に一致する社名欄を確認してください。hostが掲載ページ・会社概要・原本を取得して照合します。別名、推測したURL、モデル自身のpass宣言ではこの証拠を代用できません。元のcutoff、date-only精度、資料hash、確認した頁数を保持します。
+<!-- /issuer-profile-locator -->

@@ -17,7 +17,7 @@ const REFERENCE_FILES = {
   'PREMIUM_CLOUD_WORKER.mjs': '89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1',
   'issuer-date-evidence.mjs': '0f256b1142e36ff91051f6f5b2ed4a4537f49582a69514744af47aac285e9619',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': '8ade3d125aff7234266230e67f4285265ca61bde732ffdd08f63b02684d45a28',
+  'SOURCE_COMPANION_REVIEW.md': '297c33a750ecf078aad3d00e51dc1c3d26f7759eaa8edc7edf7cdcc3175e772c',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -310,6 +310,9 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     issuerDates?.assertUnchanged();
   };
   const references = checkedReferences();
+  const companion = fs.readFileSync(references.find(file => file.endsWith('SOURCE_COMPANION_REVIEW.md')), 'utf8');
+  const profileInstructions = [...companion.matchAll(/<!-- issuer-profile-locator -->\s*([\s\S]*?)\s*<!-- \/issuer-profile-locator -->/g)];
+  if (profileInstructions.length !== 1) throw new Error('Reviewed issuer profile instructions are missing or ambiguous');
   const { resolveIssuerDateEvidence } = await import(pathToFileURL(references.find(file => file.endsWith('issuer-date-evidence.mjs'))).href);
   const reviewedUntimed = readJson(references.find(file => file.endsWith('verified-untimed-disclosures.json')));
   const normalizeLabel = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -338,6 +341,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     throw new Error('Configured Premium runtime cannot read/write its workspace; retain the claim without research');
   }
   const prompt = [
+    profileInstructions[0][1],
     'Cloud 2.0が既に取得した不変claimだけを使用します。claimの読み取り元: ' + claimPath,
     '11/2版Premiumを基礎に修正済みの現行Premiumと完全照合した保存済みタスク、手順書、見本、品質チェックの次の固定資料を最初に読んでください:\n' + references.join('\n'),
     '照合、調査、初稿、指名された修正、全件再検証の手順と品質を適用してください。Cloudが所有権、時刻、HTML保存を管理します。Premium資料で言及される収集、スケジュール、GAS、Discord、実送信、状態変更、fail処理、Git操作は実行しないでください。例示用の銘柄、リンク、JSON識別子は実データとして使わないでください。',

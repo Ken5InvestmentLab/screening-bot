@@ -12,6 +12,8 @@ from urllib.error import URLError
 
 import pandas as pd
 
+from tests.test_new_a_fundamental_publication_origin import DispatchTests, OriginFixture
+
 from weak_early_beta import corporate_actions as ca, jpx_reports, model
 from weak_early_beta.acquisition import AcquisitionArchive, RetainedResponseError
 from weak_early_beta.new_a import source

@@ -236,6 +236,10 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
       assert.match(options.input, /PREMIUM_PM_SAVED_PROMPT.txt/);
       assert.match(options.input, /現行Premiumと完全照合/);
       assert.match(options.input, /COPY_MANIFEST.json/);
+      assert.equal(options.input.split('issuerIdentityProfile').length - 1, 1);
+      assert.match(options.input, /"url":"https:\/\/issuer\.example\/company\/summary\/","formalName":"株式会社検証会社"/);
+      assert.match(options.input, /同一origin.*claimの正式社名/);
+      assert.match(options.input, /hostが掲載ページ・会社概要・原本を取得して照合/);
       assert.match(options.input, /調査不足と会社固有の希薄化リスクを混同しません/);
       assert.match(options.input, /未確認だけを理由に混在\/要確認へ分類しません/);
       assert.match(options.input, /発行額、簿価、未転換元本、潜在株式数を区別/);

@@ -124,6 +124,9 @@ def validate_origin(repo, runtime, ctx, origin_path, origin_sha256):
     pins = dict(ctx["evidence_files"])
     value = _pin(path, pins)
     day, claim, snapshot = ctx["day"], ctx["claim"], ctx["snapshot"]
+    from .fundamental_publication_origin import SCHEMA as DATA_HELD_ORIGIN, validate_failed_publication
+    if value.get("schema") == DATA_HELD_ORIGIN:
+        return validate_failed_publication(repo, runtime, ctx, path, value, pins)
     from .fundamental_mixed_origin import MIXED, WAITING, validate_mixed, validate_waiting
     if value.get("schema") == MIXED:
         return validate_mixed(repo, runtime, ctx, path, value, pins)

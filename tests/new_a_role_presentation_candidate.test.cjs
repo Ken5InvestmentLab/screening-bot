@@ -39,8 +39,10 @@ test('partial dashboard keeps entry candidates and all other movements in the sa
 test('saved dashboard references merge candidate and other cards without dropping details or label groups',()=>{
  const card=(kind,symbol,label)=>({localName:'article',dataset:{referenceKind:kind,referenceSymbol:symbol},
   querySelectorAll:selector=>selector==='.cloud-transition'?[{textContent:label}]:[],
-  querySelector(selector){return selector===':scope > [data-entry-plan]'?this.note??null:null;},
-  insertBefore(note,next){a.equal(next,null);this.note=note;}});
+  querySelector(selector){return selector===':scope > [data-entry-plan]'?this.note??null
+    :selector===':scope > .cloud-entry-state'?this.planState??null:null;},
+  insertBefore(note,next){if(note.localName==='div'){a.equal(next,this.note);this.planState=note;}
+    else{a.equal(next,null);this.note=note;}}});
  const candidate=card('ENTRY_CANDIDATE','9000','仮想保有開始候補');
  const watch=card('OTHER','1000','監視開始'),ended=card('HOLD_ENDED','8000','仮想保有終了');
  const first={children:[candidate],replaceChildren(...nodes){this.children=nodes;}};
@@ -49,7 +51,8 @@ test('saved dashboard references merge candidate and other cards without droppin
  const button={textContent:'候補を先に'};
  const group={querySelectorAll:selector=>selector==='[data-reference-cards]'?[first,extra]
    :selector==='.cloud-other-events'?[wrapper]:[],
-  querySelector:selector=>selector===':scope > h3'?heading:button};
+  querySelector:selector=>selector===':scope > h3'?heading:selector===':scope > [data-common-entry-rules]'?null:button,
+  insertAdjacentHTML(position,markup){a.equal(position,'afterbegin');this.commonRules=markup;}};
  const fragment={querySelectorAll:selector=>selector==='.cloud-stock-grid > article'?[candidate,watch,ended]
    :selector==='.cloud-reference-events'?[group]:[]};
  const source=fs.readFileSync(path.join(src,'member-loader.js'),'utf8');
@@ -57,9 +60,10 @@ test('saved dashboard references merge candidate and other cards without droppin
  const end=source.indexOf('  async function analyticsOverview(',start);
  a.ok(start>0&&end>start);
  const normalize=vm.runInNewContext('('+source.slice(start,end).trim()+')',
-  {g:{NewAMemberPresentation:ui},document:{
-   createElement(tag){a.ok(['p','strong','br'].includes(tag),'Do not reconstruct an existing stock card');
-    return {localName:tag,dataset:{},replaceChildren(...nodes){this.children=nodes;}};},
+  {g:{NewAMemberPresentation:ui},selected:'return_priority',document:{
+   createElement(tag){a.ok(['p','div'].includes(tag),'Do not reconstruct an existing stock card');
+    return {localName:tag,dataset:{},classList:{add(){}},replaceChildren(...nodes){this.children=nodes;},
+      append(...nodes){this.children=[...(this.children??[]),...nodes];}};},
    createTextNode(text){return {textContent:text};},
   }});
  normalize(fragment);
@@ -69,6 +73,9 @@ test('saved dashboard references merge candidate and other cards without droppin
  a.equal(heading.textContent,'銘柄一覧');a.equal(button.textContent,'ラベル順');
  a.equal(candidate.note.dataset.entryPlan,'UNCONFIRMED');
  a.match(candidate.note.children[0].textContent,/未確認/);
+ a.equal(candidate.planState.children[0],candidate.note);
+ a.equal((group.commonRules.match(/data-common-entry-rules/g)||[]).length,1);
+ a.match(group.commonRules,/100株・1注文50万円/);
  a.equal(watch.note,undefined);a.equal(ended.note,undefined);
 });
 test('shared dashboard follows the prior owner heading, daily cards, holdings, watch and history order',()=>{

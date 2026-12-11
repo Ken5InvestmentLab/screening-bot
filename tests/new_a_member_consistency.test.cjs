@@ -138,16 +138,30 @@ test('candidate messages distinguish prospective rejection from conditional plan
   const message = presenter.module.exports.entryPlanMessage;
   for (const [status, reason] of [['CAPACITY','保有枠'],['CASH_INSUFFICIENT','資金'],
     ['DUPLICATE_HELD','同じ銘柄'],['PRICE_CAP','株価の上限'],['VERIFIED_RESTRICTED','整理銘柄']]) {
-    assert.equal(message(status).title, '仮想保有は見送り予定');
+    assert.equal(message(status).title, '見送り予定');
     assert.ok(message(status).reason.includes(reason));
   }
-  assert.match(message('PLANNED_CONDITIONAL').title, /条件つき/);
-  assert.match(message('PLANNED_CONDITIONAL').reason, /残資金.*他の候補.*見送ります/);
-  assert.match(message('DAILY_CAP_STANDBY').reason, /先順位.*開始対象になることがあります/);
+  assert.equal(message('PLANNED_CONDITIONAL').title, '開始予定');
+  assert.equal(message('PLANNED_CONDITIONAL').reason, '');
+  assert.equal(message('DAILY_CAP_STANDBY').title, '補欠候補');
+  assert.equal(message('DAILY_CAP_STANDBY').reason, '先順位の判定次第');
   for (const status of ['UNCONFIRMED','HALTED_UNRESOLVED','SIGNAL_PRICE_UNVERIFIED','unknown']) {
     assert.match(message(status).title, /未確認/);
     assert.doesNotMatch(message(status).title, /見送り予定/);
   }
+});
+test('one public entry-rule block explains the selected level without account amounts or stock data', () => {
+  const rules = presenter.module.exports.entryRulesMarkup;
+  for (const [preset,label,cap] of [['defensive','守り','1日最大3銘柄'],['medium','中間','1日の開始件数に上限なし'],
+                                  ['return_priority','利益優先','1日最大3銘柄']]) {
+    const markup = rules(preset);
+    assert.equal((markup.match(/data-common-entry-rules/g) || []).length, 1);
+    for (const text of [label,cap,'次の営業日の始値','100株・1注文50万円','残資金・保有枠',
+                       '有効な日足・正の出来高・値幅','監視開始が早い順','他の候補の成立状況']) assert.ok(markup.includes(text), text);
+    assert.doesNotMatch(markup, /details|summary|hidden|data-symbol|cash_yen|現在の現金|[0-9]{4}-[0-9]{2}-[0-9]{2}/);
+    assert.doesNotMatch(markup, /見送られた場合に開始対象|繰り上げ|自動.*代入/);
+  }
+  assert.throws(() => rules('unknown'), /preset_unavailable/);
 });
 const {
   fundamentalItem, fundamentalMarkup, fundamentalSelector, referencePayload, referenceHistory,

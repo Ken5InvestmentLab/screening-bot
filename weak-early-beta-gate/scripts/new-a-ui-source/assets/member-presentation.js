@@ -296,18 +296,26 @@ const movementTone = {
 };
 function entryPlanMessage(status) {
   if (status === 'PLANNED_CONDITIONAL') return {
-    title: '開始予定（始値などの条件つき）',
-    reason: '始値・出来高などの条件と残資金で確定します。他の候補の成立状況によっては見送ります。',
+    title: '開始予定', reason: '',
   };
   if (status === 'DAILY_CAP_STANDBY') return {
-    title: '仮想保有は見送り予定（補欠候補）',
-    reason: '1日の開始上限に達する見込みのため。先順位の候補が見送られた場合は、開始対象になることがあります。',
+    title: '補欠候補', reason: '先順位の判定次第',
   };
-  const reasons = { CAPACITY: '保有枠に空きがないため', CASH_INSUFFICIENT: '資金が不足しているため',
-    DUPLICATE_HELD: '同じ銘柄をすでに仮想保有しているため', PRICE_CAP: '株価の上限を超えているため',
-    VERIFIED_RESTRICTED: '整理銘柄・上場廃止の対象になっているため' };
-  if (Object.hasOwn(reasons, status)) return { title: '仮想保有は見送り予定', reason: '理由：' + reasons[status] };
-  return { title: '仮想保有の予定は未確認', reason: '判定に必要なデータを確認できていません。' };
+  const reasons = { CAPACITY: '保有枠不足', CASH_INSUFFICIENT: '資金不足',
+    DUPLICATE_HELD: '同じ銘柄を仮想保有中', PRICE_CAP: '株価の上限超過',
+    VERIFIED_RESTRICTED: '整理銘柄・上場廃止の対象' };
+  if (Object.hasOwn(reasons, status)) return { title: '見送り予定', reason: reasons[status] };
+  return { title: '開始予定未確認', reason: '判定データ未確認' };
+}
+function entryRulesMarkup(selected = 'return_priority') {
+  if (!Object.hasOwn(names, selected)) throw Error('preset_unavailable');
+  const cap = selected === 'medium' ? '1日の開始件数に上限なし' : '1日最大3銘柄';
+  return '<div class="cloud-entry-rules" data-common-entry-rules><p class="cloud-entry-rules-heading">'
+    + '<strong>仮想保有の開始条件</strong><span>' + names[selected] + ' · ' + cap + '</span></p>'
+    + '<ul><li>次の営業日の始値で判定</li><li>100株・1注文50万円まで</li>'
+    + '<li>残資金・保有枠の範囲内／同じ銘柄の重複なし</li>'
+    + '<li>有効な日足・正の出来高・値幅を確認</li><li>監視開始が早い順（同日は優先度・コード順）</li></ul>'
+    + '<p class="note">始値・出来高などの条件と残資金、他の候補の成立状況で予定が確定します。</p></div>';
 }
 function movementBadge(state) {
   return '<span class="cloud-transition cloud-transition--' + (state === 'ENTRY_CANDIDATE' ? 'entry-candidate' : movementTone[state]) + '">'
@@ -383,7 +391,7 @@ function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, r
   return premiumHeading('home',asOf,selected)
     + '<section class="panel" id="new-a-current" aria-labelledby="member-activity-heading"><div class="cloud-section-head">'
     + '<h2 id="member-activity-heading">対象日の動き</h2></div>'
-    + movementSummary(dashboard.today) + movementCards(dashboard.today) + '</section>'
+    + movementSummary(dashboard.today) + entryRulesMarkup(selected) + movementCards(dashboard.today) + '</section>'
     + '<section class="panel" aria-labelledby="member-holdings-heading"><div class="cloud-section-head">'
     + '<h2 id="member-holdings-heading">現在の仮想保有</h2><span class="badge">' + holdings + '</span></div></section>'
     + '<section class="panel" aria-labelledby="member-watching-heading"><div class="cloud-section-head">'
@@ -391,14 +399,15 @@ function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, r
     + currentWatch(dashboard.watching) + '</section>'
     + historyPanel(rows, historyPage, referenceHistoryRows, selected, deferHistory);
 }
-function lockedStockPanels() {
+function lockedStockPanels(selected) {
   const sections = [
     ['activity', '対象日の動き'], ['holdings', '現在の仮想保有'], ['watching', '現在の監視'],
   ];
   return sections.map(([key, label]) => {
     const id = 'member-locked-' + key;
     return '<section class="panel" aria-labelledby="' + id + '"><div class="cloud-section-head"><h2 id="' + id
-      + '">' + label + '</h2></div><details class="member-locked-row"><summary aria-label="' + label
+      + '">' + label + '</h2></div>' + (key === 'activity' ? entryRulesMarkup(selected) : '')
+      + '<details class="member-locked-row"><summary aria-label="' + label
       + 'の詳細を見る"><span class="member-locked-message">銘柄・詳細はPremium限定</span>'
       + '<span class="member-locked-action">詳細を見る</span></summary><div class="member-locked-upgrade">'
       + purchase + '</div></details></section>';
@@ -409,7 +418,7 @@ function freeHistoryRows(rows) {
   return closed.length ? history(closed) : '<p class="note">このページに仮想保有終了銘柄はありません。</p>';
 }
 function freeHome(rows = null, asOf = null, selected = 'return_priority') {
-  return (asOf ? premiumHeading('home',asOf,selected) : heading('home')) + lockedStockPanels()
+  return (asOf ? premiumHeading('home',asOf,selected) : heading('home')) + lockedStockPanels(selected)
     + historyPanel(rows ?? [],null,null,selected,true);
 }
 function view({mode,access,asOf,presets,selected,rows,chartRows,personal,dashboard,historyPage,reference,referenceHistoryRows,deferHistory}){
@@ -427,6 +436,6 @@ function view({mode,access,asOf,presets,selected,rows,chartRows,personal,dashboa
 }
 g.NewAMemberPresentation={metrics,chart,history,view,lockedPage,freeHome,freeHistoryRows,operatingLevel,wholeYen,referencePayload,referenceHistory,
   referenceHistoryIndex,matchingHistory,settledHistoryRows,settledHistoryPage,holdingProfitTotal,referenceHistoryTable,historyContent,sortReferenceCards,
-  fundamentalItem,fundamentalSelector,fundamentalMarkup,entryPlanMessage};
+  fundamentalItem,fundamentalSelector,fundamentalMarkup,entryPlanMessage,entryRulesMarkup};
 if(typeof module!=='undefined')module.exports=g.NewAMemberPresentation;
 })(globalThis);

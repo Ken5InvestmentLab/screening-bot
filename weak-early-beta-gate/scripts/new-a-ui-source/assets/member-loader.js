@@ -318,9 +318,10 @@
         continue;
       }
       if (card.dataset.referenceKind === 'ENTRY_CANDIDATE') {
-        const label = card.querySelector(':scope > .badge');
+        let state = card.querySelector(':scope > .cloud-entry-state');
+        const label = card.querySelector(':scope > .badge') || state?.querySelector('.badge');
         if (label) label.classList.add('cloud-transition', 'cloud-transition--entry-candidate');
-        let note = card.querySelector(':scope > [data-entry-plan]');
+        let note = card.querySelector(':scope > [data-entry-plan]') || state?.querySelector('[data-entry-plan]');
         if (!note) {
           note = document.createElement('p');
           note.className = 'note';
@@ -328,9 +329,18 @@
           card.insertBefore(note, card.querySelector(':scope > .cloud-stock-detail'));
         }
         const message = g.NewAMemberPresentation.entryPlanMessage(note.dataset.entryPlan);
-        const title = document.createElement('strong');
-        title.textContent = message.title;
-        note.replaceChildren(title, document.createElement('br'), document.createTextNode(message.reason));
+        note.classList.add('cloud-entry-plan');
+        note.replaceChildren(document.createTextNode(message.title + (message.reason ? '：' + message.reason : '')));
+        if (!state) {
+          state = document.createElement('div');
+          state.className = 'cloud-entry-state';
+          card.insertBefore(state, label || note);
+        }
+        if (label) state.append(label);
+        state.append(note);
+        for (const common of card.querySelectorAll(':scope > p.note')) {
+          if (common !== note && common.textContent.trim().startsWith('開始条件：')) common.remove();
+        }
       }
       if (card.dataset.referenceKind === 'OTHER') {
         const labels = Array.from(card.querySelectorAll('.cloud-transition')).map(label => label.textContent.trim());
@@ -361,6 +371,8 @@
       for (const other of group.querySelectorAll('.cloud-other-events')) other.remove();
       const heading = group.querySelector(':scope > h3');
       if (heading) heading.textContent = '銘柄一覧';
+      group.querySelector(':scope > [data-common-entry-rules]')?.remove();
+      group.insertAdjacentHTML('afterbegin', g.NewAMemberPresentation.entryRulesMarkup(selected));
       const labelOrder = group.querySelector('[data-reference-sort="kind"]');
       if (labelOrder) labelOrder.textContent = 'ラベル順';
     }

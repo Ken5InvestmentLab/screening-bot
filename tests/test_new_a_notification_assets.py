@@ -58,7 +58,44 @@ class NotificationAssets(unittest.TestCase):
             first = notifications._batch(snapshot, [("s" * 64, summary, "PENDING")], "https://example.invalid/")
             second = notifications._batch(snapshot, [("s" * 64, summary, "PENDING")], "https://example.invalid/")
         self.assertEqual(first, second)
-        self.assertEqual(first["payload"]["embeds"][0]["fields"][-1], notifications._asset_field(assets()))
+        embed = first["payload"]["embeds"][0]
+        self.assertEqual(embed["description"], "**合計資産**\n" + notifications._asset_field(assets())["value"])
+        self.assertNotIn("合計資産", [field["name"] for field in embed["fields"]])
+
+    def test_discord_render_order_is_assets_stocks_then_one_final_conditions_block(self):
+        snapshot = {**SNAPSHOT, "source_sha256": "c" * 64}
+        symbols = ["1873", "2121", "4828", "5031", "7520", "7613"]
+        names = {symbol: "確認済み" + symbol for symbol in symbols}
+        rows = [(symbol, {"symbol": symbol, "signal_date": DAY}, "PENDING") for symbol in symbols]
+        entries = {"session": "2026-06-02", "symbols": ["2345"], "snapshot_sha256": SNAPSHOT["payload_sha256"],
+                   "fixed_zero_cost": True,
+                   "shared_order": {"base_shares": 100, "per_order_cap_yen": 500000,
+                                    "max_positions": 10, "profit_daily_fill_cap": 3},
+                   "entry_plan": {"rows": [{"symbol": "2345", "status": "PLANNED_CONDITIONAL", "max_opening_yen": 4542.99}]}}
+        openings = {"rows": [["9876", 1250]], "snapshot_sha256": SNAPSHOT["payload_sha256"]}
+        summary = {"kind": notifications.SUMMARY, "event_id": "s" * 64, "signal_date": DAY,
+                   "portfolio_assets": assets(), "next_session_entries": entries, "closing_openings": openings}
+        rows.append(("s" * 64, summary, "PENDING"))
+        batch = notifications._batch(snapshot, rows, "https://example.invalid/", names)
+        payload = batch["payload"]
+        embed = payload["embeds"][0]
+        self.assertTrue(embed["description"].startswith("**合計資産**\n**2,050,000円**"))
+        self.assertIn("\n\n🔎 **監視開始**\n", embed["description"])
+        self.assertNotIn("監視開始（", embed["description"])
+        for symbol in symbols:
+            self.assertIn("[" + symbol + " " + names[symbol] + "](https://jp.tradingview.com/chart/", embed["description"])
+        fields = embed["fields"]
+        self.assertEqual([field["name"] for field in fields],
+                         ["🟦 仮想保有開始候補｜2026-06-02", "本日の始値（取引終了後に確認）", "開始条件"])
+        self.assertIn("始値4,542.99円以下", fields[0]["value"])
+        self.assertNotIn("開始条件", fields[0]["value"])
+        self.assertIn("100株・1注文50万円まで", fields[-1]["value"])
+        self.assertIn("利益優先：優先順で1日最大3件", fields[-1]["value"])
+        self.assertEqual(payload["allowed_mentions"], {"parse": []})
+        self.assertEqual(payload["content"], "")
+        self.assertEqual(batch["signal_notifications"], 6)
+        self.assertEqual(batch["completion_notifications"], 1)
+        self.assertTrue(all(len(field["value"]) <= 1024 for field in fields))
 
     def test_zero_result_does_not_compute_assets_or_create_a_notice(self):
         with patch.object(notifications, "_verified_entry_plan", side_effect=AssertionError("zero stays silent")):
@@ -189,9 +226,10 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         with patch.object(notifications, "_verified_entry_plan", side_effect=AssertionError("staged assets are immutable")):
             self.assertEqual(fixture.call()["external_sends"], 1)
             self.assertEqual(fixture.call(dry_run=True)["pending_discord_messages"], 0)
-        fields = fixture.posts[0][0]["embeds"][0]["fields"]
-        self.assertEqual(sum(field["name"] == "合計資産" for field in fields), 1)
-        self.assertIn("**2,050,000円**", next(field["value"] for field in fields if field["name"] == "合計資産"))
+        embed = fixture.posts[0][0]["embeds"][0]
+        self.assertEqual(embed["description"].count("**合計資産**"), 1)
+        self.assertTrue(embed["description"].startswith("**合計資産**\n**2,050,000円**"))
+        self.assertNotIn("合計資産", [field["name"] for field in embed["fields"]])
 
     def test_opening_only_summary_at_calendar_end_still_includes_assets(self):
         from datetime import date
@@ -207,8 +245,9 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         producer.assert_called_once_with(fixture.root, fixture.snapshot, "")
         with patch.object(notifications, "_verified_entry_plan", side_effect=AssertionError("staged opening stays fixed")):
             self.assertEqual(fixture.call()["external_sends"], 1)
-        fields = fixture.posts[0][0]["embeds"][0]["fields"]
-        self.assertEqual(sum(field["name"] == "合計資産" for field in fields), 1)
+        embed = fixture.posts[0][0]["embeds"][0]
+        fields = embed["fields"]
+        self.assertEqual(embed["description"].count("**合計資産**"), 1)
         self.assertIn("本日の始値（取引終了後に確認）", [field["name"] for field in fields])
 
 

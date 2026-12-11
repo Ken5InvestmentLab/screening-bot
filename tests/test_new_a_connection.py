@@ -222,7 +222,8 @@ class BatchedDiscord(unittest.TestCase):
         self.assertIn("[0000 監視の会社](https://jp.tradingview.com/chart/",embed["description"])
         self.assertIn('🔎 **監視開始', embed['description'])
         self.assertNotIn('未約定', embed['description'])
-        self.assertIn("[2345 候補の会社](https://jp.tradingview.com/chart/",embed["fields"][-1]["value"])
+        entry = next(field for field in embed["fields"] if field["name"].startswith("🟦 仮想保有開始候補"))
+        self.assertIn("[2345 候補の会社](https://jp.tradingview.com/chart/",entry["value"])
         self.assertIn('[5000 決済の会社](https://jp.tradingview.com/chart/?symbol=TSE%3A5000)　1,234.5円',
                       '\n'.join(field['value'] for field in embed['fields']))
         self.assertNotIn("footer",embed)
@@ -264,8 +265,11 @@ class BatchedDiscord(unittest.TestCase):
         self.assertEqual(embed["url"], self.report + "weak_early_beta_latest.html")
         for event in self.snapshot["events"]:
             self.assertIn(f"[{event['symbol']}](https://jp.tradingview.com/chart/", embed["description"])
-        self.assertEqual([field["value"] for field in embed["fields"]][0], self.day)
-        self.assertEqual([field["value"] for field in embed["fields"]][1][0], "8")
+        self.assertIn(self.day, embed["title"])
+        self.assertIn("🔎 **監視開始**\n", embed["description"])
+        self.assertNotIn("監視開始（", embed["description"])
+        self.assertNotIn("検出日", [field["name"] for field in embed["fields"]])
+        self.assertNotIn("新規検出", [field["name"] for field in embed["fields"]])
         self.assertNotIn("判定保留", [field["name"] for field in embed["fields"]])
         self.assertNotIn("新A", embed["title"])
         self.assertNotIn("footer", embed)
@@ -333,16 +337,18 @@ class BatchedDiscord(unittest.TestCase):
         calendar.assert_called_once()
         embed = self.posts[0][0]["embeds"][0]
         self.assertIn("[1111]", embed["description"])
-        next_open = embed["fields"][-1]
+        next_open = next(field for field in embed["fields"] if field["name"].startswith("🟦 仮想保有開始候補"))
         self.assertEqual(next_open["name"], "🟦 仮想保有開始候補｜2026-06-03")
         self.assertIn("[2345](https://jp.tradingview.com/chart/", next_open["value"])
         self.assertIn("[417A](https://jp.tradingview.com/chart/", next_open["value"])
-        self.assertIn("100株・1注文50万円まで（始値5,000円以下）", next_open["value"])
-        self.assertIn("残資金内・保有枠（最大10銘柄）以内", next_open["value"])
-        self.assertNotIn("手数料込み", next_open["value"])
-        self.assertIn("同じ銘柄の重複なし", next_open["value"])
-        self.assertIn("正の出来高・高値と安値の差", next_open["value"])
-        self.assertIn("利益優先：優先順で1日最大3件", next_open["value"])
+        conditions = embed["fields"][-1]
+        self.assertEqual(conditions["name"], "開始条件")
+        self.assertIn("100株・1注文50万円まで（始値5,000円以下）", conditions["value"])
+        self.assertIn("残資金内・保有枠（最大10銘柄）以内", conditions["value"])
+        self.assertNotIn("手数料込み", conditions["value"])
+        self.assertIn("同じ銘柄の重複なし", conditions["value"])
+        self.assertIn("正の出来高・高値と安値の差", conditions["value"])
+        self.assertIn("利益優先：優先順で1日最大3件", conditions["value"])
         self.assertEqual(self.call()["external_sends"], 0)
         self.assertEqual(self.post.call_count, 1)
         self.assertEqual({(status, json.loads(raw)["message_id"]) for _, status, raw in self.receipts()},
@@ -370,11 +376,13 @@ class BatchedDiscord(unittest.TestCase):
             reader.assert_called_once()
         with patch.object(notifications, '_verified_entry_plan', side_effect=AssertionError('do not change staged plan')):
             self.call()
-        value=self.posts[0][0]['embeds'][0]['fields'][-1]['value']
+        fields = self.posts[0][0]['embeds'][0]['fields']
+        value=next(field['value'] for field in fields if field['name'].startswith('🟦 仮想保有開始候補'))
         self.assertIn('2345](https://jp.tradingview.com/chart/', value)
         self.assertIn('開始予定（始値などの条件つき）／始値5,000円以下', value)
         self.assertIn('見送り予定：保有枠不足', value)
-        self.assertIn('始値や先順位の開始後の残資金で予定が変わります', value)
+        self.assertIn('始値や先順位の開始後の残資金で予定が変わります', fields[-1]['value'])
+        self.assertNotIn('始値5,000円以下', fields[-1]['value'])
         self.assertIn('**[2345]', value)
         self.assertIn('🟢 開始予定', value)
         self.assertIn('⏸ 見送り予定：保有枠不足', value)
@@ -391,7 +399,7 @@ class BatchedDiscord(unittest.TestCase):
                          (0, 1, 1))
         embed = self.posts[0][0]["embeds"][0]
         self.assertNotIn("description", embed)
-        self.assertIn("2345", embed["fields"][-1]["value"])
+        self.assertIn("2345", next(field["value"] for field in embed["fields"] if field["name"].startswith("🟦 仮想保有開始候補")))
 
     def test_legacy_pending_without_summary_does_not_gain_evening_payload(self):
         from weak_early_beta.new_a import notifications
@@ -446,7 +454,7 @@ class BatchedDiscord(unittest.TestCase):
             self.call(dry_run=True)
         self.assertEqual(self.call()["external_sends"], 1)
         field = self.posts[0][0]["embeds"][0]["fields"][-1]
-        self.assertEqual(field["name"], "🟦 仮想保有開始候補｜2026-06-03")
+        self.assertEqual(field["name"], "開始条件")
         self.assertIn("手数料込みで残資金内", field["value"])
 
     def test_existing_uncertain_evening_batch_uses_exact_history_without_resending(self):
@@ -571,6 +579,7 @@ class BatchedDiscord(unittest.TestCase):
         import io
         from weak_early_beta.notify import chart_components
         from weak_early_beta.new_a.notifications import FOOTER_PREFIX
+        from weak_early_beta.new_a import notifications
 
         lines = []
         for idx in range(100):
@@ -586,7 +595,18 @@ class BatchedDiscord(unittest.TestCase):
         self.prepare_next_session(symbols=candidates, previous="2026-05-29")
         for i in range(47):
             self.add_closing_opening(str(5000 + i), 123456789.12)
-        self.assertEqual(self.call()["external_sends"], 1)
+        original_details = notifications._summary_details
+        def with_assets(root, snapshot):
+            details = original_details(root, snapshot)
+            details["portfolio_assets"] = {
+                "schema": "NEW_A_PORTFOLIO_ASSETS_V1", "as_of": self.day,
+                "snapshot_sha256": self.snapshot["payload_sha256"], "period": ["2026-01-05", self.day],
+                "initial_cash_yen": 1_000_000, "resolved": True,
+                "cash_yen": 250_000, "holdings_value_yen": 800_000, "total_assets_yen": 1_050_000,
+            }
+            return details
+        with patch.object(notifications, "_summary_details", side_effect=with_assets):
+            self.assertEqual(self.call()["external_sends"], 1)
         message, files = self.posts[0]
         embed = message["embeds"][0]
         other_chars = len(embed["title"]) + len(FOOTER_PREFIX) + 64 + sum(
@@ -594,6 +614,10 @@ class BatchedDiscord(unittest.TestCase):
         )
         self.assertLessEqual(len(embed["fields"][-1]["value"]), 1024)
         self.assertLessEqual(len(embed["description"]) + other_chars, 6000)
+        self.assertLessEqual(len(embed["description"].encode("utf-16-le")) // 2, 4096)
+        self.assertTrue(embed["description"].startswith("**合計資産**\n**1,050,000円**"))
+        self.assertIn("全銘柄のチャートリンクは添付CSV", embed["description"])
+        self.assertEqual(embed["fields"][-1]["name"], "開始条件")
         self.assertTrue(all(len(field["value"]) <= 1024 for field in embed["fields"]))
         self.assertEqual(list(files), ["files[0]"])
         rows = list(csv.reader(io.StringIO(files["files[0]"][1].decode("utf-8-sig"))))[1:]
@@ -660,7 +684,7 @@ class BatchedDiscord(unittest.TestCase):
         self.assertEqual((sent["signal_notifications"], sent["completion_notifications"], sent["external_sends"]),
                          (3, 0, 1))
         embed = self.posts[0][0]["embeds"][0]
-        self.assertEqual(len(embed["fields"]), 1)
+        self.assertEqual(embed["fields"], [])
         self.assertNotIn("[0000]", embed["description"])
         self.assertIn("[0003]", embed["description"])
         self.assertEqual({json.loads(receipt)["message_id"] for event_id, _, receipt in self.receipts()

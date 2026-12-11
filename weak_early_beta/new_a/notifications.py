@@ -380,6 +380,22 @@ def _entry_field(entries, attached, names=None):
     if attached:
         shown += f"（全{len(symbols)}銘柄は添付CSV）"
     if "shared_order" in entries:
+        return {"name": f"🟦 仮想保有開始候補｜{entries['session']}", "value": shown}
+    # Pending entries staged before the order rule retain their original text.
+    return {
+        "name": f"翌営業日の買付候補（{entries['session']}）",
+        "value": (f"{shown}\n"
+                  "支持線付近で終値の反発条件を満たした銘柄です。"
+                  "翌営業日の取引終了後に日足始値を確認し、確認できない場合は保留します。"
+                  "始値×設定株数が注文上限以内で、手数料込みの資金と保有枠が足りる場合が対象です。"
+                  "保有の確定には当日の値幅と出来高の確認も必要です。"
+                  "現時点では買付候補（未約定）です。"),
+    }
+
+
+def _entry_conditions_field(entries):
+    if "shared_order" in entries:
+        plan = entries.get("entry_plan")
         shares = entries["shared_order"]["base_shares"]
         cap = entries["shared_order"]["per_order_cap_yen"]
         max_positions = entries["shared_order"]["max_positions"]
@@ -396,24 +412,14 @@ def _entry_field(entries, attached, names=None):
         priority = (f"利益優先：優先順で1日最大{daily_cap}件" if daily_cap is not None
                     else "利益優先：候補の優先順で判定")
         return {
-            "name": f"🟦 仮想保有開始候補｜{entries['session']}",
-            "value": (f"{shown}\n\n**開始条件**\n"
-                      f"・{shares:,}株・1注文{cap_text}まで（始値{limit}）\n"
+            "name": "開始条件",
+            "value": (f"・{shares:,}株・1注文{cap_text}まで" + ("" if plan else f"（始値{limit}）") + "\n"
                       f"・{cash_rule}・保有枠（最大{max_positions:,}銘柄）以内／同じ銘柄の重複なし\n"
                       "・有効な日足・正の出来高・高値と安値の差を確認\n"
                       f"{priority}"
                       + ("\n※利益優先の試算です。始値や先順位の開始後の残資金で予定が変わります。" if plan else "")),
         }
-    # Pending entries staged before the order rule retained their original text.
-    return {
-        "name": f"翌営業日の買付候補（{entries['session']}）",
-        "value": (f"{shown}\n"
-                  "支持線付近で終値の反発条件を満たした銘柄です。"
-                  "翌営業日の取引終了後に日足始値を確認し、確認できない場合は保留します。"
-                  "始値×設定株数が注文上限以内で、手数料込みの資金と保有枠が足りる場合が対象です。"
-                  "保有の確定には当日の値幅と出来高の確認も必要です。"
-                  "現時点では買付候補（未約定）です。"),
-    }
+    return None
 
 
 def _delivery_sha(batch):
@@ -433,13 +439,10 @@ def _batch(snapshot, rows, report_url, company_names=None):
     symbols = sorted({payload["symbol"] for _, payload, _ in pending if payload.get("kind") != SUMMARY})
     chart_links = [(symbol, chart_components(symbol)[0]["components"][0]["url"]) for symbol in symbols]
     delayed = snapshot["observation_kind"] == DELAYED
-    fields = [{"name": "検出日", "value": date, "inline": True}]
+    fields = []
     if delayed:
         observed = datetime.datetime.fromisoformat(snapshot["observed_at"]).astimezone(JST)
         fields.append({"name": "実際の観測日時（日本時間）", "value": observed.strftime("%Y-%m-%d %H:%M:%S")})
-    if counts["completion_notifications"]:
-        total = len({payload["symbol"] for _, payload, _ in rows if payload.get("kind") != SUMMARY})
-        fields.append({"name": "新規検出", "value": f"{total}銘柄", "inline": True})
     embed = {
         "title": f"天底極致 Cloud 2.0｜{date}" + ("（遅延実行）" if delayed else ""),
         "url": urljoin(report_url, "weak_early_beta_latest.html"),
@@ -448,14 +451,16 @@ def _batch(snapshot, rows, report_url, company_names=None):
     }
     summary = next((payload for _, payload, _ in pending if payload.get("kind") == SUMMARY), {})
     assets = summary.get("portfolio_assets")
+    description_sections = []
     if assets is not None:
-        fields.append(_asset_field(_verified_assets(assets, snapshot)))
+        asset = _asset_field(_verified_assets(assets, snapshot))
+        description_sections.append(f"**{asset['name']}**\n{asset['value']}")
     entries = summary.get("next_session_entries")
     entry_field = lambda details, attached: _entry_field(details, attached, company_names)
     opening_field = lambda details, attached: _opening_field(details, attached, company_names)
     openings = summary.get("closing_openings")
     attach_details = False
-    for details, field_builder in ((openings, opening_field), (entries, entry_field)):
+    for details, field_builder in ((entries, entry_field), (openings, opening_field)):
         if details is not None:
             if delayed or details["snapshot_sha256"] != snapshot["payload_sha256"]:
                 raise ValueError("daily notification details differ from the verified live snapshot")
@@ -464,18 +469,25 @@ def _batch(snapshot, rows, report_url, company_names=None):
                 field = field_builder(details, attached=True)
                 attach_details = True
             fields.append(field)
+    if entries is not None:
+        conditions = _entry_conditions_field(entries)
+        if conditions is not None:
+            fields.append(conditions)
     attachment = _attachment(date, chart_links, entries, openings) if attach_details else None
     if chart_links:
         lines = [_stock_link(symbol, company_names or {}) for symbol, _ in chart_links]
-        heading = f"🔎 **監視開始（{len(symbols)}銘柄）**\n"
-        description = heading + "\n".join(lines)
+        heading = "🔎 **監視開始**\n"
+        description = "\n\n".join([*description_sections, heading + "\n".join(lines)])
         other_chars = len(embed["title"]) + len(FOOTER_PREFIX) + 64 + sum(
             len(field["name"]) + len(field["value"]) for field in fields
         )
         if len(description) > min(4096, 6000 - other_chars):
             attachment = attachment or _attachment(date, chart_links, entries, openings)
-            description = heading + "全銘柄のチャートリンクは添付CSVをご覧ください。\n" + " ・ ".join(lines[:8])
+            description = "\n\n".join([*description_sections,
+                heading + "全銘柄のチャートリンクは添付CSVをご覧ください。\n" + " ・ ".join(lines[:8])])
         embed["description"] = description
+    elif description_sections:
+        embed["description"] = "\n\n".join(description_sections)
     payload = {"content": "", "embeds": [embed], "allowed_mentions": {"parse": []}}
     if symbols or entries or openings is not None:
         payload["components"] = [{"type": 1, "components": [{

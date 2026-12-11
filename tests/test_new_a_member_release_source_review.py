@@ -1679,7 +1679,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_BASELINE,
                          "0c059d12cfe61bd33706d8a0d5d96196311b0f88")
         self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256,
-                         "25656b78968314ffb7124a73013eff68394a02adba169395172959094ba0b960")
+                         "96a5f8d50925f6e927c06006c46b394a526cafcf80ab602119581b9e58ce19d2")
         expected = frozenset({
             "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
             "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",

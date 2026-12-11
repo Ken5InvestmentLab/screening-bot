@@ -982,7 +982,7 @@ _ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_PATHS = frozenset({
     'weak_early_beta/new_a/fundamental_backlog.py',
     'weak_early_beta/new_a/fundamental_publication_origin.py',
 })
-_ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256 = "25656b78968314ffb7124a73013eff68394a02adba169395172959094ba0b960"
+_ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256 = "96a5f8d50925f6e927c06006c46b394a526cafcf80ab602119581b9e58ce19d2"
 
 
 def _member_successor(repo, baseline, candidate):

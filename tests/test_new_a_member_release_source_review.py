@@ -1673,6 +1673,79 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                 review.review_member_release_source(self.repo, baseline, self.git("rev-parse", "HEAD"))
 
 
+    def test_issuer_date_and_cache_names_requires_exact_predecessor_product_scope_and_bytes(self):
+        self.assertEqual(review.ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_ISSUER_DATE_AND_CACHE_NAMES_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_BASELINE,
+                         "0c059d12cfe61bd33706d8a0d5d96196311b0f88")
+        self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256,
+                         "d526e7c0bdcb1911bde97ee9150b64af65ad70f1468cd8ba2c554e048e37f3e5")
+        expected = frozenset({
+            "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+            "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+            "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+            "scripts/windows/new-a-fundamental-stage.mjs",
+            "scripts/windows/test-issuer-date-evidence.mjs",
+            "scripts/windows/test-new-a-fundamental-stage.mjs",
+            "scripts/windows/test-new-a-runner.mjs",
+            "scripts/windows/weak-early-beta-daily-runner.mjs",
+        })
+        self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_PATHS, expected)
+        self.assertEqual(review._ISSUER_DATE_AND_CACHE_NAMES_ADDITIONS,
+                         frozenset({"scripts/windows/test-issuer-date-evidence.mjs"}))
+        with (patch.object(review, "_ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256", None),
+              patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
+            with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                review._member_successor(self.repo, review._ISSUER_DATE_AND_CACHE_NAMES_BASELINE, "f" * 40)
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n',
+            review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        runtime = "scripts/windows/new-a-fundamental-backlog-recovery.mjs"
+        self.write(runtime, b"unchanged runtime")
+        for name in sorted((expected - review._ISSUER_DATE_AND_CACHE_NAMES_ADDITIONS) | review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Synthetic individual issuer-date accepted predecessor")
+        for name in sorted(expected):
+            self.write(name, b"reviewed synthetic issuer-date product " + name.encode())
+        product_only = self.commit("Synthetic issuer-date product with a new isolated test")
+        product_sha = review._product_digest(self.repo, product_only, expected)
+        with (patch.object(review, "_ISSUER_DATE_AND_CACHE_NAMES_BASELINE", baseline),
+              patch.object(review, "_ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256", product_sha)):
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, product_only)
+            for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
+                self.write(name, b"reviewed " + name.encode())
+            candidate = self.commit("Synthetic exact issuer-date product and four review metadata files")
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA)
+            self.assertEqual(result["accepted_owner_source"], baseline)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            with self.assertRaises(ValueError):
+                review.review_member_release_source(self.repo, self.baseline, candidate)
+            for name, data, error in (
+                ("scripts/windows/cloud-premium-references/issuer-date-evidence.mjs", b"unreviewed rule", "reviewed bytes"),
+                ("scripts/windows/test-issuer-date-evidence.mjs", b"unreviewed test", "reviewed bytes"),
+                (runtime, b"changed runtime", "exact reviewed source scope"),
+                (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
+                (review.ENTRY, b"changed owner authorization", "existing Discord or owner authorization"),
+                (review.CONFIG, config.replace(b'"tiered"', b'"role_only"'), "approved Worker configuration"),
+            ):
+                with self.subTest(altered_path=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected alteration"))
+            self.git("reset", "--hard", candidate)
+            self.write("unreviewed-addition.txt", b"not the allowed test addition")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected addition"))
+            self.git("reset", "--hard", candidate)
+            self.git("rm", "-q", "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected deletion"))
+
     def test_loading_performance_requires_exact_predecessor_scope_bytes_and_authorization(self):
         product = "weak-early-beta-gate/scripts/new-a-ui-source/assets/synthetic-loading-performance.js"
         product_paths = frozenset({product, "scripts/windows/test-weak-early-beta-daily-runner.mjs"})

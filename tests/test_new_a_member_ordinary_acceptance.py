@@ -1012,6 +1012,71 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual((row, previous, incumbent, off, self.deployment), retained)
 
 
+    def test_issuer_date_and_cache_names_inherits_exact_policy_and_requires_same_build_new_deployment(self):
+        schema = member.ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_ISSUER_DATE_AND_CACHE_NAMES_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.LOADING_PERFORMANCE_REVIEW_SCHEMA], schema)
+        self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)
+        self.assertIn(schema, member.VERSION_BOUND_HANDOVERS)
+        def archived_review(path):
+            return ({"schema": member.APPLICATION_SCHEMA} if path.name == "completed.json" else
+                    {"source_review": {"schema": member.LOADING_PERFORMANCE_REVIEW_SCHEMA}})
+        with patch.object(member, "read", side_effect=archived_review):
+            _, selected = member._predecessor(self.operating, {"application_id": "a" * 64})
+            self.assertEqual(selected, schema)
+        previous = dict(self.deployment, source_commit=self.old_source,
+                        version_id="00000000-0000-4000-8000-000000000211",
+                        deployment_id="00000000-0000-4000-9000-000000000211",
+                        deployed_at=(self.now - datetime.timedelta(minutes=2)).isoformat())
+        self.assertEqual(previous["build_input_sha256"], self.deployment["build_input_sha256"])
+        row = dict(mode="enabled", revision=64, source_commit=self.old_source,
+                   worker_version_id=previous["version_id"])
+        common = {**self.policy, "policy": row}
+        incumbent = dict(common, schema=member.INCUMBENT_POLICY_SCHEMA, source_commit=self.old_source,
+                         worker_version_id=previous["version_id"], deployment_id=previous["deployment_id"],
+                         observed_at=(self.now - datetime.timedelta(seconds=30)).isoformat())
+        off = dict(common, schema=member.EFFECTIVE_OFF_POLICY_SCHEMA, deployment_id=self.deployment_id)
+        handover = previous, incumbent
+        retained = copy.deepcopy((row, previous, incumbent, off, self.deployment))
+        self.assertEqual(member._effective_off(off, MEMBER_BINDING["database_id"], self.deployment, handover,
+                                              source_review_schema=schema), row)
+        source_review = {**self.source_review, "schema": schema, "member_audience": "tiered"}
+        member._check_successor_policy(source_review, previous, self.deployment)
+        result = member._review({**self.plan, "predecessor_member_policy": incumbent}, self.old,
+                                source_review, self.deployment, row, None)
+        self.assertEqual(result["member_audience"], "tiered")
+        self.assertEqual(result["predecessor_member_policy_sha256"], digest(incumbent))
+        changed_build = ("f" if self.deployment["build_input_sha256"] != "f" * 64 else "e") * 64
+        with self.assertRaisesRegex(ValueError, "successor deployment"):
+            member._effective_off(off, MEMBER_BINDING["database_id"],
+                                  dict(self.deployment, build_input_sha256=changed_build), handover,
+                                  source_review_schema=schema)
+        with self.assertRaisesRegex(ValueError, "approved live owner policy"):
+            member._check_successor_policy(source_review, previous,
+                                           dict(self.deployment, policy_sha256="f" * 64))
+        with self.assertRaisesRegex(ValueError, "verified member audience"):
+            member._review(self.plan, self.old, dict(source_review, member_audience="role_only"),
+                           self.deployment, row, None)
+        for field in ("source_commit", "version_id", "deployment_id"):
+            with self.subTest(reused=field):
+                reused = dict(self.deployment, **{field: previous[field]})
+                reused_off = dict(off, source_commit=reused["source_commit"],
+                                  worker_version_id=reused["version_id"], deployment_id=reused["deployment_id"])
+                with self.assertRaisesRegex(ValueError, "successor deployment"):
+                    member._effective_off(reused_off, MEMBER_BINDING["database_id"], reused, handover,
+                                          source_review_schema=schema)
+        restored_id = "00000000-0000-4000-9000-000000000212"
+        restored_at = self.now - datetime.timedelta(seconds=45)
+        restored_incumbent = dict(incumbent, deployment_id=restored_id)
+        self.assertEqual(member._effective_off(off, MEMBER_BINDING["database_id"], self.deployment,
+                                              (previous, restored_incumbent), source_review_schema=schema,
+                                              restored=(restored_id, restored_at)), row)
+        with self.assertRaisesRegex(ValueError, "successor deployment"):
+            stale = dict(restored_incumbent, observed_at=(restored_at - datetime.timedelta(seconds=1)).isoformat())
+            member._effective_off(off, MEMBER_BINDING["database_id"], self.deployment,
+                                  (previous, stale), source_review_schema=schema, restored=(restored_id, restored_at))
+        self.assertEqual((row, previous, incumbent, off, self.deployment), retained)
+
     def test_loading_performance_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
         schema = member.LOADING_PERFORMANCE_REVIEW_SCHEMA
         self.assertEqual(schema, "NEW_A_MEMBER_LOADING_PERFORMANCE_SUCCESSOR_SOURCE_REVIEW_V1")

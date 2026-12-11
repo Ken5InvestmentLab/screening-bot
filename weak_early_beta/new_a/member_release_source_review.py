@@ -60,6 +60,7 @@ VERIFIED_FUNDAMENTAL_ORIGINALS_REVIEW_SCHEMA = "NEW_A_MEMBER_VERIFIED_FUNDAMENTA
 HOLDING_CARDS_REVIEW_SCHEMA = "NEW_A_MEMBER_HOLDING_CARDS_SUCCESSOR_SOURCE_REVIEW_V1"
 LOADING_PERFORMANCE_REVIEW_SCHEMA = "NEW_A_MEMBER_LOADING_PERFORMANCE_SUCCESSOR_SOURCE_REVIEW_V1"
 ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA = "NEW_A_MEMBER_ISSUER_DATE_AND_CACHE_NAMES_SUCCESSOR_SOURCE_REVIEW_V1"
+ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_ANALYSIS_BEFORE_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -76,6 +77,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     HOLDING_CARDS_REVIEW_SCHEMA,
     LOADING_PERFORMANCE_REVIEW_SCHEMA,
     ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA,
+    ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -984,9 +986,51 @@ _ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_PATHS = frozenset({
 })
 _ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256 = "96a5f8d50925f6e927c06006c46b394a526cafcf80ab602119581b9e58ce19d2"
 
+_ANALYSIS_BEFORE_PUBLICATION_BASELINE = "15c128093039cc0bc0370a62dcb016164d649b45"
+_ANALYSIS_BEFORE_PUBLICATION_ADDITIONS = frozenset({
+    "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
+    "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
+    "tests/test_new_a_fundamental_unpublished_origin.py",
+    "tests/test_new_a_unpublished_delivery.py",
+    "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
+    "weak_early_beta/new_a/fundamental_unpublished_origin.py",
+})
+_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS = frozenset({
+    ".github/workflows/weak-early-beta-reliability.yml",
+    "scripts/windows/AGENTS.md",
+    "scripts/windows/new-a-fundamental-backlog-recovery.mjs",
+    "scripts/windows/new-a-task-route.cjs",
+    "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
+    "scripts/windows/test-new-a-runner.mjs",
+    "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
+    "scripts/windows/weak-early-beta-daily-runner.mjs",
+    "scripts/windows/weak-early-beta-task-entry.mjs",
+    "tests/test_new_a_fundamental_unpublished_origin.py",
+    "tests/test_new_a_fundamentals.py",
+    "tests/test_new_a_unpublished_delivery.py",
+    "tests/test_new_a_wrangler_response.py",
+    "weak_early_beta/new_a/AGENTS.md",
+    "weak_early_beta/new_a/cli.py",
+    "weak_early_beta/new_a/fundamental_backlog.py",
+    "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
+    "weak_early_beta/new_a/fundamental_unpublished_origin.py",
+    "weak_early_beta/new_a/fundamentals.py",
+    "weak_early_beta/new_a/publisher.py",
+})
+_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 = "bb4e16b60e3356a327c515c54106052fd1cc9d67e27deb7ec25784b55a97b571"
+
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _ISSUER_DATE_AND_CACHE_NAMES_BASELINE:
+    if baseline == _ANALYSIS_BEFORE_PUBLICATION_BASELINE:
+        if not _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS or _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 is None:
+            raise ValueError("Analysis-before-publication reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_ANALYSIS_BEFORE_PUBLICATION_ADDITIONS)
+        if paths != _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Analysis-before-publication successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS) != _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256:
+            raise ValueError("Analysis-before-publication successor differs from the reviewed bytes")
+        schema = ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA
+    elif baseline == _ISSUER_DATE_AND_CACHE_NAMES_BASELINE:
         if not _ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_PATHS or _ISSUER_DATE_AND_CACHE_NAMES_PRODUCT_SHA256 is None:
             raise ValueError("Issuer date and cache names reviewed product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=_ISSUER_DATE_AND_CACHE_NAMES_ADDITIONS)

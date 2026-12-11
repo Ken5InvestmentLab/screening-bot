@@ -1845,3 +1845,69 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.git("commit", "-qm", "Synthetic rejected mode change")
             with self.assertRaisesRegex(ValueError, "mode or inventory"):
                 review.review_member_release_source(self.repo, baseline, self.git("rev-parse", "HEAD"))
+
+    def test_analysis_before_publication_requires_exact_predecessor_product_scope_and_bytes(self):
+        self.assertEqual(review.ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_ANALYSIS_BEFORE_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._ANALYSIS_BEFORE_PUBLICATION_BASELINE,
+                         "15c128093039cc0bc0370a62dcb016164d649b45")
+        self.assertEqual(review._ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256,
+                         "bb4e16b60e3356a327c515c54106052fd1cc9d67e27deb7ec25784b55a97b571")
+        expected = frozenset(['.github/workflows/weak-early-beta-reliability.yml', 'scripts/windows/AGENTS.md', 'scripts/windows/new-a-fundamental-backlog-recovery.mjs', 'scripts/windows/new-a-task-route.cjs', 'scripts/windows/new-a-unpublished-fundamental-recovery.mjs', 'scripts/windows/test-new-a-runner.mjs', 'scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs', 'scripts/windows/weak-early-beta-daily-runner.mjs', 'scripts/windows/weak-early-beta-task-entry.mjs', 'tests/test_new_a_fundamental_unpublished_origin.py', 'tests/test_new_a_fundamentals.py', 'tests/test_new_a_unpublished_delivery.py', 'tests/test_new_a_wrangler_response.py', 'weak_early_beta/new_a/AGENTS.md', 'weak_early_beta/new_a/cli.py', 'weak_early_beta/new_a/fundamental_backlog.py', 'weak_early_beta/new_a/fundamental_unpublished_delivery.py', 'weak_early_beta/new_a/fundamental_unpublished_origin.py', 'weak_early_beta/new_a/fundamentals.py', 'weak_early_beta/new_a/publisher.py'])
+        self.assertEqual(review._ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS, expected)
+        self.assertEqual(review._ANALYSIS_BEFORE_PUBLICATION_ADDITIONS, frozenset(['scripts/windows/new-a-unpublished-fundamental-recovery.mjs', 'scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs', 'tests/test_new_a_fundamental_unpublished_origin.py', 'tests/test_new_a_unpublished_delivery.py', 'weak_early_beta/new_a/fundamental_unpublished_delivery.py', 'weak_early_beta/new_a/fundamental_unpublished_origin.py']))
+        with (patch.object(review, "_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256", None),
+              patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
+            with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                review._member_successor(self.repo, review._ANALYSIS_BEFORE_PUBLICATION_BASELINE, "f" * 40)
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n',
+            review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        runtime = "scripts/windows/weak-early-beta-exit-reminder-runner.mjs"
+        self.write(runtime, b"unchanged runtime")
+        for name in sorted((expected - review._ANALYSIS_BEFORE_PUBLICATION_ADDITIONS) | review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Synthetic individual issuer-date accepted predecessor")
+        for name in sorted(expected):
+            self.write(name, b"reviewed synthetic issuer-date product " + name.encode())
+        product_only = self.commit("Synthetic issuer-date product with a new isolated test")
+        product_sha = review._product_digest(self.repo, product_only, expected)
+        with (patch.object(review, "_ANALYSIS_BEFORE_PUBLICATION_BASELINE", baseline),
+              patch.object(review, "_ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256", product_sha)):
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, product_only)
+            for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
+                self.write(name, b"reviewed " + name.encode())
+            candidate = self.commit("Synthetic exact issuer-date product and four review metadata files")
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA)
+            self.assertEqual(result["accepted_owner_source"], baseline)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            with self.assertRaises(ValueError):
+                review.review_member_release_source(self.repo, self.baseline, candidate)
+            for name, data, error in (
+                ("weak_early_beta/new_a/fundamental_unpublished_origin.py", b"unreviewed rule", "reviewed bytes"),
+                ("tests/test_new_a_fundamental_unpublished_origin.py", b"unreviewed test", "reviewed bytes"),
+                ("weak_early_beta/new_a/fundamental_unpublished_delivery.py", b"changed origin gate", "reviewed bytes"),
+                ("weak_early_beta/new_a/fundamental_backlog.py", b"changed backlog", "reviewed bytes"),
+                ("tests/test_new_a_unpublished_delivery.py", b"changed synthetic test", "reviewed bytes"),
+                (runtime, b"changed runtime", "exact reviewed source scope"),
+                (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
+                (review.ENTRY, b"changed owner authorization", "existing Discord or owner authorization"),
+                (review.CONFIG, config.replace(b'"tiered"', b'"role_only"'), "approved Worker configuration"),
+            ):
+                with self.subTest(altered_path=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected alteration"))
+            self.git("reset", "--hard", candidate)
+            self.write("unreviewed-addition.txt", b"not the allowed test addition")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected addition"))
+            self.git("reset", "--hard", candidate)
+            self.git("rm", "-q", "weak_early_beta/new_a/fundamental_backlog.py")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected deletion"))

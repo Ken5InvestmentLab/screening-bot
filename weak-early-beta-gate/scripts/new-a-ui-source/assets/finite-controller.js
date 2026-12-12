@@ -21,7 +21,7 @@
  const validSaveBinding=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
  function validateView(view){
   if(view==null)return null;
-  if(!validTrial(view.trial_preset)||!['dark','light','system'].includes(view.theme)||!['small','standard','large'].includes(view.font_size)||![20,50,100].includes(view.page_size))throw Error('保存した表示設定を確認できません。');
+  if(!validTrial(view.trial_preset)||!['dark','light','system'].includes(view.theme)||!['x-small','small','standard','large','x-large'].includes(view.font_size)||![20,50,100].includes(view.page_size))throw Error('保存した表示設定を確認できません。');
   return {trial_preset:view.trial_preset,theme:view.theme,font_size:view.font_size,page_size:view.page_size};
  }
  function createController({transport,onChange=()=>{},localPreferences=null,localViewPreferences=null,useSavedTrialPreset=true,calculateOnLoad=true,trialPreset=null,recentAnalytics=false,dashboardPrices=false}){

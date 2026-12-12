@@ -272,6 +272,21 @@ test('an authenticated Free member can save only their display settings in the t
   assert.deepEqual(saved.view_preferences, edit.view_preferences);
   assert.deepEqual(saved.preferences, start.preferences);
   assert.deepEqual(await (await settings(denied, tag)).json(), saved);
+  let current = saved;
+  for (const font_size of ['x-small', 'small', 'standard', 'large', 'x-large', 'invalid']) {
+    const update = {
+      expected_revision: current.revision, save_binding: current.save_binding, preferences: current.preferences,
+      view_preferences: { ...current.view_preferences, font_size },
+    };
+    const result = await settings(denied, tag, update);
+    assert.equal(result.status, font_size === 'invalid' ? 400 : 200);
+    if (result.ok) {
+      current = await result.json();
+      assert.equal(current.revision, update.expected_revision + 1);
+      assert.deepEqual(current.view_preferences, update.view_preferences);
+    }
+    assert.deepEqual(await (await settings(denied, tag)).json(), current);
+  }
   assert.deepEqual(await (await settings(otherFree, otherTag)).json(), other);
   assert.equal((await f.call(dashboard, denied, tiered)).status, 403);
   assert.equal((await f.call('/api/cloud/new-a-finite/input/manifest.json', denied, tiered)).status, 403);

@@ -1,9 +1,10 @@
 import type {NewADatabase} from './new-a-private';
 export interface TrialPreferences {price_cap_yen:number|null;exit_endpoint:'d5_close'|'d6_open'|'a20_close';base_shares:number;cost_percent:number;year_scope:'all'|'2023'|'2024'|'2025'|'2026';allocation:'all'|'unique'|'stacked';initial_cash_yen:number;max_positions:number;per_order_cap_yen:number;}
+const FONT_SIZES = ['x-small', 'small', 'standard', 'large', 'x-large'] as const;
 export interface ViewPreferences {
  trial_preset: 'defensive' | 'balanced' | 'profit' | null;
  theme: 'dark' | 'light' | 'system';
- font_size: 'small' | 'standard' | 'large';
+ font_size: typeof FONT_SIZES[number];
  page_size: 20 | 50 | 100;
 }
 export const DEFAULTS:TrialPreferences={price_cap_yen:1000,exit_endpoint:'d6_open',base_shares:100,cost_percent:0,year_scope:'all',allocation:'all',initial_cash_yen:10000000,max_positions:20,per_order_cap_yen:500000};
@@ -26,7 +27,7 @@ export function validateView(value: unknown): ViewPreferences {
  if (
   trial_preset !== null && !['defensive', 'balanced', 'profit'].includes(trial_preset) ||
   !['dark', 'light', 'system'].includes(theme) ||
-  !['small', 'standard', 'large'].includes(font_size) ||
+  !FONT_SIZES.includes(font_size) ||
   ![20, 50, 100].includes(page_size)
  ) throw Error('invalid_view_preferences');
  return {trial_preset, theme, font_size, page_size};

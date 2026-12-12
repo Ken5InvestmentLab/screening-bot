@@ -17,6 +17,33 @@ const view_preferences = {trial_preset:'profit',theme:'dark',font_size:'standard
 const saved = {revision:3,save_binding:'b'.repeat(64),preferences,view_preferences};
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+test('all five font sizes survive account reload and cancel, with the original scales unchanged',async() => {
+ const options = specs.find(spec=>spec.key==='font_size').options;
+ assert.deepEqual(Array.from(options,pair=>Array.from(pair)),[
+  ['x-small','最小'],['small','小さめ'],['standard','標準'],['large','大きめ'],['x-large','最大'],
+ ]);
+ const frame = source('../frame.html');
+ const context = {module:{exports:{}}};
+ vm.runInNewContext(source('finite-controller.js'),context);
+ for (const [index,[font_size]] of options.entries()) {
+  const scale = ['.8667','.9333','1','1.1333','1.2667'][index];
+  const selector = font_size==='standard' ? ':root' : `:root[data-font-size="${font_size}"]`;
+  assert.ok(frame.includes(`${selector}{--text-scale:${scale}}`));
+  const account = {...saved,view_preferences:{...view_preferences,font_size}};
+  const controller = context.module.exports.createController({
+   calculateOnLoad:false,
+   transport:async()=>Response.json({...account,schema_version:1,has_saved_preferences:true,
+    has_saved_finite_preferences:true,default_proposal_verified:false}),
+  });
+  assert.equal(await controller.load(),true);
+  assert.equal(controller.state().viewPreferences.font_size,font_size);
+  const model = state();
+  model.load(account);
+  model.edit('view_preferences','font_size',options[(index+1)%options.length][0]);
+  assert.equal(model.cancel().view_preferences.font_size,font_size);
+ }
+});
+
 test('only current inputs are editable and legacy account values survive cancel and save',() => {
  assert.deepEqual(Array.from(specs,item=>item.key),[
   'initial_cash_yen','max_positions','per_order_cap_yen','theme','font_size','page_size',

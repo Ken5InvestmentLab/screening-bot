@@ -968,6 +968,17 @@ test('free home pages completed history with its verified generation', async () 
   assert.deepEqual(new Set(free.requests.map(request => request.name)), new Set(['session', 'preferences', 'history.json','reference.json']));
 });
 
+test('member pages apply all five saved font sizes on load', async () => {
+  for (const font_size of ['x-small', 'small', 'standard', 'large', 'x-large']) {
+    const view = browser({ tier: 'free', read(name) {
+      if (name !== 'preferences') return null;
+      return Response.json({ revision: 2, view_preferences: { theme: 'light', font_size, page_size: 20 } });
+    } });
+    await flush();
+    assert.deepEqual(view.document.documentElement.dataset, { theme: 'light', fontSize: font_size });
+  }
+});
+
 test('free settings save only display fields and update history page size without extra market requests', async () => {
   const anchors = { initial_cash_yen: 1000000, max_positions: 12, per_order_cap_yen: 100000 };
   let saved = { revision: 1, save_binding: 'binding-one', preferences: anchors,

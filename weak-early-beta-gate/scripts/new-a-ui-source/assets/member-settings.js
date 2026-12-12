@@ -9,7 +9,7 @@
    ['dark','ダーク'], ['light','ライト'], ['system','端末に合わせる'],
   ] },
   { group:'view_preferences', key:'font_size', label:'文字サイズ', display:true, options:[
-   ['small','小さめ'], ['standard','標準'], ['large','大きめ'],
+   ['x-small','最小'], ['small','小さめ'], ['standard','標準'], ['large','大きめ'], ['x-large','最大'],
   ] },
   { group:'view_preferences', key:'page_size', label:'一覧件数', display:true, options:[
    [20,'20件'], [50,'50件'], [100,'100件'],

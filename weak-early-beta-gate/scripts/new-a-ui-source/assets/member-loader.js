@@ -458,7 +458,7 @@
     const { revision, view_preferences: view } = saved ?? {};
     if (memberSession !== session || memberAccess === null || !Number.isSafeInteger(revision)
       || revision < displayRevision || !['dark', 'light', 'system'].includes(view?.theme)
-      || !['small', 'standard', 'large'].includes(view.font_size) || ![20, 50, 100].includes(view.page_size)) return;
+      || !['x-small', 'small', 'standard', 'large', 'x-large'].includes(view.font_size) || ![20, 50, 100].includes(view.page_size)) return;
     const sizeChanged = display.page_size !== view.page_size;
     display = view;
     displayRevision = revision;

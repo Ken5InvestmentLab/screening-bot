@@ -61,6 +61,7 @@ HOLDING_CARDS_REVIEW_SCHEMA = "NEW_A_MEMBER_HOLDING_CARDS_SUCCESSOR_SOURCE_REVIE
 LOADING_PERFORMANCE_REVIEW_SCHEMA = "NEW_A_MEMBER_LOADING_PERFORMANCE_SUCCESSOR_SOURCE_REVIEW_V1"
 ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA = "NEW_A_MEMBER_ISSUER_DATE_AND_CACHE_NAMES_SUCCESSOR_SOURCE_REVIEW_V1"
 ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_ANALYSIS_BEFORE_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
+FONT_SIZE_REVIEW_SCHEMA = "NEW_A_MEMBER_FONT_SIZE_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -78,6 +79,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     LOADING_PERFORMANCE_REVIEW_SCHEMA,
     ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA,
     ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA,
+    FONT_SIZE_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -999,8 +1001,32 @@ _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS = frozenset(['.github/workflows/weak-
 _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 = '1ed62f42c91502f671049d2637b99ce6cb617c613e2fac5af6d3cd1306e8199a'
 
 
+
+_FONT_SIZE_BASELINE = 'cb767655cea615feece74e041859fa0465c6fc6b'
+_FONT_SIZE_PRODUCT_PATHS = frozenset({
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_role_settings_candidate.test.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/finite-controller.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/frame.html',
+    'weak-early-beta-gate/src/new-a-preferences.ts',
+})
+_FONT_SIZE_PRODUCT_SHA256 = '0cfb36e0a2e00375bd3c1ad4b11f1d6d2bce3a270587e29941d33ba6abdae5ac'
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _ANALYSIS_BEFORE_PUBLICATION_BASELINE:
+    if baseline == _FONT_SIZE_BASELINE:
+        if not _FONT_SIZE_PRODUCT_PATHS or _FONT_SIZE_PRODUCT_SHA256 is None:
+            raise ValueError("Font size reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _FONT_SIZE_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Font size successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _FONT_SIZE_PRODUCT_PATHS) != _FONT_SIZE_PRODUCT_SHA256:
+            raise ValueError("Font size successor differs from the reviewed bytes")
+        schema = FONT_SIZE_REVIEW_SCHEMA
+    elif baseline == _ANALYSIS_BEFORE_PUBLICATION_BASELINE:
         if not _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_PATHS or _ANALYSIS_BEFORE_PUBLICATION_PRODUCT_SHA256 is None:
             raise ValueError("Analysis-before-publication reviewed product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=_ANALYSIS_BEFORE_PUBLICATION_ADDITIONS)

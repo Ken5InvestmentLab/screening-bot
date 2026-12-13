@@ -62,6 +62,7 @@ LOADING_PERFORMANCE_REVIEW_SCHEMA = "NEW_A_MEMBER_LOADING_PERFORMANCE_SUCCESSOR_
 ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA = "NEW_A_MEMBER_ISSUER_DATE_AND_CACHE_NAMES_SUCCESSOR_SOURCE_REVIEW_V1"
 ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_ANALYSIS_BEFORE_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 FONT_SIZE_REVIEW_SCHEMA = "NEW_A_MEMBER_FONT_SIZE_SUCCESSOR_SOURCE_REVIEW_V1"
+DAILY_UI_REVIEW_SCHEMA = "NEW_A_MEMBER_DAILY_UI_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -80,6 +81,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA,
     ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA,
     FONT_SIZE_REVIEW_SCHEMA,
+    DAILY_UI_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -1016,8 +1018,37 @@ _FONT_SIZE_PRODUCT_PATHS = frozenset({
 _FONT_SIZE_PRODUCT_SHA256 = '0cfb36e0a2e00375bd3c1ad4b11f1d6d2bce3a270587e29941d33ba6abdae5ac'
 
 
+_DAILY_UI_BASELINE = '4dbbe0f29eb33753b53513d66f9fac4f8cd2aa06'
+_DAILY_UI_ADDITIONS = frozenset({'weak-early-beta-gate/scripts/require-cloud-regression.mjs'})
+_DAILY_UI_PRODUCT_PATHS = frozenset({
+    '.github/workflows/weak-early-beta-reliability.yml',
+    '.github/workflows/weak-early-beta-report-deploy.yml',
+    'tests/cloud_release_config.test.cjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_role_presentation_candidate.test.cjs',
+    'tests/new_a_role_settings_candidate.test.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/reference-analytics.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/frame.html',
+    'weak-early-beta-gate/scripts/require-cloud-regression.mjs',
+    'weak-early-beta-gate/src/new-a-member-services.ts',
+})
+_DAILY_UI_PRODUCT_SHA256 = '05e7c26852879bed6dd66dc18d9cb018b12f8227250e01590694081bfec75879'
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _FONT_SIZE_BASELINE:
+    if baseline == _DAILY_UI_BASELINE:
+        if not _DAILY_UI_PRODUCT_PATHS or _DAILY_UI_PRODUCT_SHA256 is None:
+            raise ValueError("Daily UI reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_DAILY_UI_ADDITIONS)
+        if paths != _DAILY_UI_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Daily UI successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _DAILY_UI_PRODUCT_PATHS) != _DAILY_UI_PRODUCT_SHA256:
+            raise ValueError("Daily UI successor differs from the reviewed bytes")
+        schema = DAILY_UI_REVIEW_SCHEMA
+    elif baseline == _FONT_SIZE_BASELINE:
         if not _FONT_SIZE_PRODUCT_PATHS or _FONT_SIZE_PRODUCT_SHA256 is None:
             raise ValueError("Font size reviewed product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate)

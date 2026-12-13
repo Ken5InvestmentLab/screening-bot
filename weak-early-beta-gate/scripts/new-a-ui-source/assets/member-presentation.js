@@ -407,10 +407,8 @@ function lockedStockPanels(selected) {
     const id = 'member-locked-' + key;
     return '<section class="panel" aria-labelledby="' + id + '"><div class="cloud-section-head"><h2 id="' + id
       + '">' + label + '</h2></div>' + (key === 'activity' ? entryRulesMarkup(selected) : '')
-      + '<details class="member-locked-row"><summary aria-label="' + label
-      + 'の詳細を見る"><span class="member-locked-message">銘柄・詳細はPremium限定</span>'
-      + '<span class="member-locked-action">詳細を見る</span></summary><div class="member-locked-upgrade">'
-      + purchase + '</div></details></section>';
+      + '<div class="member-locked-row"><span class="member-locked-message">銘柄・詳細はPremium限定</span>'
+      + purchase + '</div></section>';
   }).join('');
 }
 function freeHistoryRows(rows) {

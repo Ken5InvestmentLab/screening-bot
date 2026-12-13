@@ -5,12 +5,11 @@ import path from 'node:path';
 const memberStyles = `
 body[data-cloud-mode=member] .member-purchase{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--blue);border-radius:9px;color:var(--blue);font-weight:700;text-decoration:none}
 body[data-cloud-mode=member] .member-purchase:hover{background:color-mix(in srgb,var(--blue) 12%,var(--panel-solid))}
-.member-locked-row{border:1px solid var(--line);border-radius:12px;background:var(--panel-solid)}
-.member-locked-row summary{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;min-height:44px;padding:6px 12px;cursor:pointer;font-weight:650}
-.member-locked-row summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:12px}
-.member-locked-message{color:var(--muted)}
-.member-locked-action{color:var(--blue);white-space:nowrap}
-.member-locked-upgrade{padding:0 12px 12px}
+.member-locked-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel-solid)}
+.member-locked-message{color:var(--muted);font-weight:650}
+.member-locked-row .member-purchase{margin-inline-start:auto;justify-content:center;max-width:100%;overflow-wrap:anywhere}
+.member-locked-row .member-purchase:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media(max-width:520px){.member-locked-row .member-purchase{width:100%}}
 body[data-cloud-mode=member] form label{display:block;margin:14px 0}
 body[data-cloud-mode=member] form select,body[data-cloud-mode=member] form input{max-width:100%;min-height:44px}
 `;

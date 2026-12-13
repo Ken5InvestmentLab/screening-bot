@@ -64,6 +64,7 @@ ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_ANALYSIS_BEFORE_PUBLIC
 FONT_SIZE_REVIEW_SCHEMA = "NEW_A_MEMBER_FONT_SIZE_SUCCESSOR_SOURCE_REVIEW_V1"
 DAILY_UI_REVIEW_SCHEMA = "NEW_A_MEMBER_DAILY_UI_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_INTRO_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_INTRO_SUCCESSOR_SOURCE_REVIEW_V1"
+CHRISTMAS_BETA_REVIEW_SCHEMA = "NEW_A_MEMBER_CHRISTMAS_BETA_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -84,6 +85,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     FONT_SIZE_REVIEW_SCHEMA,
     DAILY_UI_REVIEW_SCHEMA,
     HELP_INTRO_REVIEW_SCHEMA,
+    CHRISTMAS_BETA_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -1048,8 +1050,30 @@ _HELP_INTRO_PRODUCT_PATHS = frozenset({
 _HELP_INTRO_PRODUCT_SHA256 = '56369c54623948f2e9ad1ac53ad4227b68068b72ea6945d3fa39f1a338a3a702'
 
 
+_CHRISTMAS_BETA_BASELINE = '27941562183de19a6da307f4f300898a3fbc9f20'
+_CHRISTMAS_BETA_PRODUCT_PATHS = frozenset({
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_role_facade_candidate.test.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/src/new-a-member-release.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+})
+_CHRISTMAS_BETA_PRODUCT_SHA256 = '5ce6fe1822ef5a1ce380671065da6d3a7130b1e038d6be4265e03ea0ca1bba5a'
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _HELP_INTRO_BASELINE:
+    if baseline == _CHRISTMAS_BETA_BASELINE:
+        if not _CHRISTMAS_BETA_PRODUCT_PATHS or _CHRISTMAS_BETA_PRODUCT_SHA256 is None:
+            raise ValueError("Christmas beta reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _CHRISTMAS_BETA_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Christmas beta successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _CHRISTMAS_BETA_PRODUCT_PATHS) != _CHRISTMAS_BETA_PRODUCT_SHA256:
+            raise ValueError("Christmas beta successor differs from the reviewed bytes")
+        schema = CHRISTMAS_BETA_REVIEW_SCHEMA
+    elif baseline == _HELP_INTRO_BASELINE:
         if not _HELP_INTRO_PRODUCT_PATHS or _HELP_INTRO_PRODUCT_SHA256 is None:
             raise ValueError("Help intro reviewed product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate)
@@ -1506,7 +1530,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
+        if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _CHRISTMAS_BETA_BASELINE, _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
                          _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE, _HISTORY_DISPLAY_BASELINE, _STATIC_STOCK_LAYOUT_BASELINE, _COMPACT_WATCH_CARDS_BASELINE, _LABEL_CONTRAST_BASELINE, _VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE, _HOLDING_CARDS_BASELINE, _LOADING_PERFORMANCE_BASELINE, _ISSUER_DATE_AND_CACHE_NAMES_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):

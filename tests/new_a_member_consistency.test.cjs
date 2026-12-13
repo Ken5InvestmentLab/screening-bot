@@ -352,8 +352,9 @@ function browser(options = {}) {
     CloudSettingsDialog:settingsDialog,
     NewAReferenceAnalytics:{ mount(root, loadDaily) { referenceMounts.push(root); dailyLoads.push(loadDaily); } },
     structuredClone,
-    setTimeout: callback => setImmediate(callback),
-    clearTimeout: clearImmediate,
+    performance: options.clock,
+    setTimeout: options.schedule ?? (callback => setImmediate(callback)),
+    clearTimeout: options.cancel ?? clearImmediate,
     setInterval(handler) { interval = handler; },
     NewAMemberPresentation: {
       view: values => {
@@ -413,6 +414,231 @@ function browser(options = {}) {
     setSession(value) { session = value; },
   };
 }
+
+const betaStart = Date.parse('2026-12-20T20:00:00+09:00');
+const betaEnd = Date.parse('2027-01-19T00:00:00+09:00');
+
+function campaignTab(at, options = {}) {
+  const timers = new Map();
+  const clock = { now: () => clock.monotonic, monotonic: 0 };
+  const state = { at, session: initialSession, guest: options.guest ?? false };
+  function response() {
+    const active = state.at >= betaStart && state.at < betaEnd;
+    const headers = {
+      'x-cloud-member-session': state.session, 'x-cloud-member-access': active ? 'premium' : 'free',
+    };
+    if (state.at < betaEnd) Object.assign(headers, {
+      'x-cloud-campaign-start': String(betaStart), 'x-cloud-campaign-end': String(betaEnd),
+      'x-cloud-campaign-now': String(state.at),
+    });
+    if (state.guest && active) headers['x-cloud-campaign-view-only'] = 'true';
+    return new Response(null, { status:204, headers });
+  }
+  const view = browser({
+    historyOffscreen:true, clock,
+    schedule(fn, delay) { timers.set(fn, delay); return fn; }, cancel(id) { timers.delete(id); },
+    readSession: () => state.override?.() ?? response(),
+    ...options,
+  });
+  function fire(delay) {
+    assert.equal(timers.size, 1);
+    const [[callback, ms]] = timers;
+    assert.equal(ms, delay);
+    timers.delete(callback);
+    clock.monotonic += ms;
+    state.at += ms;
+    callback();
+  }
+  return { ...view, state, clock, response, timers, fire, out: view.nodes['member-content'] };
+}
+
+test('a free tab opens and closes its view on server boundaries without additional polling', async () => {
+  const tab = campaignTab(betaStart - 120);
+  await flush();
+  assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
+  tab.fire(120);
+  assert.equal(tab.out.innerHTML, '');
+  await flush();
+  assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+  const count = tab.requests.length;
+  tab.fire(0x7fffffff);
+  assert.equal(tab.requests.length, count);
+  assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+  const delayed = Promise.withResolvers();
+  tab.state.override = () => delayed.promise;
+  tab.poll();
+  await flush();
+  const pending = tab.requests.at(-1);
+  assert.equal(pending.name, 'session');
+  const stale = tab.response();
+  tab.state.override = null;
+  tab.settingsDialog.open = true;
+  tab.fire(betaEnd - betaStart - 0x7fffffff);
+  assert.equal(tab.out.innerHTML, '');
+  assert.equal(tab.settingsDialog.open, false);
+  assert.equal(pending.init.signal.aborted, true);
+  await flush();
+  assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
+  delayed.resolve(stale);
+  await flush();
+  assert.equal(tab.timers.size, 0);
+  assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
+  assert.equal(tab.requests.filter(r => r.name === 'dashboard.json').length, 1);
+  assert.ok(tab.requests.every(r => r.name === 'session' || r.init.headers['x-cloud-member-session'] === initialSession));
+});
+
+test('campaign access rechecks on tab restore even if background timers were frozen', async () => {
+  const tab = campaignTab(betaStart - 900);
+  await flush();
+  tab.hide();
+  tab.state.at = betaStart + 60000;
+  tab.show();
+  assert.equal(tab.out.hidden, true);
+  await flush();
+  assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+  tab.navigateAway();
+  tab.state.at = betaEnd;
+  tab.restore();
+  assert.equal(tab.out.hidden, true);
+  await flush();
+  assert.equal(tab.timers.size, 0);
+  assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
+  assert.equal(tab.out.hidden, false);
+});
+
+test('expiration clears hidden pages immediately and requires the same account on return', async () => {
+  for (const session of [initialSession, nextSession]) {
+    const tab = campaignTab(betaEnd - 800);
+    await flush();
+    assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+    tab.hide();
+    const count = tab.requests.length;
+    tab.fire(800);
+    assert.equal(tab.out.innerHTML, '');
+    assert.equal(tab.requests.length, count);
+    tab.state.session = session;
+    tab.show();
+    await flush();
+    assert.equal(tab.out.innerHTML, session === initialSession ? 'synthetic-closed-history' : '');
+    if (session === nextSession) assert.match(tab.nodes['member-state'].textContent, /アクセス権/);
+  }
+});
+
+test('invalid session or campaign evidence clears the view and cancels pending renewal', async () => {
+  for (const status of [401, 403, 503, 'expired', 'partial']) {
+    const tab = campaignTab(betaEnd - 500);
+    await flush();
+    assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+    tab.state.override = () => {
+      if (typeof status === 'number') return new Response(null,{status});
+      const stale = tab.response();
+      if (status === 'expired') tab.clock.monotonic += 510;
+      else stale.headers.delete('x-cloud-campaign-end');
+      return stale;
+    };
+    tab.poll();
+    await flush();
+    assert.equal(tab.out.innerHTML, '');
+    assert.equal(tab.timers.size, 0);
+    assert.equal(tab.nodes['member-retry'].hidden, false);
+  }
+});
+
+test('round-trip latency cannot extend the temporary view or force an early renewal request', async () => {
+  const tab = campaignTab(betaEnd - 1000);
+  await flush();
+  tab.state.override = () => {
+    const result = tab.response();
+    tab.clock.monotonic += 200;
+    return result;
+  };
+  tab.poll();
+  await flush();
+  const before = tab.requests.length;
+  tab.state.override = null;
+  tab.fire(800);
+  assert.equal(tab.out.innerHTML, '');
+  assert.equal(tab.requests.length, before);
+  tab.fire(200);
+  await flush();
+  assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
+  assert.equal(tab.timers.size, 0);
+});
+
+test('stale campaign evidence cannot grant indefinite access or create a tight retry loop', async () => {
+  for (const status of ['same', 'missing']) {
+    const tab = campaignTab(betaEnd - 100);
+    await flush();
+    const stale = tab.response();
+    if (status === 'missing') {
+      for (const key of ['start', 'end', 'now']) stale.headers.delete('x-cloud-campaign-' + key);
+    }
+    tab.state.override = () => stale;
+    const before = tab.requests.length;
+    tab.fire(100);
+    await flush();
+    assert.equal(tab.out.innerHTML, '');
+    assert.equal(tab.requests.length - before, 1);
+    assert.equal(tab.timers.size, 0);
+    assert.equal(tab.nodes['member-retry'].hidden, false);
+    tab.state.override = null;
+    tab.poll();
+    await flush();
+    assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
+  }
+});
+
+test('a campaign does not replace a member’s open Settings form or grant new settings rights', async () => {
+  const tab = campaignTab(betaStart - 1, {page:'settings',read(name) {
+    return name === 'preferences' ? Response.json({
+      revision:1, preferences:{}, view_preferences:{ theme:'dark', font_size:'standard', page_size:100 },
+    }) : null;
+  }});
+  await flush();
+  const form = tab.out.children[0];
+  assert.ok(form);
+  for (const t of [betaStart, betaEnd]) {
+    tab.state.at = t;
+    tab.poll();
+    await flush();
+    assert.equal(tab.timers.size, 0);
+    assert.equal(tab.out.children[0], form);
+    assert.equal(tab.requests.filter(r => r.name === 'preferences').length, 1);
+  }
+});
+
+test('an expired preferences request also clears an already visible campaign view', async () => {
+  const pending = Promise.withResolvers();
+  const tab = campaignTab(betaEnd - 5000, {read: name => name === 'preferences' ? pending.promise : null});
+  await flush();
+  assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+  pending.resolve(new Response(null,{status:401}));
+  await flush();
+  assert.equal(tab.out.innerHTML, '');
+  assert.equal(tab.timers.size, 0);
+  assert.match(tab.nodes['member-state'].textContent, /アクセス権/);
+});
+
+test('temporary view-only accounts never read or save preferences', async () => {
+  for (const page of ['home','settings']) {
+    const tab = campaignTab(betaEnd - 400, {page, sharedSettings:true, guest:true});
+    await flush();
+    if (page === 'home') {
+      assert.equal(tab.out.innerHTML,'synthetic-private-content');
+      const message = element('p');
+      await tab.settingsDialog.mount(element('div'), message, {active:() => true});
+      assert.match(message.textContent, /閲覧専用/);
+    } else {
+      assert.match(tab.nodes['member-state'].textContent, /閲覧専用/);
+    }
+    assert.ok(tab.requests.every(r => r.name !== 'preferences'));
+    tab.state.override = () => new Response(null,{status:403});
+    tab.fire(400);
+    await flush();
+    assert.equal(tab.out.innerHTML, '');
+    assert.match(tab.nodes['member-state'].textContent,/アクセス権/);
+  }
+});
 
 const availableAnalysis = { date: '2026-11-18', symbol: '234A', state: 'EXPIRED', has_fundamental: true };
 const analysisItem = '1.2026-11-18.234A';

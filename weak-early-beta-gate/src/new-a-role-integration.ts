@@ -1,13 +1,13 @@
-import { hasMemberRoleConfiguration, isMemberViewPath, memberAudience, memberOrigin, roleFacade, type RoleEnv } from './new-a-role-facade';
+import { campaignActive, hasMemberRoleConfiguration, isMemberViewPath, memberAudience, memberOrigin, roleFacade, type RoleEnv } from './new-a-role-facade';
 import { memberServices, type MemberAdapters } from './new-a-member-services';
-import { reportIdentity, reportVerifiedSessionSubject } from './shared-report-gate';
+import { reportIdentity, reportSessionIdentity, reportVerifiedSessionSubject } from './shared-report-gate';
 import { cloudReportRole } from './cloud-role-authority';
 import type { CloudEnv } from './cloud-api';
 import { createMemberReferenceReader } from './new-a-member-reference';
 import { createNewAMemberCurrentReader } from './new-a-member-current';
 import { createNewAMemberProjectionReader } from './new-a-member-projection';
 import { createMemberPersonalReader, createMemberSettings } from './new-a-member-storage';
-import { memberReleaseAllows } from './new-a-member-release';
+import { memberReleaseScope } from './new-a-member-release';
 import { memberResponseObserver, OBSERVED_OWNER_MANIFEST } from './new-a-member-observation';
 import type { OperationalBuild } from './operational-readback';
 import { protectedReply, type TrustedOwnerContext } from './new-a-cloud';
@@ -93,17 +93,26 @@ function routeMemberView(
   }
   const services = adapters && memberServices({
     ...adapters,
-    identity: memberRequest => verifiedOwner
-      ? Promise.resolve({ subject: verifiedOwner, discord_authorized: true })
-      : reportIdentity(memberRequest, {
-      ...env,
-      REPORT_ROLE_LOOKUP: (subject, token) => cloudReportRole(env, subject, token, new URL(memberRequest.url).pathname),
-    }, true),
+    identity: async memberRequest => {
+      if (verifiedOwner) return { subject: verifiedOwner, discord_authorized: true };
+      const identity = await reportIdentity(memberRequest, {
+        ...env,
+        REPORT_ROLE_LOOKUP: (subject, token) => cloudReportRole(env, subject, token, new URL(memberRequest.url).pathname),
+      }, true);
+      // A missing guild membership is not a Free role. Require a valid Discord
+      // session independently, and allow only the time-limited public view.
+      if (scope === 'production' && audience === 'tiered' && campaignActive()
+        && identity.reason === 'discord_role_lookup_404') {
+        const session = await reportSessionIdentity(memberRequest, env);
+        if (session.subject && !session.reason) return { ...session, campaignViewerOnly: true as const };
+      }
+      return identity;
+    },
   }, env.SESSION_SECRET);
   return roleFacade(request, env, denial, services,
     (subject, tier) => {
       // A freshly verified owner retains access during a public release cutover.
-      if (verifiedOwner === subject && tier === 'premium') return Promise.resolve(true);
-      return memberReleaseAllows(env.CLOUD_MEMBER_DB, build, env.CLOUD_VERSION_METADATA, subject, tier);
+      if (verifiedOwner === subject && tier === 'premium') return Promise.resolve('enabled' as const);
+      return memberReleaseScope(env.CLOUD_MEMBER_DB, build, env.CLOUD_VERSION_METADATA, subject, tier);
     }, observe);
 }

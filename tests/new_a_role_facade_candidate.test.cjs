@@ -1,7 +1,7 @@
 const {test}=require('node:test'),a=require('node:assert/strict');
 const {modules}=require('./helpers/cloud-worker-modules.cjs');
-const {roleFacade:routeWithRelease}=modules().load('new-a-role-facade');
-const roleFacade=(request,env,denial,services)=>routeWithRelease(request,env,denial,services,async()=>true);
+const {roleFacade:routeWithRelease}=modules({clock:{now:Date.parse('2026-12-13T03:00:00Z')}}).load('new-a-role-facade');
+const roleFacade=(request,env,denial,services)=>routeWithRelease(request,env,denial,services,async()=>'enabled');
 const origin='https://tentei-kyokuchi-cloud.ipo-ken5-5489.workers.dev';
 const env={CLOUD_OWNER_ONLY_ENABLED:'true',CLOUD_MEMBER_VIEW_ENABLED:'true',CLOUD_MEMBER_AUDIENCE:'role_only',DISCORD_GUILD_ID:'1479418833352785944',DISCORD_ALLOWED_ROLE_IDS:'1487089073385373828',SESSION_SECRET:'synthetic-test-key'};
 const tieredStageOrigin = 'https://tentei-kyokuchi-cloud-member-stage.ipo-ken5-5489.workers.dev';
@@ -93,7 +93,7 @@ test('Free reaches shared history, aggregate analytics and own display settings 
   const observations = [];
   const observe = (res, actor, role) => observations.push([res.status, actor, role]);
   const tiered = { ...env, CLOUD_MEMBER_AUDIENCE: 'tiered' };
-  const call = (path, init) => routeWithRelease(req(path, init), tiered, deny(), s, async () => true, observe);
+  const call = (path, init) => routeWithRelease(req(path, init), tiered, deny(), s, async () => 'enabled', observe);
   for (const path of ['/', '/weak_early_beta_latest.html', '/weak_early_beta_analytics.html', '/weak_early_beta_settings.html']) {
     a.equal((await call(path)).status, 200);
   }
@@ -136,6 +136,55 @@ test('Free reaches shared history, aggregate analytics and own display settings 
   const paid = setup();
   a.equal((await roleFacade(req('/api/cloud/new-a-view/dashboard.json'), env, deny(), paid.s)).status, 200);
   a.deepEqual(paid.calls, [['aggregate', subject, 'premium']]);
+});
+
+test('the open beta uses server time, preserves the Free binding and drops in-flight results at expiry', async () => {
+  const start = Date.parse('2026-12-20T11:00:00Z'), end = Date.parse('2027-01-18T15:00:00Z');
+  const clock = { now: start - 1 };
+  const { roleFacade: route } = modules({ clock }).load('new-a-role-facade');
+  const subject = '123456789012345678';
+  const { s, calls } = setup({ subject, discord_authorized: false });
+  const tiered = { ...env, CLOUD_MEMBER_AUDIENCE: 'tiered' };
+  const path = '/api/cloud/new-a-view/';
+  const call = (name, init) => route(req(path + name, init), tiered, deny(), s, async () => 'enabled');
+  const before = await call('session');
+  a.equal(before.headers.get('x-cloud-member-access'), 'free');
+  a.equal(before.headers.get('x-cloud-campaign-start'), String(start));
+  a.equal(before.headers.get('x-cloud-campaign-end'), String(end));
+  a.equal(before.headers.get('x-cloud-campaign-now'), String(start - 1));
+  const session = before.headers.get('x-cloud-member-session');
+  const headers = { 'x-cloud-member-session': session, 'x-cloud-campaign-now': String(start),
+    'x-cloud-member-access': 'premium', 'x-cloud-campaign-view-only': 'false' };
+  a.equal((await call('dashboard.json', { headers })).status, 403);
+  for (clock.now of [start, end - 1]) {
+    const active = await call('session');
+    a.equal(active.headers.get('x-cloud-member-access'), 'premium');
+    a.equal(active.headers.get('x-cloud-member-session'), session);
+    a.equal(active.headers.get('x-cloud-campaign-now'), String(clock.now));
+    a.equal(active.headers.has('x-cloud-campaign-view-only'), false);
+    for (const route of ['dashboard.json', 'analytics.json', 'chart.json?preset=return_priority',
+      'reference.json?item=dashboard.return_priority', 'fundamental.json?item=sample']) {
+      const response = await call(route, { headers });
+      a.equal(response.status, 200);
+      a.equal(response.headers.get('cache-control'), 'private, no-store');
+      a.equal(response.headers.get('vary'), 'Cookie');
+      a.deepEqual(calls.at(-1), ['aggregate', subject, 'premium']);
+    }
+    a.equal((await call('personal.json', { headers })).status, 403);
+    a.equal((await call('preferences')).status, 403);
+    const settings = await call('preferences', { headers, method: 'PUT' });
+    a.equal(settings.headers.get('x-cloud-member-access'), 'premium');
+    a.deepEqual(calls.at(-1), ['preferences', subject, 'free']);
+  }
+  s.aggregate = async () => { clock.now = end; return new Response('private'); };
+  const pending = await call('dashboard.json', { headers });
+  a.equal(pending.status, 403);
+  a.deepEqual(await pending.json(), { error: 'campaign_expired' });
+  const after = await call('session');
+  a.equal(after.headers.get('x-cloud-member-access'), 'free');
+  a.equal(after.headers.get('x-cloud-member-session'), session);
+  a.equal(after.headers.has('x-cloud-campaign-end'), false);
+  a.equal((await call('dashboard.json', { headers })).status, 403);
 });
 
 test('private aggregate routes reject unsupported and repeated query parameters', async () => {

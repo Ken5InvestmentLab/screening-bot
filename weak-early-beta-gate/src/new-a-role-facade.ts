@@ -1,4 +1,5 @@
 import type { MemberResponseObserver } from './new-a-member-observation';
+import type { MemberReleaseScope } from './new-a-member-release';
 import { isMemberFreeReference } from './new-a-member-reference';
 
 export type RoleEnv = {
@@ -16,6 +17,7 @@ export type RoleIdentity = {
   subject?: string;
   reason?: string;
   discord_authorized?: boolean;
+  campaignViewerOnly?: true;
 };
 
 export type MemberTier = 'premium' | 'free';
@@ -38,6 +40,7 @@ const documents = new Set([
 const historyPath = '/api/cloud/new-a-view/history.json';
 const fundamentalPath = '/api/cloud/new-a-view/fundamental.json';
 const referencePath = '/api/cloud/new-a-view/reference.json';
+const personalPath = '/api/cloud/new-a-view/personal.json';
 const aggregates = new Map([
   [historyPath, 'page'],
   [fundamentalPath, 'item'],
@@ -45,12 +48,19 @@ const aggregates = new Map([
   ['/api/cloud/new-a-view/dashboard.json', null],
   ['/api/cloud/new-a-view/analytics.json', null],
   ['/api/cloud/new-a-view/chart.json', 'preset'],
-  ['/api/cloud/new-a-view/personal.json', null],
+  [personalPath, null],
 ]);
 const preferencesPath = '/api/cloud/new-a-view/preferences';
 const sessionPath = '/api/cloud/new-a-view/session';
 const memberSessionHeader = 'x-cloud-member-session';
 const memberAccessHeader = 'x-cloud-member-access';
+const campaignStart = Date.parse('2026-12-20T20:00:00+09:00');
+const campaignEnd = Date.parse('2027-01-19T00:00:00+09:00');
+
+export function campaignActive(now = Date.now()): boolean {
+  return now >= campaignStart && now < campaignEnd;
+}
+
 const assets = new Set([
   '/new-a-assets/member-loader.js',
   '/new-a-assets/member-presentation.js',
@@ -117,7 +127,7 @@ export function hasMemberRoleConfiguration(env: RoleEnv): boolean {
     && env.DISCORD_ALLOWED_ROLE_IDS === '1487089073385373828';
 }
 
-async function memberSessionTag(secret: string, subject: string, tier: MemberTier): Promise<string> {
+async function memberSessionTag(secret: string, subject: string, tier: MemberTier | 'guest'): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -128,7 +138,7 @@ async function memberSessionTag(secret: string, subject: string, tier: MemberTie
 
 export async function roleFacade(
   request: Request, env: RoleEnv, ownerDenial: Response | null, services: RoleServices | undefined,
-  productionAllowed?: (subject: string, tier: MemberTier) => Promise<boolean>,
+  productionAccess?: (subject: string, tier: MemberTier) => Promise<MemberReleaseScope>,
   observe?: MemberResponseObserver,
 ): Promise<Response | null> {
   if (!ownerDenial || env.CLOUD_MEMBER_VIEW_ENABLED !== 'true') return ownerDenial;
@@ -187,10 +197,19 @@ export async function roleFacade(
     }
     const tier: MemberTier = identity.discord_authorized ? 'premium' : 'free';
     const role = tier === 'premium' ? 'allowed' : 'denied';
-    if (releaseOrigin === 'production' && await productionAllowed?.(subject, tier) !== true) return ownerDenial;
+    const release = releaseOrigin === 'production' ? await productionAccess?.(subject, tier) : 'stage';
+    if (releaseOrigin === 'production' && release !== 'enabled' && release !== 'canary') return ownerDenial;
+    // Only public, tiered Cloud views receive the temporary presentation tier.
+    // Session bindings, settings and release policy always use the real identity.
+    const eligible = release === 'enabled' && audience === 'tiered' && tier === 'free';
+    const guest = identity.campaignViewerOnly === true;
+    const preview = eligible && campaignActive();
+    const access = preview ? 'premium' : tier;
+    if (guest && !preview) return reject(request, 503, 'authentication_unavailable');
+    if (guest && preferences) return reject(request, 403, 'campaign_view_only');
     const freeAggregate = pathname === historyPath || (pathname === referencePath
       && isMemberFreeReference(url.searchParams.get('item') ?? ''));
-    if (tier === 'free' && (audience === 'role_only' || (aggregate && !freeAggregate))) {
+    if (tier === 'free' && (audience === 'role_only' || pathname === personalPath || (aggregate && !freeAggregate && !preview))) {
       const response = document ? roleRequiredPage(request) : reject(request, 403, 'role_required');
       observe?.(response, subject, role);
       return response;
@@ -200,18 +219,30 @@ export async function roleFacade(
       && expectedSession === null) return reject(request, 403, 'member_session_required');
     if (session || expectedSession !== null) {
       if (!env.SESSION_SECRET) return reject(request, 503, 'member_service_unavailable');
-      const tag = await memberSessionTag(env.SESSION_SECRET, subject, tier);
-      if (session) return new Response(null, {
-        status: 204, headers: { ...privateHeaders, [memberSessionHeader]: tag, [memberAccessHeader]: tier },
-      });
+      const tag = await memberSessionTag(env.SESSION_SECRET, subject, guest ? 'guest' : tier);
+      if (session) {
+        const now = Date.now();
+        if (guest && !campaignActive(now)) return reject(request, 403, 'campaign_expired');
+        const headers = new Headers({ ...privateHeaders, [memberSessionHeader]: tag,
+          [memberAccessHeader]: eligible && campaignActive(now) ? 'premium' : tier });
+        if (eligible && now < campaignEnd) {
+          headers.set('x-cloud-campaign-start', String(campaignStart));
+          headers.set('x-cloud-campaign-end', String(campaignEnd));
+          headers.set('x-cloud-campaign-now', String(now));
+          if (guest) headers.set('x-cloud-campaign-view-only', 'true');
+        }
+        return new Response(null, { status: 204, headers });
+      }
       if (expectedSession !== tag) return reject(request, 403, 'member_session_changed');
     }
     const handler = document ? services.document : preferences ? services.preferences
       : aggregate ? services.aggregate : services.asset;
-    const response = await handler(request, subject, tier);
+    const response = await handler(request, subject, preferences ? tier : access);
+    // Drop results that were still being prepared at the exclusive end.
+    if (preview && !preferences && !campaignActive()) return reject(request, 403, 'campaign_expired');
     const headers = new Headers(response.headers);
     for (const [key, value] of Object.entries(privateHeaders)) headers.set(key, value);
-    headers.set(memberAccessHeader, tier);
+    headers.set(memberAccessHeader, preferences && !campaignActive() ? tier : access);
     const finalResponse = new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers });
     observe?.(finalResponse, subject, role);
     return finalResponse;

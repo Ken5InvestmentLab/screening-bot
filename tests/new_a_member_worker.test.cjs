@@ -18,7 +18,8 @@ const otherFree = '555555555555555555';
 const dateTime = day + 'T08:00:00Z';
 const digest = text => createHash('sha256').update(text).digest('hex');
 const loadSql = name => fs.readFileSync(path.resolve(__dirname, '../weak-early-beta-gate', name), 'utf8');
-const workerModules = modules();
+const clock = { now: Date.parse('2026-12-13T03:00:00Z') };
+const workerModules = modules({ clock });
 const worker = workerModules.load('index').default;
 const sourceCommit = workerModules.load('operational-build.generated').operationalBuild.source_commit;
 const workerVersion = '87654321-4321-4321-aaaa-123456789abc';
@@ -126,7 +127,7 @@ function setup(t, { report } = {}) {
       fetch: async (url, options) => {
         assert.equal(url, 'https://cloud-role-authority.invalid/check');
         const { accessToken } = JSON.parse(options.body);
-        const now = Date.now();
+        const now = clock.now;
         return Response.json({ status: [...paid].some(subject => accessToken === 'fixture-' + subject) ? 'paid' : 'free',
           checkedAt: now, validUntil: now + 60000, source: 'discord' });
       },
@@ -135,7 +136,7 @@ function setup(t, { report } = {}) {
   const request = async (route, user, origin = stage) => {
     const headers = {};
     if (user) {
-      const now = Math.floor(Date.now() / 1000);
+      const now = Math.floor(clock.now / 1000);
       const cookie = await makeSession({ sub: user, accessToken: 'fixture-' + user, exp: now + 1800,
         tokenExp: now + 1800, roleCheckedAt: now, roles: [] }, env.SESSION_SECRET);
       headers.cookie = '__Host-report_gate_session=' + encodeURIComponent(cookie);
@@ -224,6 +225,93 @@ test('complete Worker accepts each history operating level for both tiers and re
     assert.equal((await call(dashboard+'?preset=medium',user)).status,400);
     assert.equal((await call('/api/cloud/new-a-finite/input/manifest.json',user)).status,403);
   }
+});
+
+test('Cloud open beta grants only shared views under the full production release', async t => {
+  const previous = clock.now;
+  t.after(() => { clock.now = previous; });
+  clock.now = Date.parse('2026-12-20T20:00:00+09:00');
+  const f = productionFixture(t);
+  f.migrate();
+  const tiered = { ...f.env, CLOUD_MEMBER_AUDIENCE: 'tiered' };
+  const missingRole = status => ({ ...tiered, CLOUD_ROLE_AUTHORITY: {
+    idFromName: key => key,
+    get: () => ({ fetch: async () => Response.json({
+      status: 'unavailable', reason: 'discord_role_lookup_' + status, retryAfterSeconds: 5,
+    }) }),
+  } });
+  const guest = missingRole(404);
+  const nonce = 'b7'.repeat(32);
+  const sign = subject => createHmac('sha256', Buffer.from(nonce, 'hex'))
+    .update(JSON.stringify(['new-a-member-rollout-subject-v1', sourceCommit, workerVersion, subject])).digest('hex');
+  f.setPolicy('canary', { nonce, tag: sign(allowed), freeTag: sign(denied) });
+  assert.equal((await f.call(dashboard, denied, tiered)).status, 403);
+  assert.equal((await f.call(sessionPath, denied, tiered)).headers.get('x-cloud-member-access'), 'free');
+  assert.equal((await f.call(dashboard, denied, guest)).status, 503);
+  assert.equal((await f.call(sessionPath, otherFree, tiered)).status, 403);
+  f.setPolicy('enabled');
+  assert.equal((await f.call(sessionPath, denied)).status, 403, 'role-only stays closed');
+  const stageEnv = { ...tiered, CLOUD_MEMBER_STAGE_ORIGIN: stage, PUBLIC_BASE_URL: stage };
+  assert.equal((await worker.fetch(await f.request(dashboard, denied), stageEnv)).status, 403);
+  const premium = await f.call(sessionPath, allowed, tiered);
+  assert.equal(premium.headers.get('x-cloud-member-access'), 'premium');
+  assert.equal(premium.headers.has('x-cloud-campaign-now'), false);
+  assert.equal((await f.call(sessionPath, undefined, guest)).status, 401);
+  for (const status of [401, 403, 429, 503]) {
+    assert.equal((await f.call(dashboard, denied, missingRole(status))).status, 503);
+  }
+  const now = Math.floor(clock.now / 1000);
+  for (const times of [{ exp: now - 1, tokenExp: now + 1800 }, { exp: now + 1800, tokenExp: now - 1 }]) {
+    const cookie = await makeSession({ sub: denied, accessToken: 'fixture-' + denied, ...times,
+      roleCheckedAt: now, roles: [] }, guest.SESSION_SECRET);
+    const req = new Request(production + dashboard, { headers: { cookie: '__Host-report_gate_session=' + encodeURIComponent(cookie) } });
+    assert.equal((await worker.fetch(req, guest)).status, 401);
+  }
+  const paidData = await (await f.call(dashboard, allowed, tiered)).json();
+  assert.equal(paidData.today.length, 1);
+  const tags = [];
+  for (const env of [tiered, guest]) {
+    const session = await f.call(sessionPath, denied, env);
+    assert.equal(session.status, 204);
+    const tag = session.headers.get('x-cloud-member-session');
+    tags.push(tag);
+    assert.equal(session.headers.get('x-cloud-member-access'), 'premium');
+    assert.equal(session.headers.get('x-cloud-campaign-view-only'), env === guest ? 'true' : null);
+    assert.equal((await f.call(documentPath, denied, env)).status, 200);
+    const data = await (await f.call(dashboard, denied, env)).json();
+    assert.notEqual(data.generation, paidData.generation, 'generation remains account-bound');
+    assert.deepEqual(data, { ...paidData, generation: data.generation });
+    for (const path of [ownerManifest, '/api/cloud/new-a-finite/notification-preferences', '/api/cloud/new-a-view/personal.json']) {
+      assert.equal((await f.call(path, denied, env)).status, 403, path);
+    }
+    const request = await f.request(preferences, denied, production);
+    request.headers.set('x-cloud-member-session', tag);
+    const result = await worker.fetch(request, env);
+    if (env === guest) {
+      assert.equal(result.status, 403);
+      assert.deepEqual(await result.json(), { error: 'campaign_view_only' });
+      assert.equal((await worker.fetch(new Request(request, { method: 'PUT' }), env)).status, 403);
+    } else {
+      assert.equal(result.status, 200);
+      const state = await result.json();
+      const body = JSON.stringify({ expected_revision: state.revision, save_binding: state.save_binding,
+        preferences: { ...state.preferences, base_shares: 200 }, view_preferences: state.view_preferences });
+      request.headers.set('origin', production);
+      request.headers.set('content-type', 'application/json');
+      assert.equal((await worker.fetch(new Request(request, { method: 'PUT', body }), env)).status, 400);
+    }
+  }
+  assert.notEqual(tags[0], tags[1]);
+  f.setPolicy('off');
+  assert.equal((await f.call(sessionPath, denied, tiered)).status, 403);
+  assert.equal((await f.call(sessionPath, denied, guest)).status, 403);
+  f.setPolicy('enabled');
+  clock.now = Date.parse('2027-01-19T00:00:00+09:00');
+  assert.equal((await f.call(dashboard, denied, tiered)).status, 403);
+  assert.equal((await f.call(dashboard, denied, guest)).status, 503);
+  assert.equal((await f.call(dashboard, allowed, tiered)).status, 200);
+  const restored = await (await f.call(history, denied, tiered)).json();
+  assert.deepEqual(restored.rows, [closed]);
 });
 
 test('an authenticated Free member can save only their display settings in the tiered Worker', async t => {
@@ -567,7 +655,7 @@ const observationBuild = workerModules.load('operational-build.generated').opera
 function observationFixture(t) {
   const f = setup(t);
   const tasks = [];
-  const now = Date.now();
+  const now = clock.now;
   const windowId = 'ab'.repeat(32);
   const key = '51'.repeat(32);
   const subjects = [allowed, denied];
@@ -662,7 +750,7 @@ test('feeds no observation for unrelated actor, expired or mismatched window, or
   assert.equal((await f.call(documentPath, allowed)).status, 200);
   assert.equal(f.rows().length, 0);
   for (const override of [{ origin: production }, { id: '11111111-1111-4111-8111-111111111111' },
-    { build: 'c'.repeat(64) }, { source: 'd'.repeat(40) }, { opens: Date.now() - 10_000, closes: Date.now() - 1 }]) {
+    { build: 'c'.repeat(64) }, { source: 'd'.repeat(40) }, { opens: clock.now - 10_000, closes: clock.now - 1 }]) {
     f.open(override);
     assert.equal((await f.call(documentPath, allowed)).status, 200);
     assert.equal(f.rows().length, 0);

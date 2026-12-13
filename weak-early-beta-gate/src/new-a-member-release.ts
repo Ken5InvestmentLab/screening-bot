@@ -23,13 +23,15 @@ function decodeHex64(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from({ length: 32 }, (_, i) => parseInt(value.slice(i * 2, i * 2 + 2), 16));
 }
 
-export async function memberReleaseAllows(
+export type MemberReleaseScope = 'enabled' | 'canary' | false;
+
+export async function memberReleaseScope(
   db: Pick<D1Database, 'withSession'> | undefined,
   build: OperationalBuild,
   metadata: WorkerVersion | undefined,
   subject: string,
   tier: MemberTier = 'premium',
-): Promise<boolean> {
+): Promise<MemberReleaseScope> {
   const source = build.source_commit;
   const workerVersion = metadata?.id;
   if (!db || !workerVersion || !version.test(workerVersion) || metadata?.tag !== source
@@ -41,7 +43,7 @@ export async function memberReleaseAllows(
     if (!row || !Number.isSafeInteger(row.revision) || row.revision < 1 || row.source_commit !== source
       || row.worker_version_id !== workerVersion) return false;
     if (row.mode === 'enabled') return row.canary_nonce === null && row.canary_subject_hmac === null
-      && row.canary_free_subject_hmac === null;
+      && row.canary_free_subject_hmac === null ? 'enabled' : false;
     if (row.mode !== 'canary' || typeof row.canary_nonce !== 'string' || !hex256.test(row.canary_nonce)
       || typeof row.canary_subject_hmac !== 'string' || !hex256.test(row.canary_subject_hmac)
       || typeof row.canary_free_subject_hmac !== 'string' || !hex256.test(row.canary_free_subject_hmac)
@@ -50,7 +52,7 @@ export async function memberReleaseAllows(
     const key = await crypto.subtle.importKey('raw', decodeHex64(row.canary_nonce), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
     const message = encoder.encode(JSON.stringify(['new-a-member-rollout-subject-v1', source, workerVersion, subject]));
     const target = tier === 'free' ? row.canary_free_subject_hmac : row.canary_subject_hmac;
-    return await crypto.subtle.verify('HMAC', key, decodeHex64(target), message);
+    return await crypto.subtle.verify('HMAC', key, decodeHex64(target), message) ? 'canary' : false;
   } catch {
     return false;
   }

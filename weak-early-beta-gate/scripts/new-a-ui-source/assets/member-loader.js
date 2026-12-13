@@ -94,6 +94,9 @@
   let memberAccess = null;
   let attempt;
   let accessCheck;
+  let accessController;
+  let campaign = null;
+  let pendingBoundary = null;
   let fundamentalPage = null;
   let openFundamental = null;
   let historySearch = null;
@@ -104,6 +107,60 @@
   const referenceTags = new Set(('article section div h2 h3 h4 h5 p span small strong b em abbr details summary '
     + 'dl dt dd ol ul li table thead tbody tfoot caption tr th td colgroup col time button a br '
     + 'svg g line polyline path rect text title desc defs clippath circle polygon ellipse lineargradient stop template').split(' '));
+
+  // Session tags identify the real account and role. A temporary view can change
+  // without changing that identity. Only /session can grant the next view.
+  function campaignWindow(headers, access, requestedAt) {
+    const start = headers.get('x-cloud-campaign-start');
+    const end = headers.get('x-cloud-campaign-end');
+    const now = headers.get('x-cloud-campaign-now');
+    const guest = headers.get('x-cloud-campaign-view-only');
+    if ([start, end, now, guest].every(value => value === null)) return null;
+    const active = Number(now) >= Number(start);
+    if (![start, end, now].every(value => /^\d{13}$/.test(value)) || Number(start) >= Number(end)
+      || Number(now) >= Number(end) || active !== (access === 'premium')
+      || (guest !== null && (guest !== 'true' || !active))) throw Error(unavailable);
+    // Exclude the full round trip from the remaining grant. Never use the
+    // device's wall clock to decide whether the campaign is active.
+    const elapsed = Math.max(0, clock() - requestedAt);
+    const remaining = active ? Number(end) - Number(now) - elapsed : Number(start) - Number(now);
+    if (remaining <= 0) throw Error(unavailable);
+    return { active, viewOnly: guest === 'true', remaining, latency: active ? elapsed : 0 };
+  }
+
+  function clock() {
+    return g.performance?.now() ?? Date.now();
+  }
+
+  function watchCampaign(next) {
+    if (campaign?.timer !== undefined) g.clearTimeout(campaign.timer);
+    campaign = next;
+    if (!next) return;
+    // One month exceeds the maximum delay of a browser timer. A long wait
+    // is split locally; there is no extra polling or client-side upgrade.
+    function schedule(remaining) {
+      const delay = Math.min(remaining, 0x7fffffff);
+      next.timer = g.setTimeout(() => {
+        if (campaign !== next) return;
+        if (remaining > delay) return schedule(remaining - delay);
+        renewView(next.latency);
+      }, Math.ceil(delay));
+    }
+    schedule(next.remaining);
+  }
+
+  function renewView(latency = 0) {
+    const previous = { session: memberSession, active: Boolean(campaign?.active) };
+    clearDisplay(unavailable);
+    pendingBoundary = previous;
+    // Clear early, but ask for the new view only after the server has crossed
+    // the boundary, even if the previous session request was slow.
+    if (document.visibilityState !== 'visible') return;
+    if (latency <= 0) { void load(); return; }
+    g.setTimeout(() => {
+      if (pendingBoundary === previous && document.visibilityState === 'visible' && !attempt) void load();
+    }, Math.ceil(latency));
+  }
 
   async function optionalReference(item, options) {
     let result;
@@ -430,7 +487,7 @@
     const [summary, chart, personal, dashboard] = await Promise.all([
       transport.analytics(options),
       transport.chart(selected, options),
-      analytics ? transport.personal(options) : null,
+      analytics && !campaign?.active ? transport.personal(options) : null,
       analytics ? null : transport.dashboard(options),
     ]);
     return { summary, chart, personal, dashboard };
@@ -441,7 +498,7 @@
       const storage = g.sessionStorage;
       if (!storage) return;
       // Scope the in-tab display choice without storing the authenticated session tag.
-      const digest = new Uint8Array(await g.crypto.subtle.digest('SHA-256', new TextEncoder().encode(access + ':' + session)));
+      const digest = new Uint8Array(await g.crypto.subtle.digest('SHA-256', new TextEncoder().encode((campaign?.active ? 'free' : access) + ':' + session)));
       if (memberSession !== session || memberAccess !== access) return;
       const scope = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
       presetStorageKey = 'cloud-operating-level:' + scope;
@@ -472,6 +529,11 @@
   }
 
   function clearDisplay(message, reauthenticate = false) {
+    watchCampaign(null);
+    pendingBoundary = null;
+    accessController?.abort();
+    accessController = undefined;
+    accessCheck = undefined;
     g.CloudSettingsDialog?.close(true);
     stopHistory();
     // Keep just the user's controls on a generation conflict, never rows or credentials on disk.
@@ -515,19 +577,44 @@
   async function verifyAccess(hideUntilChecked = false) {
     if (hideUntilChecked) suspendDisplay();
     if (accessCheck) return accessCheck;
+    const controller = new AbortController();
+    accessController = controller;
     const check = (async () => {
       try {
-        const response = await request('session', { timeout: 8000 });
+        const requestedAt = clock();
+        const response = await request('session', { signal: controller.signal, timeout: 8000 });
+        if (controller.signal.aborted) return false;
         const session = response.headers.get('x-cloud-member-session');
-        const access = response.headers.get('x-cloud-member-access');
+        let access = response.headers.get('x-cloud-member-access');
         if (response.status !== 204 || !isToken(session) || (access !== 'premium' && access !== 'free')) {
           clearDisplay(denied(response) ? accessDenied : unavailable, requiresLogin(response));
           return false;
         }
-        if (memberSession !== null && (memberSession !== session || memberAccess !== access)) {
+        const nextCampaign = campaignWindow(response.headers, access, requestedAt);
+        // A dedicated Settings page needs no temporary privilege or refresh.
+        const settingsOnly = document.body.dataset.page === 'settings' && !nextCampaign?.viewOnly;
+        if (settingsOnly && nextCampaign) access = 'free';
+        if ((pendingBoundary && pendingBoundary.session !== session) || (memberSession && memberSession !== session)) {
           clearDisplay(accessDenied);
           return false;
         }
+        // Never loop on a stale session response at the boundary, or silently
+        // convert an expiring grant into indefinite Premium access.
+        if ((pendingBoundary && nextCampaign && pendingBoundary.active === nextCampaign.active)
+          || ((pendingBoundary?.active || campaign?.active) && !nextCampaign && access === 'premium')) {
+          throw Error(unavailable);
+        }
+        pendingBoundary = null;
+        if (memberSession !== null && memberAccess !== access) {
+          // A background tab may have slept through the scheduled timeout.
+          if (attempt && (nextCampaign?.active || campaign?.active)) {
+            renewView();
+            return false;
+          }
+          clearDisplay(accessDenied);
+          return false;
+        }
+        if (attempt) watchCampaign(settingsOnly ? null : nextCampaign);
         const newSession = memberSession === null;
         memberSession = session;
         memberAccess = access;
@@ -539,14 +626,16 @@
           }
           pendingSearch = null;
         }
-        if (memberSession !== session) return false;
+        if (controller.signal.aborted || memberSession !== session) return false;
         return true;
       } catch {
-        clearDisplay(unavailable);
+        if (!controller.signal.aborted) clearDisplay(unavailable);
         return false;
       }
     })();
     accessCheck = check.finally(() => {
+      if (accessController !== controller) return;
+      accessController = undefined;
       out.hidden = document.visibilityState !== 'visible';
       accessCheck = undefined;
     });
@@ -880,6 +969,10 @@
   async function openSettings(target, message, context) {
     const session = memberSession;
     const active = () => context.active() && memberSession === session && memberAccess !== null;
+    if (campaign?.viewOnly) {
+      if (active()) message.textContent = 'オープンβテストの閲覧専用です。設定を保存するにはDiscordサーバーへの参加が必要です。';
+      return;
+    }
     await prepareSettings();
     if (!active()) return;
     await g.mountMemberSettings(target, message, {
@@ -1044,12 +1137,14 @@
         await openSettings(out, status, { signal, active });
         return;
       }
-      if (displayRevision < 0) {
+      if (displayRevision < 0 && !campaign?.viewOnly) {
         const session = memberSession;
         // Preferences are independent of market data and must not delay the cards.
         void g.NewAMemberTransport.preferences({ signal, session })
           .then(saved => { if (active()) applyDisplaySettings(saved, session); })
-          .catch(() => {});
+          .catch(error => {
+            if (active() && error.message === accessDenied) clearDisplay(accessDenied, error.requiresLogin);
+          });
       }
 
       const options = { signal, generation: snapshot, session: memberSession,preset:selected };

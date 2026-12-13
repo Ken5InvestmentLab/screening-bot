@@ -374,13 +374,13 @@ test('free dashboard shares the Premium section order with data-free locked rows
  const premium=ui.view(premiumHome);
  a.deepEqual(headings(html),['対象日の動き','現在の仮想保有','現在の監視','検出履歴']);
  a.deepEqual(headings(html),headings(premium));
- const rowsWithUpgrade=Array.from(html.matchAll(/<details class="member-locked-row">([\s\S]*?)<\/details>/g));
+ const rowsWithUpgrade=Array.from(html.matchAll(/<div class="member-locked-row">([\s\S]*?)<\/div>/g));
  a.equal(rowsWithUpgrade.length,3);
- for(const [index,[,body]] of rowsWithUpgrade.entries()){
-  a.ok(body.includes('<summary aria-label="' + headings(html)[index] + 'の詳細を見る">'));
-  a.match(body,/<span class="member-locked-message">銘柄・詳細はPremium限定<\/span><span class="member-locked-action">詳細を見る<\/span><\/summary>/);
-  a.match(body,/<a class="member-purchase" href="\/purchase">Premiumアクセス権を購入する<\/a><\/div>$/);
+ for(const [,body] of rowsWithUpgrade){
+  a.equal(body,'<span class="member-locked-message">銘柄・詳細はPremium限定</span>'
+   +'<a class="member-purchase" href="/purchase">Premiumアクセス権を購入する</a>');
  }
+ a.doesNotMatch(html,/<details class="member-locked-row"|member-locked-action|member-locked-upgrade/);
  a.equal((html.match(/href="\/purchase"/g)||[]).length,rowsWithUpgrade.length);
  a.doesNotMatch(premium,/member-locked-row/);
  a.match(ui.freeHome(),/member-locked-row/);

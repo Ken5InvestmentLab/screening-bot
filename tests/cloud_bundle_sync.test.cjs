@@ -2,6 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process'),{createHash}=require('node:crypto');
 const repo=path.resolve(__dirname,'..'),sourceGate=path.join(repo,'weak-early-beta-gate'),baseline=process.env.NEW_A_TEST_BASELINE_ROOT||repo;
 const {pathToFileURL}=require('node:url');
+const helpIntro=/<div class="cloud-help-copy">\s*<p>AIが考案したスイングトレード手法で、実際に売買した場合を想定したシミュレーション結果を公開しています。特定の銘柄を推奨するものではありません。<\/p>/;
 function checkHelp(html){
  const nav=html.match(/<nav class="nav"[\s\S]*?<\/nav>/)[0];
  const opener=nav.match(/<button id="cloud-help-open"[^>]*>ヘルプ<\/button>/)[0];
@@ -11,6 +12,7 @@ function checkHelp(html){
  const popup=html.match(/<dialog id="cloud-help-dialog"[\s\S]*?<\/dialog>/)[0];
  assert.match(popup,/aria-labelledby="cloud-help-title"/);
  assert.match(popup,/aria-label="ヘルプを閉じる"/);
+ assert.match(popup,helpIntro);
  assert.match(popup,/<section class="cloud-help-section cloud-help-disclaimer" aria-labelledby="cloud-help-disclaimer-title">\s*<h3 id="cloud-help-disclaimer-title">免責事項<\/h3>/);
  assert.match(popup,/売買手数料と税金を考慮していません/);
  assert.match(popup,/株価や開示情報には誤りや遅れが生じる場合があります/);
@@ -87,6 +89,7 @@ test('actual sync builds the exact data-free public inventory and a worker-only 
  checkHelp(freeHome);
  assert.equal(freeHome,premiumHome);
  assert.equal(freeSettings,premiumSettings);
+ checkHelp(freeSettings);
  for (const html of [freeHome, freeSettings]) {
   for (const name of ['member-presentation', 'member-loader']) {
    assert.match(html, new RegExp('<script src="/new-a-assets/' + name + '[.]js" defer fetchpriority="high"></script>'));
@@ -110,6 +113,7 @@ test('actual sync builds the exact data-free public inventory and a worker-only 
  const premiumAnalytics = renderMemberFrame('/weak_early_beta_analytics.html', 'premium');
  const freeAnalytics = renderMemberFrame('/weak_early_beta_analytics.html', 'free');
  for (const html of [premiumAnalytics, freeAnalytics]) {
+  checkHelp(html);
   assert.match(html, /src="\/new-a-assets\/reference-analytics\.js"/);
   assert.match(html, /aria-current="page" href="\.\/weak_early_beta_analytics\.html">アナリティクス<\/a>/);
  }
@@ -134,6 +138,7 @@ test('generated owner frames use descriptive history labels and direct settings 
  checkHelp(dashboard);
  checkHelp(settings);
  assert.match(directHelp,/<h1 id="cloud-help-page-title">ヘルプ<\/h1>/);
+ assert.match(directHelp.match(/<section class="panel cloud-help-page"[\s\S]*?<\/section>/)[0],helpIntro);
  assert.doesNotMatch(directHelp,/監視から試算まで|画面を開く/);
  assert.match(dashboard,/<div>試算条件<\/div>/);
  assert.match(dashboard,/<dialog id="cloud-settings-dialog"/);

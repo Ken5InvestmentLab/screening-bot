@@ -42,6 +42,18 @@
 
   function mount(root, loadDaily) {
     root.querySelector('section[aria-labelledby="analytics-export"]')?.remove();
+    // The retained overview predates display-only account settings. Update the
+    // member presentation without changing the published simulation or Free view.
+    const conditions = root.querySelector('#cloud-applied-summary')?.closest('details');
+    const heading = conditions?.querySelector('summary');
+    if (heading) {
+      heading.textContent = '成績の試算条件';
+      conditions.querySelector('a[href="./weak_early_beta_settings.html"]')?.remove();
+      const explanation = document.createElement('p');
+      explanation.className = 'note';
+      explanation.textContent = 'この成績は全会員共通の条件で試算しています。表示設定を変更しても成績は変わりません。';
+      heading.after(explanation);
+    }
     const { wholeYen } = global.NewAMemberPresentation;
     roundYenText(root, wholeYen);
     const yen = value => value === null ? '未確定' : wholeYen(value) + '円';

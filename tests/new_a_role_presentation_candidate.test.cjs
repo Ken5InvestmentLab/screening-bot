@@ -80,7 +80,7 @@ test('saved dashboard references merge candidate and other cards without droppin
 });
 test('shared dashboard follows the prior owner heading, daily cards, holdings, watch and history order',()=>{
  const html=ui.view({...premiumHome,chartRows:[{date:premiumHome.asOf,equity_yen:9500,holding_count:2}]});
- const order=['データ更新日','ダッシュボード','運用レベル','対象日の動き',
+ const order=['最終公開分の対象日','ダッシュボード','運用レベル','対象日の動き',
   '234A','456A','567A','現在の仮想保有','現在の監視','345A','>検出履歴<'];
  let previous=-1;
  for(const label of order){
@@ -98,8 +98,8 @@ test('shared dashboard follows the prior owner heading, daily cards, holdings, w
  a.match(html,/cloud-transition--hold-start/);
  a.match(html,/cloud-transition--hold-end/);
  a.match(html,/aria-label="対象日の件数".*監視開始 <b>1件.*仮想保有開始 <b>1件.*仮想保有終了 <b>1件/);
- a.match(html,/<p class="note">データ更新日 <time datetime="2026-11-19">2026-11-19<\/time><\/p>/);
- a.equal((html.match(/データ更新日/g)||[]).length,1);
+ a.match(html,/<span id="member-date-label">最終公開分の対象日<\/span> <time datetime="2026-11-19">2026-11-19<\/time><\/p>/);
+ a.equal((html.match(/最終公開分の対象日/g)||[]).length,1);
  a.doesNotMatch(html,/<select|owner-only|39213|決済件数|新A|（A）|運用レベルは|仮想保有の動き|日次資金推移|対象 <time/);
 });
 test('shared action details use only the verified projected candidate code',()=>{
@@ -222,11 +222,14 @@ test('both pages default to 利益優先 and retain the chosen radio for the sam
  const anotherUser=await renderLevelPage({mode:'analytics',session:'a'.repeat(64),storage});
  a.equal(anotherUser.initial.selected,'return_priority');
  a.deepEqual(anotherUser.requested,['return_priority']);
- let freeStorageReads=0;
- const freeStorage={getItem(){freeStorageReads++;return 'defensive';}};
- const free=await renderLevelPage({mode:'home',session,storage:freeStorage,access:'free'});
+ const free=await renderLevelPage({mode:'home',session,storage,access:'free'});
  a.equal(free.initial.access,'free');
- a.equal(freeStorageReads,0);
+ a.equal(free.initial.selected,'return_priority');
+ await free.choose('defensive');
+ a.equal((await renderLevelPage({mode:'home',session,storage,access:'free'})).initial.selected,'defensive');
+ a.equal((await renderLevelPage({mode:'home',session:'b'.repeat(64),storage,access:'free'})).initial.selected,'return_priority');
+ a.equal((await renderLevelPage({mode:'home',session,storage,access:'premium'})).initial.selected,'medium');
+ a.ok(![...stored.keys()].some(key=>key.includes(session)));
  a.deepEqual(free.requested,[]);
 });
 test('the radio remains usable when the browser blocks tab storage', {timeout:3000}, async()=>{
@@ -318,7 +321,7 @@ test('reference history shows the selected settlement instead of legacy referenc
  a.match(html,/cloud-history-result positive/);
  a.doesNotMatch(html,/5営業日後 終値|6営業日後 始値|価格のみ参照/);
  a.match(html,/data-member-history-details aria-expanded="false">詳細を見る/);
- for (const control of ['証券コード・銘柄名で検索','開始日','終了日','新しい順','古い順','証券コード順','検索をクリア']) {
+ for (const control of ['証券コード・銘柄名で検索','検出日（開始日）','検出日（終了日）','決済日の新しい順','決済日の古い順','証券コード順','検索をクリア']) {
   a.ok(html.includes(control),control);
  }
  a.match(html,/data-member-fundamental="2\.2026-11-10\.234A">ファンダ/);

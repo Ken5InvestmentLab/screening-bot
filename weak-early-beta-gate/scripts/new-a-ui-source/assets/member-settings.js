@@ -161,20 +161,35 @@
   const ui = createForm(out,{displayOnly:true});
   const endpoint = '/api/cloud/new-a-view/preferences';
   async function request(options = {}) {
-   const response = await fetch(endpoint,{ credentials:'same-origin',cache:'no-store',redirect:'manual',signal,
-    ...options,headers:{...options.headers,'x-cloud-member-session':session} });
-   const reauthenticate = response.type === 'opaqueredirect' || response.status === 401;
-   if (reauthenticate || response.status === 403) {
-    if (active()) accessDenied(reauthenticate);
-    throw Error('access_denied');
+   const controller = new AbortController();
+   const abort = () => controller.abort();
+   const ended = new Promise((_,reject) => controller.signal.addEventListener('abort',
+    () => reject(Error('settings_request_ended')), { once:true }));
+   signal.addEventListener('abort',abort,{once:true});
+   if (signal.aborted) abort();
+   const timer = setTimeout(abort,options.method === 'PUT' ? 12000 : 8000);
+   try {
+    return await Promise.race([ended,fetch(endpoint,{ credentials:'same-origin',cache:'no-store',redirect:'manual',
+     ...options,signal:controller.signal,headers:{...options.headers,'x-cloud-member-session':session} }).then(response => {
+      if (controller.signal.aborted) throw Error('settings_request_ended');
+      const reauthenticate = response.type === 'opaqueredirect' || response.status === 401;
+      if (reauthenticate || response.status === 403) {
+       if (active()) accessDenied(reauthenticate);
+       throw Error('access_denied');
+      }
+      if (options.method === 'PUT') return response;
+      if (!response.ok) throw Error('load');
+      return response.json();
+     })]);
+   } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort',abort);
    }
-   return response;
   }
   async function read() {
-   const response = await request();
-   if (!response.ok) throw Error('load');
-   const saved = await response.json();
+   const saved = await request();
    if (!active() || !await verifyAccess()) throw Error('access_denied');
+   if (!Number.isSafeInteger(saved?.revision) || !saved.view_preferences || !saved.preferences) throw Error('load');
    return saved;
   }
   async function reload() {
@@ -186,6 +201,7 @@
    ui.lock(false);
    onLoaded(saved);
   }
+  let pending = null;
   ui.cancel.addEventListener('click',() => {
    if (!active()) return;
    if (close) return close();
@@ -195,34 +211,52 @@
   ui.form.addEventListener('submit',async event => {
    event.preventDefault();
    if (!active() || ui.save.disabled) return;
-   for (const [group,key,value] of ui.edits()) model.edit(group,key,value);
-   const body = model.begin();
    ui.lock(true);
-   setBusy(true);
-   status.textContent = '設定を保存しています。';
    try {
-    const response = await request({ method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body) });
-    if (!active()) return;
-    if (response.status === 409) {
-     await reload();
-     if (active()) status.textContent = '別の更新がありました。保存済みの設定を読み直しました。';
-     return;
+    // A lost response may still have committed. A subsequent click only reads
+    // the authoritative revision until this particular write is reconciled.
+    if (!pending) {
+     for (const [group,key,value] of ui.edits()) model.edit(group,key,value);
+     const body = model.begin();
+     pending = { body, conflict:false };
+     setBusy(true);
+     status.textContent = '設定を保存しています。';
+     const response = await request({ method:'PUT',headers:{'content-type':'application/json'},
+      body:JSON.stringify(body) }).catch(() => null);
+     if (!active()) return;
+     pending.conflict = response?.status === 409;
+     setBusy(false);
     }
-    if (!response.ok) {
-     model.fail();
-     ui.lock(false);
-     status.textContent = '保存できませんでした。入力内容を保持しています。';
-     return;
-    }
+    status.textContent = '保存結果を確認しています。';
     const saved = await read();
     if (!active()) return;
-    model.verify(saved);
-    ui.paint(saved);
+    const { body,conflict } = pending;
+    if (saved.revision < body.expected_revision) throw Error('stale');
+    if (conflict || saved.revision > body.expected_revision && (saved.revision !== body.expected_revision + 1
+      || !equal(saved.preferences,body.preferences) || !equal(saved.view_preferences,body.view_preferences))) {
+     model.load(saved);
+     ui.paint(saved);
+     onLoaded(saved);
+     status.textContent = '別の更新がありました。保存済みの設定を読み直しました。';
+    } else if (saved.revision === body.expected_revision) {
+     model.fail();
+     status.textContent = '保存を確認できませんでした。入力内容を保持しています。';
+    } else {
+     model.verify(saved);
+     ui.paint(saved);
+     onSaved(saved);
+     status.textContent = '設定を保存しました。';
+    }
+    pending = null;
+    ui.save.textContent = '設定を保存';
     ui.lock(false);
-    onSaved(saved);
-    status.textContent = '設定を保存しました。';
    } catch {
-    if (active() && await verifyAccess() && active()) status.textContent = '保存結果を確認できませんでした。開き直して確認してください。';
+    if (active()) {
+     status.textContent = '保存結果を確認できませんでした。再送せず、保存済みの設定を確認します。';
+     ui.save.textContent = '保存結果を確認';
+     ui.save.disabled = false;
+     if (close) ui.cancel.disabled = false;
+    }
    } finally {
     if (active()) setBusy(false);
    }

@@ -86,6 +86,10 @@
   let updateHistorySize;
   const systemTheme = g.matchMedia?.('(prefers-color-scheme: dark)');
   let snapshot = null;
+  let publicationCheck = null;
+  let lastPublicationCheck = 0;
+  let newerPublication = false;
+  let pendingSearch = null;
   let memberSession = null;
   let memberAccess = null;
   let attempt;
@@ -432,13 +436,13 @@
     return { summary, chart, personal, dashboard };
   }
 
-  async function restorePreset(session) {
+  async function restorePreset(session, access) {
     try {
       const storage = g.sessionStorage;
       if (!storage) return;
       // Scope the in-tab display choice without storing the authenticated session tag.
-      const digest = new Uint8Array(await g.crypto.subtle.digest('SHA-256', new TextEncoder().encode(session)));
-      if (memberSession !== session) return;
+      const digest = new Uint8Array(await g.crypto.subtle.digest('SHA-256', new TextEncoder().encode(access + ':' + session)));
+      if (memberSession !== session || memberAccess !== access) return;
       const scope = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
       presetStorageKey = 'cloud-operating-level:' + scope;
       const saved = storage.getItem(presetStorageKey);
@@ -470,6 +474,11 @@
   function clearDisplay(message, reauthenticate = false) {
     g.CloudSettingsDialog?.close(true);
     stopHistory();
+    // Keep just the user's controls on a generation conflict, never rows or credentials on disk.
+    pendingSearch = message === changed && memberSession
+      ? { session:memberSession, access:memberAccess, query:historyQuery, selected } : null;
+    newerPublication = false;
+    retry.textContent = '再試行';
     historyQuery = { ...initialHistoryQuery };
     clearFundamentalPage();
     attempt?.abort();
@@ -522,8 +531,13 @@
         const newSession = memberSession === null;
         memberSession = session;
         memberAccess = access;
-        if (newSession && (access === 'premium' || document.body.dataset.page === 'analytics')) {
-          await restorePreset(session);
+        if (newSession && document.body.dataset.page !== 'settings') {
+          await restorePreset(session, access);
+          if (pendingSearch?.session === session && pendingSearch.access === access) {
+            historyQuery = pendingSearch.query;
+            selected = pendingSearch.selected;
+          }
+          pendingSearch = null;
         }
         if (memberSession !== session) return false;
         return true;
@@ -541,8 +555,42 @@
 
   async function refreshVisibleAccess(hideUntilChecked = false) {
     const recover = snapshot === null && attempt === undefined && status.textContent === unavailable;
-    if (await verifyAccess(hideUntilChecked) && recover && snapshot === null && attempt === undefined
-      && status.textContent === unavailable) await load();
+    if (!await verifyAccess(hideUntilChecked)) return;
+    if (recover && snapshot === null && attempt === undefined && status.textContent === unavailable) return load();
+    const scope = fundamentalPage;
+    if (!scope || publicationCheck || document.visibilityState !== 'visible'
+      || Date.now() - lastPublicationCheck < (hideUntilChecked ? 30000 : 180000)) return;
+    // Keep the 30-second access check independent of this infrequent, body-free request.
+    lastPublicationCheck = Date.now();
+    publicationCheck = scope;
+    const current = () => fundamentalPage === scope && memberSession === scope.session
+      && memberAccess === scope.access && snapshot === scope.generation;
+    try {
+      const response = await request('history.json?page=1', { method:'HEAD', signal:attempt.signal, timeout:8000,
+        headers:{ 'x-cloud-member-session':scope.session, 'x-cloud-publication':'check' } });
+      if (!current()) return;
+      if (denied(response)) return clearDisplay(accessDenied, requiresLogin(response));
+      const generation = response.headers.get('x-cloud-generation');
+      const asOf = response.headers.get('x-cloud-published-as-of');
+      if (response.status !== 204 || !isToken(generation) || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return;
+      const label = document.getElementById('member-date-label');
+      if (generation !== scope.generation && asOf >= scope.asOf) {
+        newerPublication = true;
+        if (label) label.textContent = '表示中の対象日';
+        status.textContent = '新しい結果があります。最終公開分の対象日 ' + asOf;
+        retry.textContent = '最新の結果に更新';
+        retry.hidden = false;
+      } else if (newerPublication && generation === scope.generation) {
+        newerPublication = false;
+        if (label) label.textContent = '最終公開分の対象日';
+        status.textContent = '';
+        retry.hidden = true;
+      }
+    } catch {
+      // No change is inferred from failed metadata. The verified view is still labelled with its date.
+    } finally {
+      if (publicationCheck === scope) publicationCheck = null;
+    }
   }
 
   function historyNavigation(label, previous, next, step) {
@@ -975,6 +1023,9 @@
     updateHistorySize = undefined;
     clearFundamentalPage();
     attempt?.abort();
+    lastPublicationCheck = 0;
+    newerPublication = false;
+    retry.textContent = '再試行';
     const controller = new AbortController();
     attempt = controller;
     const active = () => attempt === controller;
@@ -1126,7 +1177,14 @@
       return;
     }
   });
-  retry.addEventListener('click', load);
+  retry.addEventListener('click', () => {
+    if (newerPublication) {
+      snapshot = null;
+      page = 1;
+      historyOffset = 0;
+    }
+    return load();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshVisibleAccess(true);
     else suspendDisplay();

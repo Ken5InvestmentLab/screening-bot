@@ -109,6 +109,31 @@ test('deployment does not rerun already applied production migrations', () => {
   assert.match(workflow, /test "\$GITHUB_SHA" = "\$target"/);
 });
 
+test('deploy requires the matching successful branch regression and rechecks the branch tip', async () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/weak-early-beta-report-deploy.yml'), 'utf8');
+  assert.match(workflow, /node weak-early-beta-gate\/scripts\/require-cloud-regression\.mjs\s+target=.*refs\/heads\/research\/weak-early-beta.*\s+test "\$GITHUB_SHA" = "\$target"\s+- name: Deploy the Cloud report Worker/);
+  const { acceptedRun, requireRegression } = await import('../weak-early-beta-gate/scripts/require-cloud-regression.mjs');
+  const repo = {full_name: 'Ken5InvestmentLab/screening-bot'};
+  const env = {GITHUB_REPOSITORY: repo.full_name, GITHUB_SHA: 'a'.repeat(40), GITHUB_TOKEN: 'test'};
+  const run = {id: 42, repository: repo, head_repository: repo, head_sha: env.GITHUB_SHA,
+    status: 'completed', conclusion: 'success', event: 'push', head_branch: 'research/weak-early-beta',
+    path: '.github/workflows/weak-early-beta-reliability.yml'};
+  const payload = (...runs) => ({total_count: runs.length, workflow_runs: runs});
+  for (const change of [{event:'workflow_dispatch'}, {head_sha:'b'.repeat(40)}, {head_branch:'main'},
+    {head_repository:null}, {path:'other.yml'}, {status:'unknown'}, {conclusion:'cancelled'}, {conclusion:'failure'}]) {
+    assert.throws(() => acceptedRun(payload({...run,...change}),env.GITHUB_SHA));
+  }
+  assert.throws(() => acceptedRun(payload(run,run),env.GITHUB_SHA));
+  const responses = [payload(), payload({...run, status:'in_progress',conclusion:null}), payload(run)];
+  const get = async url => {
+    assert.equal(new URL(url).searchParams.get('head_sha'), env.GITHUB_SHA);
+    return {status:200, json:async () => responses.shift() ?? payload()};
+  };
+  assert.equal(await requireRegression(env, get, async () => {}, 3),42);
+  await assert.rejects(requireRegression(env, get, async () => {}, 2), /in time/);
+  await assert.rejects(requireRegression(env, async () => ({status:403})), /403/);
+});
+
 test('member viewing requires a separate production database outside the canonical preview', async () => {
   const { verifyReleaseConfig } = await import('../weak-early-beta-gate/scripts/verify-release-config.mjs');
   const member = structuredClone(config);

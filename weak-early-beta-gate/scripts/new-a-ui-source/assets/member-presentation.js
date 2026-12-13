@@ -274,10 +274,10 @@ function historyFilters() {
   return '<div class="filters" id="member-history-filters" role="group" aria-label="検出履歴の絞り込み">'
     + '<label class="filter-field"><span>銘柄</span><input type="search" data-history-filter="symbol" '
     + 'autocomplete="off" placeholder="証券コード・銘柄名で検索"></label>'
-    + '<label class="filter-field"><span>開始日</span><input type="date" data-history-filter="from"></label>'
-    + '<label class="filter-field"><span>終了日</span><input type="date" data-history-filter="through"></label>'
-    + '<label class="filter-field"><span>並び順</span><select data-history-filter="order"><option value="newest">新しい順</option>'
-    + '<option value="oldest">古い順</option><option value="symbol">証券コード順</option></select></label>'
+    + '<label class="filter-field"><span>検出日（開始日）</span><input type="date" data-history-filter="from"></label>'
+    + '<label class="filter-field"><span>検出日（終了日）</span><input type="date" data-history-filter="through"></label>'
+    + '<label class="filter-field history-order-field"><span>並び順</span><select data-history-filter="order"><option value="newest">決済日の新しい順</option>'
+    + '<option value="oldest">決済日の古い順</option><option value="symbol">証券コード順</option></select></label>'
     + '<button class="clear-search" type="button" data-history-clear>検索をクリア</button>'
     + '<output class="result-count" id="member-history-filter-status" aria-live="polite"></output></div>';
 }
@@ -364,7 +364,7 @@ function operatingLevel(selected) {
     + '</div></fieldset>';
 }
 function premiumHeading(mode, asOf, selected) {
-  return '<div class="page-heading"><div><p class="note">データ更新日 <time datetime="'
+  return '<div class="page-heading"><div><p class="note"><span id="member-date-label">最終公開分の対象日</span> <time datetime="'
     + esc(asOf) + '">' + esc(asOf) + '</time></p><h1>' + titleFor(mode) + '</h1></div>'
     + operatingLevel(selected) + '</div>';
 }

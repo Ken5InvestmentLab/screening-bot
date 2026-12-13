@@ -112,7 +112,7 @@ function element(tag) {
  };
 }
 function items(node) { return [node,...node.children.flatMap(items)]; }
-function settingsHarness(owner) {
+function settingsHarness(owner, override = {}) {
  const dialog = element('dialog');
  dialog.showModal = () => { dialog.open=true; };
  dialog.close = () => { dialog.open=false; dialog.events.close(); };
@@ -142,7 +142,8 @@ function settingsHarness(owner) {
   }
   return Response.json({...fields,...pref});
  };
- const context = vm.createContext({document,structuredClone,AbortController,fetch:transport,addEventListener(){},removeEventListener(){}});
+ const context = vm.createContext({document,structuredClone,AbortController,fetch:transport,setTimeout,clearTimeout,
+  addEventListener(){},removeEventListener(){},...override});
  for (const name of ['../settings-dialog.js','member-settings.js','finite-controller.js','owner-settings.js']) vm.runInContext(source(name),context);
  context.CloudSettingsDialog.connect((out,message,ui)=>owner
   ? context.mountOwnerSettings(out,message,{...ui,transport,onRevoked(){assert.fail('unexpected role loss');},
@@ -218,6 +219,69 @@ for (const owner of [true,false]) {
   assert.match(ui.status.textContent,/設定を保存しました/);
  });
 }
+test('member settings bound PUT and readback, release the dialog and never automatically resubmit an unknown write',async()=>{
+ for(const scenario of ['put-timeout','get-body-timeout','both-timeout','unchanged','conflict']){
+  const waiting=Promise.withResolvers(), timers=new Map(), methods=[];
+  let account=structuredClone(saved);
+  const ui=settingsHarness(false,{
+   setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+   async fetch(_url,{method='GET',body,headers}){
+    methods.push(method);
+    assert.equal(headers['x-cloud-member-session'],'s'.repeat(64));
+    if(method==='PUT'){
+     const request=JSON.parse(body);
+     if(scenario!=='unchanged')account={...account,revision:account.revision+1,view_preferences:request.view_preferences};
+     if(scenario==='conflict')return new Response(null,{status:409});
+     if(scenario==='unchanged')throw Error('offline');
+     if(scenario!=='get-body-timeout')return waiting.promise;
+    }else if(methods.length===3 && ['get-body-timeout','both-timeout'].includes(scenario)){
+     return {ok:true,json:()=>waiting.promise};
+    }
+    return Response.json(account);
+   },
+  });
+  ui.click();
+  await flush();
+  const form=ui.content.children[0];
+  const submit=()=>form.events.submit({preventDefault(){}});
+  items(form).find(node=>node.name==='theme').value='light';
+  const saving=submit();
+  if(['put-timeout','both-timeout'].includes(scenario)){
+   assert.equal(ui.close.disabled,true);
+   assert.deepEqual([...timers.values()],[12000]);
+   [...timers.keys()][0]();
+  }
+  await flush();
+  assert.equal(ui.close.disabled,false);
+  if(['get-body-timeout','both-timeout'].includes(scenario)){
+   assert.deepEqual([...timers.values()],[8000]);
+   [...timers.keys()][0]();
+   await saving;
+   assert.match(ui.status.textContent,/保存結果を確認できません/);
+   assert.equal(ui.saved(),null);
+   assert.ok(items(form).some(node=>node.textContent==='保存結果を確認' && !node.disabled));
+   await submit();
+  }
+  await saving;
+  assert.equal(methods.filter(method=>method==='PUT').length,1);
+  assert.equal(methods.at(-1),'GET');
+  assert.equal(timers.size,0);
+  if(['unchanged','conflict'].includes(scenario)){
+   assert.equal(ui.saved(),null);
+   assert.match(ui.status.textContent,scenario==='conflict'?/別の更新/:/保持しています/);
+  }else{
+   assert.match(ui.status.textContent,/設定を保存しました/);
+   assert.equal(ui.saved().state.view_preferences.theme,'light');
+   assert.equal(ui.saved().state.revision,4);
+  }
+  ui.dialog.events.cancel({preventDefault(){}});
+  assert.equal(ui.dialog.open,false);
+  waiting.resolve(new Response(null,{status:403}));
+  await flush();
+  assert.equal(methods.filter(method=>method==='PUT').length,1);
+ }
+});
+
 test('the replacement owner UI does not mount notifications or the push registration script',()=>{
  assert.doesNotMatch(source('owner-loader.js'),/AOwnerNotifications|owner-notifications\.js|weak-early-beta-push\.js/);
  assert.doesNotMatch(readFileSync(path.join(assets,'../settings-body.html'),'utf8'),/プッシュ通知|new-a-notification-settings/);

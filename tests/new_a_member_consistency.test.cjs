@@ -114,6 +114,26 @@ test('opaque generation is consistent across responses for a subject and rejects
   assert.notEqual(newer.generation, original.generation);
 });
 
+test('publication probes sign just the ready date and generation without reading history or private IDs', async () => {
+  const { source, adapters } = servicesFixture();
+  const request = new Request(origin + 'history.json?page=1', { method:'HEAD',
+    headers:{'x-cloud-member-session':'c'.repeat(64),'x-cloud-publication':'check'} });
+  adapters.common = adapters.reference = () => assert.fail('probe must not load a projection part');
+  const services = memberServices(adapters, 'synthetic-secret');
+  const probe = tier => services.aggregate(request,subject,tier);
+  const first = await probe('free');
+  assert.equal(first.status,204);
+  assert.equal(first.body,null);
+  assert.equal(first.headers.get('x-cloud-published-as-of'),day);
+  assert.match(first.headers.get('x-cloud-generation'),/^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify([...first.headers]),/synthetic-private/);
+  assert.notEqual((await probe('premium')).headers.get('x-cloud-generation'),first.headers.get('x-cloud-generation'));
+  source.revision++;
+  assert.notEqual((await probe('free')).headers.get('x-cloud-generation'),first.headers.get('x-cloud-generation'));
+  source.status='STAGING';
+  assert.equal((await probe('free')).status,503);
+});
+
 test('pointer changes during reads and missing signing configuration never return member data', async () => {
   const { source, adapters } = servicesFixture();
   adapters.personal = async () => {
@@ -420,6 +440,100 @@ function projectedElement(localName, values = {}) {
     dataset:{memberFundamental:values['data-member-fundamental']},
   };
 }
+
+test('publication change is opt-in, visible-tab only and reloads the same history filters for both tiers',async()=>{
+  for (const tier of ['free','premium']) {
+    let generation=initialToken;
+    const view=browser({tier,historyFilters:true,read(name,url,init){
+      if (init.method==='HEAD') return new Response(null,{status:204,headers:{
+        'x-cloud-generation':generation,'x-cloud-published-as-of':day,
+      }});
+      if (name==='history.json') return Response.json({as_of:day,generation,page:1,pages:1,rows:[availableAnalysis]});
+      if (name!=='reference.json') return null;
+      const item=url.searchParams.get('item');
+      if (item.endsWith('.index')) return Response.json({...navigationView,generation,
+        markup:JSON.stringify({names:['合成'],rows:[[detailRow.date,detailRow.symbol,0]]})});
+      if (item.endsWith('.1')) return Response.json({...historyReference(1,[detailRow]),generation});
+      return Response.json({...navigationView,generation});
+    }});
+    await flush();
+    view.inputs.symbol.value='234A';
+    view.historyFilters.events.input({target:view.inputs.symbol});
+    for(const [key,value] of [['from','2026-11-01'],['through',day],['order','oldest']]){
+      view.inputs[key].value=value;
+      view.historyFilters.events.change({target:view.inputs[key]});
+      await flush();
+    }
+    const previous=view.historyResults.innerHTML;
+    assert.match(previous,/234A/);
+    const probes=()=>view.requests.filter(call=>call.init.method==='HEAD');
+    view.hide();
+    generation=nextToken;
+    view.poll();
+    await flush();
+    assert.equal(probes().length,0);
+    view.show();
+    await flush();
+    assert.equal(probes().length,1);
+    assert.equal(probes()[0].init.headers['x-cloud-member-session'],initialSession);
+    assert.equal(probes()[0].init.headers['x-cloud-publication'],'check');
+    assert.equal(view.historyResults.innerHTML,previous);
+    assert.match(view.nodes['member-state'].textContent,/新しい結果があります/);
+    view.poll();
+    await flush();
+    assert.equal(probes().length,1);
+    for (const input of Object.values(view.inputs)) input.value='';
+    await view.nodes['member-retry'].events.click();
+    await flush();
+    assert.deepEqual(Object.values(view.inputs).map(field=>field.value),['234A','2026-11-01',day,'oldest']);
+    assert.match(view.historyResults.innerHTML,/234A/);
+    assert.equal(view.requests.filter(r=>r.url.searchParams.get('item')?.endsWith('.index')).at(-1)
+      .init.headers['x-cloud-generation'],nextToken);
+    assert.equal(view.nodes['member-retry'].hidden,true);
+  }
+});
+
+test('publication check respects access loss, stale responses, unchanged dates and transient errors',async()=>{
+  for (const outcome of ['denied','delayed','same','unavailable','next']) {
+    const hold=Promise.withResolvers();
+    const response=new Response(null,{status:outcome==='denied'?403:outcome==='unavailable'?503:204,
+      headers:{'x-cloud-generation':outcome==='same'?initialToken:nextToken,'x-cloud-published-as-of':'2026-11-20'}});
+    const view=browser({page:'analytics',read(name,url,init){
+      if (init.method==='HEAD') return outcome==='delayed'?hold.promise:response;
+      if (name==='reference.json') return Response.json(navigationView);
+    }});
+    await flush();
+    view.poll();
+    await flush();
+    if (outcome==='delayed'){
+      view.setSession(nextSession);
+      view.poll();
+      await flush();
+      hold.resolve(response);
+      await flush();
+    }
+    const denied=outcome==='denied'||outcome==='delayed';
+    assert.equal(view.nodes['member-content'].innerHTML,denied?'':'synthetic-reference-slot');
+    if(denied)assert.match(view.nodes['member-state'].textContent,/アクセス権/);
+    assert.equal(view.nodes['member-state'].textContent.includes('新しい結果'),outcome==='next');
+    if(outcome==='next')assert.match(view.nodes['member-state'].textContent,/2026-11-20/);
+  }
+});
+
+test('retained Premium analytics presents common assumptions without a display-settings link',()=>{
+  const heading=element('summary');
+  heading.after=node=>{heading.explanation=node;};
+  const link=element('a');
+  const panel={querySelector:selector=>selector==='summary'?heading:selector.startsWith('a[')?link:null};
+  const applied={closest:selector=>selector==='details'?panel:null};
+  const context={NewAMemberPresentation:presenter.module.exports,document:{createElement:element}};
+  vm.runInNewContext(fs.readFileSync(path.join(assets,'reference-analytics.js'),'utf8'),context);
+  context.NewAReferenceAnalytics.mount({querySelector:selector=>selector==='#cloud-applied-summary'?applied:null,
+    querySelectorAll:()=>[]});
+  assert.equal(heading.textContent,'成績の試算条件');
+  assert.match(heading.explanation.textContent,/全会員共通/);
+  assert.equal(link.isConnected,false);
+});
 
 test('approved reference renders with pinned member scope and uses neither legacy data nor quote downloads', async () => {
   for (const mode of ['home','analytics']) {

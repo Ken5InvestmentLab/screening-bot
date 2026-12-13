@@ -135,7 +135,8 @@ body[data-page="guide"] .hero{grid-template-columns:minmax(0,1fr)}
 @media(max-width:820px){
   #history .history-details{padding:0;border:0;background:transparent}
   #history .history-record{padding:12px 10px!important}
-  .history-record:not(.history-details-open) .history-visible-grid>div:not(.history-company):not([data-label="検出日"]):not([data-label="状況"]):not([data-label="試算条件"]):not([data-label="成績"]),
+  .history-record:not(.history-details-open) .history-visible-grid>div:not(.history-company):not([data-label="検出日"]):not([data-label="状況"]):not([data-label="試算条件"]):not([data-label="成績"]):not([data-history-settlement]),
+  .history-record:not(.history-details-open) [data-history-settlement] small,
   .history-record:not(.history-details-open) [data-scenario-shares],
   tr:not([data-masked="true"]) .history-record:not(.history-details-open) .history-company .actions,
   .history-record:not(.history-details-open) .reference-note{display:none}
@@ -338,7 +339,16 @@ body[data-page="settings"] .topbar a[aria-disabled="true"]{opacity:.55;cursor:wa
 .cloud-help-page h1{margin-bottom:16px}
 .history-selected-grid .cloud-history-result.positive small,.history-selected-grid .cloud-history-result.negative small{color:inherit}
 @media(min-width:821px){.history-visible-grid.history-selected-grid{grid-template-columns:minmax(96px,.85fr) minmax(0,1.7fr) minmax(0,1.25fr) minmax(0,.85fr) repeat(2,minmax(0,1fr)) minmax(0,1.25fr)}}
-@media(max-width:820px){.history-selected-grid [data-history-settlement]{order:3}}
+@media(max-width:820px){
+ #member-history-filters{grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5em),1fr))}
+ #member-history-filters .history-order-field{grid-column:1/-1}
+ .history-selected-grid [data-history-settlement]{order:3}
+ .history-record:not(.history-details-open) .history-selected-grid [data-label="状況"]{order:2}
+ .history-record:not(.history-details-open) .history-selected-grid [data-label="試算条件"]{grid-column:auto}
+ .history-record:not(.history-details-open) .history-selected-grid [data-history-settlement]{order:1}
+ .history-record:not(.history-details-open) .history-selected-grid [data-history-settlement]:before{content:"決済日"}
+}
+#member-retry:not([hidden]){min-height:44px;padding:8px 14px;border-radius:10px;background:var(--panel-solid);color:var(--blue);border:1px solid var(--blue);font:inherit;cursor:pointer}
 
 /* Current positions follow the same name / result / dated facts reading order as history. */
 #new-a-model-holdings .table-wrap:has(.cloud-current-row),[aria-labelledby="new-a-watch-heading"] .table-wrap:has(.cloud-current-row){border:0;border-radius:0;overflow:visible;background:transparent}

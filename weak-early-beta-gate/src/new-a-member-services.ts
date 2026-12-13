@@ -94,6 +94,14 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
         return json({ error: 'generation_required' }, 403);
       }
       if (expected !== null && expected !== generation) return json({ error: 'source_changed' }, 409);
+      // The role facade has already verified the subject, tier and session tag.
+      // Probe only the fully published member pointer, never the private owner date.
+      if (history && raw === '1' && request.method === 'HEAD'
+        && request.headers.get('x-cloud-publication') === 'check' && request.headers.has('x-cloud-member-session')) {
+        return new Response(null, { status: 204, headers: {
+          'x-cloud-published-as-of': source.as_of, [generationHeader]: generation,
+        } });
+      }
       const capture = { as_of: source.as_of, generation };
       if (referenceRequest) {
         const selectedReport = completedFundamentalRequest(referenceRequest.item);

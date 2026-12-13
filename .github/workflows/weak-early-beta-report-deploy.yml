@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   deploy:
@@ -59,6 +60,15 @@ jobs:
       - name: Check Cloud gate and assets
         working-directory: weak-early-beta-gate
         run: npm run check
+
+      - name: Require a successful Cloud regression for the exact research commit
+        timeout-minutes: 19
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node weak-early-beta-gate/scripts/require-cloud-regression.mjs
+          target="$(git ls-remote origin refs/heads/research/weak-early-beta | cut -f1)"
+          test "$GITHUB_SHA" = "$target"
 
       - name: Deploy the Cloud report Worker
         working-directory: weak-early-beta-gate

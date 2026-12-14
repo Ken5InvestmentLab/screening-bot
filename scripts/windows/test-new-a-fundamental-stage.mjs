@@ -7,6 +7,43 @@ import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
 import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
 import { runNewAFundamentalStage, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
+import { premiumFormatIssues } from './new-a-premium-format.mjs';
+
+function formattedPayload(values = {}) {
+  const names = ['材料インパクト', '事業概要', '足元材料', 'ファンダ要点', '注意点', '開示リンク', 'Sources'];
+  return { embeds: [{ title: '分析', fields: names.map(name => ({ name, value: values[name] ?? '例', inline: false })) }] };
+}
+
+test('Premium checks the formatted UTF-16 fields, rejects damaged dry-runs and never cuts links', () => {
+  const exact = '株'.repeat(1022) + '📈';
+  assert.deepEqual(premiumFormatIssues(formattedPayload({ 事業概要: exact })), []);
+  for (const name of ['事業概要', '注意点', 'Sources', '開示リンク']) {
+    const errors = premiumFormatIssues(formattedPayload({ [name]: exact + '円' }));
+    assert.equal(errors.length, 1);
+    assert(errors[0].includes(name) && errors[0].includes('1025'));
+  }
+  const links = Array.from({ length: 16 }, (_, i) => '・[資料' + i + '](https://issuer.example/' + 'a'.repeat(50) + i + '.pdf)').join('\r\n');
+  const payload = formattedPayload({ 開示リンク: links });
+  assert(links.length > 1024);
+  assert.deepEqual(premiumFormatIssues(payload), []);
+  assert.deepEqual(payload, formattedPayload({ 開示リンク: links }));
+  assert.match(premiumFormatIssues(formattedPayload({ 開示リンク: links + '\n' + exact + '円' }))[0], /開示リンク（続き3）/);
+  assert.throws(() => premiumFormatIssues(undefined), /formatted Premium/);
+  payload.embeds[0].fields.pop();
+  assert.throws(() => premiumFormatIssues(payload), /formatted Premium/);
+});
+
+test('Premium total includes title, reserved budget and disclosure continuation labels exactly once', () => {
+  const line = '株'.repeat(1024);
+  const payload = formattedPayload({ 事業概要: line, 足元材料: line, ファンダ要点: line, 開示リンク: line + '\n' + line });
+  const { title, fields } = payload.embeds[0];
+  const fixed = 64 + title.length + fields.reduce((n, f) => n + f.name.length, 0)
+    + '開示リンク（続き2）'.length + 5 * 1024 + 2; // one each for impact and Sources
+  fields[4].value = '例'.repeat(6000 - fixed);
+  assert.deepEqual(premiumFormatIssues(payload), []);
+  fields[4].value += '株';
+  assert.match(premiumFormatIssues(payload)[0], /6001.*6,000/);
+});
 
 test('selected Premium copy manifest matches every executed reference without companion code changes', () => {
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
@@ -202,14 +239,16 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
           JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'COPY_MANIFEST.json'))).files['browser-source-readback.mjs'].sha256);
         const input = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1]));
         calls.push('legacy:' + input.reports.map(r => r.symbolCode).join(','));
-        if (input.reports.some(r => r.alertId === secondAlert.alertId && !repaired)) {
+        if (input.reports.some(r => r.alertId === secondAlert.alertId && !repaired && repairs !== 2)) {
           fs.writeFileSync(options.log + '.stderr', JSON.stringify({ ok: false, repairTargets: [{
             alertId: secondAlert.alertId, issues: [{ rule: 'fundamentals', message: 'company-specific KPI is missing' }],
           }] }));
           throw Error('batch validation failed');
         }
-        return { stdout: JSON.stringify({ ok: true, posted: 0,
-          results: input.reports.map(report => ({ alertId: report.alertId, dryRun: true })) }) };
+        return { stdout: JSON.stringify({ ok: true, posted: 0, htmlOnly: true, localOnly: false,
+          results: input.reports.map(report => ({ alertId: report.alertId, dryRun: true,
+            payload: formattedPayload(report.alertId === secondAlert.alertId && repairs === 2
+              ? { 注意点: '株'.repeat(1025) } : {}) })) }) };
       }
       assert(args.includes('--dry-run') && args.includes('--save-only'));
       const state = JSON.parse(fs.readFileSync(args[args.indexOf('--state') + 1], 'utf8'));
@@ -234,7 +273,10 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         return 0;
       }
       assert.match(options.input, /PREMIUM_PM_SAVED_PROMPT.txt/);
-      assert.match(options.input, /現行Premiumと完全照合/);
+      assert.match(options.input, /短い2文程度/);
+      assert.match(options.input, /1文24〜90字/);
+      assert.match(options.input, /Sources.*2〜4本/);
+      assert.match(options.input, /開示リンク.*1,000字未満/);
       assert.match(options.input, /COPY_MANIFEST.json/);
       assert.equal(options.input.split('issuerIdentityProfile').length - 1, 1);
       assert.match(options.input, /"url":"https:\/\/issuer\.example\/company\/summary\/","formalName":"株式会社検証会社"/);
@@ -255,7 +297,7 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         assert(/^repair-[1-3]-/.test(stage), options.input.match(/修正指名[^\n]*/)?.[0]);
         calls.push('model-repair-one');
         assert.match(options.input, /執筆対象のalertId: \["second-owned-event"\]/);
-        assert.match(options.input, /company-specific KPI is missing/);
+        assert.match(options.input, repairs === 2 ? /注意点は整形後1025字/ : /company-specific KPI is missing/);
         repairs++;
         repaired = repairs === 3;
         fs.writeFileSync(output, JSON.stringify({ claimId, reports: [{ ...secondReport, repaired, repairPass: repairs }] }));

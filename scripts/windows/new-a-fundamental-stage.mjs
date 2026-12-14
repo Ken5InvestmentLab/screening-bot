@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { PREMIUM_FORMAT_GUIDE, premiumFormatIssues } from './new-a-premium-format.mjs';
 import {
   CLOUD_LEGACY_REPORT_CONTRACT, cleanEnvironment, codexInvocation, command,
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
@@ -343,9 +344,9 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const prompt = [
     profileInstructions[0][1],
     'Cloud 2.0が既に取得した不変claimだけを使用します。claimの読み取り元: ' + claimPath,
-    '11/2版Premiumを基礎に修正済みの現行Premiumと完全照合した保存済みタスク、手順書、見本、品質チェックの次の固定資料を最初に読んでください:\n' + references.join('\n'),
+    '11/2版Premiumを基礎にした保存済みタスク、手順書、見本、品質チェックの次の固定資料を最初に読んでください:\n' + references.join('\n'),
     '照合、調査、初稿、指名された修正、全件再検証の手順と品質を適用してください。Cloudが所有権、時刻、HTML保存を管理します。Premium資料で言及される収集、スケジュール、GAS、Discord、実送信、状態変更、fail処理、Git操作は実行しないでください。例示用の銘柄、リンク、JSON識別子は実データとして使わないでください。',
-    '元のPREMIUM_LEGACY_WORKER.mjsは不変のコピー元です。全件検証には、現行Premiumと同じバイト列のPREMIUM_CLOUD_WORKER.mjsを使います。SOURCE_COMPANION_REVIEW.mdを読み、COPY_MANIFEST.jsonでコピー元を照合し、資料の掲載日精度と資本状況の観測日を保持してください。時刻や残高を推測して埋めず、根拠資料や引用を検証回避のために削除しないでください。',
+    '元のPREMIUM_LEGACY_WORKER.mjsは不変のコピー元です。全件検証には、固定したPREMIUM_CLOUD_WORKER.mjsを使います。SOURCE_COMPANION_REVIEW.mdを読み、COPY_MANIFEST.jsonでコピー元を照合し、資料の掲載日精度と資本状況の観測日を保持してください。時刻や残高を推測して埋めず、根拠資料や引用を検証回避のために削除しないでください。',
     '実際の公式IR/ニュース、IRBANKとTDnet/JPX相当一覧を会社ごとに照合します。最新の開示は定型の題名でも原本を見て重要性を確認し、最も新しい重要開示と同時公表の関連資料をまとめます。資料本文を読み、一次資料に基づく具体的なKPI、材料、リスクを日本語で記載します。',
     'analysisCutoffはCloudの実着手時刻で固定します。これを過ぎた公表と、公表時刻未確認の当日資料は採用しません。増資、ワラント、CB、MSワラント、行使・失効・潜在株式数と確定できない残高も追跡します。',
     '調査不足と会社固有の希薄化リスクを混同しません。発行・残存する商品があるという一次資料の根拠がない銘柄へ、「潜在株式残高・希薄化リスクは未確認」等の定型文を注意点や材料インパクトへ追加しないでください。調査未了の事実は内部記録へ残して必要な調査を続け、未確認だけを理由に混在/要確認へ分類しません。根拠なく希薄化なしとも断定しません。',
@@ -374,6 +375,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     '11/2版の手順を使い、disclosureAuditPath、disclosureEvidence、audit-disclosures、research-*、公式一覧全件の機械的監査は要求しません。個別の公表日だけの原本と正式な統合報告書は、コピーしたshared guide通り実際に読んだ全頁数・原本hashとpublicationRecord等のlocatorを残し、hostが掲載原本を個別に照合します。既知の公表時計を時刻なしへ変更しません。採用資料の事実確認、最新重要資料、希薄化確認と直接リンク到達確認は維持します。',
     'Cloud保存に必要なalertId、symbolCode、signalDate、analysisCutoffは不変claimに一致させ、sourceChecksとdisclosuresは実際に確認した情報から作ります。公表時刻不明の当日開示は確定できるまで保留し、時刻を推測しません。',
     CLOUD_LEGACY_REPORT_CONTRACT,
+    PREMIUM_FORMAT_GUIDE,
     `トップレベルは {"claimId":"${claim.claimId}","reports":[…]} です。各分析に既存の日本語項目をすべて入れてください。`,
   ];
   const draft = async (name, targets, failures = []) => {
@@ -511,9 +513,15 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
           writeJson(path.join(validationDir, `browser-source-${pass}-${suffix}.json`), receipt.browserSourceReadback);
         }
         if (sha256(readOwnedBytes(state)) !== legacyStateHash) throw new Error('Legacy dry-run changed its isolated state');
-        if (receipt.ok !== true || receipt.posted !== 0 || receipt.results?.length !== alerts.length ||
+        if (receipt.ok !== true || receipt.posted !== 0 || receipt.htmlOnly !== true || receipt.localOnly !== false ||
+            !Array.isArray(receipt.results) || receipt.results.length !== alerts.length ||
             alerts.some(alert => !receipt.results.some(item => item.alertId === alert.alertId && item.dryRun === true && !item.skipped))) {
           throw new Error('Exact Premium legacy full dry-run did not validate every owned alert');
+        }
+        for (const alert of alerts) {
+          const result = receipt.results.find(item => item.alertId === alert.alertId);
+          const issues = premiumFormatIssues(result.payload);
+          if (issues.length) failures.push(repairTarget(alert, issues.join('。')));
         }
       };
       try {

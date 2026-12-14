@@ -953,8 +953,9 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
     if (regularAnalysis && memberPublicationEnabled) {
       saveProgress('member-data-publication');
       try {
+        // Include the final authorization and primary readbacks after member activation.
         const member = await requireOk(python, ['-B', '-m', 'weak_early_beta.new_a.cli', 'publish-member', '--remote'],
-          { cwd: repo, env, log: path.join(runDir, 'new-a-member-publish'), capture: true, timeoutMs: 900_000 });
+          { cwd: repo, env, log: path.join(runDir, 'new-a-member-publish'), capture: true, timeoutMs: 30 * 60_000 });
         const receipt = JSON.parse(member.stdout.trim());
         if (receipt.schema !== 'NEW_A_MEMBER_PUBLICATION_V1' || receipt.published !== true ||
             receipt.active_readback_verified !== true || receipt.source?.status !== 'READY' || published.as_of !== today ||

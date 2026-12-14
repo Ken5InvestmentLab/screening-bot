@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from .approval_git import approval_blobs
 from .continuing_transition import ordinary_runtime_release
 from .files import atomic_write, digest, file_sha, private_root, read
 from .member_publisher import import_member_projection, read_member_marker
@@ -48,11 +49,18 @@ def current_owner_input(root, owner_db):
     return row, manifest, active, bundle
 
 
+def _verified_release(repo):
+    # Resolve live state on each check. Only reads pinned to a full commit
+    # and a regular blob path share the short-lived Git process.
+    with approval_blobs(repo):
+        return ordinary_runtime_release(repo)
+
+
 def publish_current_member_view(repo, owner_db, member_db, *, node):
     """Run only the data publication stage. Never compute detection or send notifications."""
     repo = Path(repo).resolve()
     root = private_root(repo)
-    release = ordinary_runtime_release(repo)
+    release = _verified_release(repo)
     if release is None:
         raise ValueError('Exact ordinary Worker approval required for member publication')
     row, manifest, active, bundle = current_owner_input(root, owner_db)
@@ -106,7 +114,7 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
             current, current_manifest, current_active = read_active_metadata(owner_db)
             return ready_identity(current, current_manifest) if current_active == active else None
 
-        if ordinary_runtime_release(repo) != release:
+        if _verified_release(repo) != release:
             raise ValueError('Ordinary Worker approval changed before member publication')
         reference = build_member_reference(repo, node, bundle, proof, workdir / 'reference')
         import_member_reference(member_db, reference, original, official_ready)
@@ -117,7 +125,7 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
         if result['source'] != original or result['status'] not in ('activated', 'already_active'):
             raise ValueError('Member generation activation was not confirmed')
         verify_owner_response()
-        if ordinary_runtime_release(repo) != release or official_ready() != original:
+        if _verified_release(repo) != release or official_ready() != original:
             raise ValueError('Approved Worker or owner generation changed after member publication')
         if read_member_marker(member_db) != {'identity': result['identity'], 'digest': result['digest']}:
             raise ValueError('Member generation changed after activation')

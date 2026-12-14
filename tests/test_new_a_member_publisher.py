@@ -483,13 +483,57 @@ class MemberPublisherTest(unittest.TestCase):
                 )
             return SimpleNamespace(returncode=0)
 
-        release_patch = patch.object(member_publication, "ordinary_runtime_release", return_value=release)
+        release_patch = patch.object(member_publication, "_verified_release", return_value=release)
         observe_patch = patch.object(member_publication, "observe_normal_response", side_effect=observe)
         builder_patch = patch.object(member_publication.subprocess, "run", side_effect=build)
         for patcher in (release_patch, observe_patch, builder_patch):
             self.addCleanup(patcher.stop)
         release_patch.start()
         return root, release, observe_patch.start(), builder_patch.start()
+
+    def test_each_publication_check_reads_pinned_approvals_in_a_fresh_git_process(self):
+        from weak_early_beta.new_a.approval_git import approval_git
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root)
+
+        git("init", "-q")
+        evidence = b"approved\x00\xff\r\n"
+        (self.root / "approval.bin").write_bytes(evidence)
+        git("add", "approval.bin")
+        git("-c", "user.name=Approval Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "approval")
+        revision = git("rev-parse", "HEAD").decode().strip()
+        seen = []
+
+        def verify(repo):
+            self.assertEqual(repo, self.root)
+            for _ in range(4):
+                self.assertEqual(approval_git(repo, "show", revision + ":approval.bin"), evidence)
+            seen.append(approval_git(repo, "rev-parse", "HEAD"))
+            return len(seen)
+
+        with (patch.object(member_publication, "ordinary_runtime_release", side_effect=verify),
+              patch.object(subprocess, "Popen", wraps=subprocess.Popen) as processes):
+            self.assertEqual(member_publication._verified_release(self.root), 1)
+            self.assertEqual(member_publication._verified_release(self.root), 2)
+
+        commands = [list(call.args[0]) for call in processes.call_args_list]
+        self.assertEqual(sum(c[-2:] == ["cat-file", "--batch"] for c in commands), 2)
+        self.assertEqual(sum(c[-2:] == ["rev-parse", "HEAD"] for c in commands), 2)
+        self.assertFalse(any("show" in c for c in commands))
+        self.assertEqual([v.decode().strip() for v in seen], [revision, revision])
+
+    def test_changed_final_approval_keeps_previous_receipt_until_reconciled(self):
+        root, release, _, _ = self.publication_fixture()
+        receipt = root / "latest-member-publication.json"
+        previous = {"schema": "NEW_A_MEMBER_PUBLICATION_V1", "source": source(3)}
+        atomic_write(receipt, previous)
+        with patch.object(member_publication, "_verified_release", side_effect=[release, release, None]) as read_release:
+            with self.assertRaisesRegex(ValueError, "Approved Worker or owner generation changed"):
+                member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
+        self.assertEqual(read_release.call_count, 3)
+        self.assertEqual(read_member_marker(self.member)["identity"], encode(source(4)))
+        self.assertEqual(read(receipt), previous)
 
     def test_publication_records_only_the_exact_owner_generation_and_replay(self):
         root, release, observer, builder = self.publication_fixture()

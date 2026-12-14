@@ -2278,15 +2278,18 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
 
     def test_child_log_requires_exact_predecessor_scope_bytes_and_authorization(self):
         product = "scripts/windows/weak-early-beta-daily-runner.mjs"
-        product_paths = frozenset({product, "scripts/windows/test-weak-early-beta-daily-runner.mjs"})
+        product_paths = frozenset({
+            product,
+            "scripts/windows/test-weak-early-beta-daily-runner.mjs",
+            "scripts/windows/test-new-a-runner.mjs",
+            "weak_early_beta/new_a/member_publication.py",
+            "tests/test_new_a_member_publisher.py",
+        })
         self.assertEqual(review.CHILD_LOG_REVIEW_SCHEMA,
                          "NEW_A_MEMBER_CHILD_LOG_SUCCESSOR_SOURCE_REVIEW_V1")
         self.assertEqual(review._CHILD_LOG_BASELINE, '40b6500f4f81410421225a693b1c43fe5c82852a')
-        self.assertEqual(review._CHILD_LOG_PRODUCT_PATHS, frozenset({
-            'scripts/windows/test-weak-early-beta-daily-runner.mjs',
-            'scripts/windows/weak-early-beta-daily-runner.mjs',
-        }))
-        self.assertEqual(review._CHILD_LOG_PRODUCT_SHA256, 'd3c4497c61f6c75a08cc6ddd9474f1cb89d3026015f33553dcf85ca118c10373')
+        self.assertEqual(review._CHILD_LOG_PRODUCT_PATHS, product_paths)
+        self.assertEqual(review._CHILD_LOG_PRODUCT_SHA256, '165293ed778281dd4cdc26d804af9c0ffffe79d5ffe3ae8e585e510f540a05d6')
         with (patch.object(review, "_CHILD_LOG_PRODUCT_PATHS", None),
               patch.object(review, "_CHILD_LOG_PRODUCT_SHA256", None),
               patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
@@ -2318,7 +2321,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                 review.review_member_release_source(self.repo, baseline, product_only)
             for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
                 self.write(name, b"reviewed " + name.encode())
-            candidate = self.commit("Synthetic exact child log/test and four existing metadata files")
+            candidate = self.commit("Synthetic exact child log and publication fixes with four review files")
             for attribute, unpinned in (("_CHILD_LOG_PRODUCT_SHA256", None),
                                         ("_CHILD_LOG_PRODUCT_PATHS", frozenset())):
                 with self.subTest(unpinned=attribute), patch.object(review, attribute, unpinned):
@@ -2335,6 +2338,9 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             for name, data, error in (
                 (product, b"unreviewed runner alteration", "reviewed bytes"),
                 ("scripts/windows/test-weak-early-beta-daily-runner.mjs", b"unreviewed test alteration", "reviewed bytes"),
+                ("scripts/windows/test-new-a-runner.mjs", b"unreviewed timeout change", "reviewed bytes"),
+                ("weak_early_beta/new_a/member_publication.py", b"unreviewed approval change", "reviewed bytes"),
+                ("tests/test_new_a_member_publisher.py", b"unreviewed publication test", "reviewed bytes"),
                 (other, b"unreviewed task entry alteration", "exact reviewed source scope"),
                 (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
                 (review.ENTRY, b"unreviewed owner authorization", "existing Discord or owner authorization"),

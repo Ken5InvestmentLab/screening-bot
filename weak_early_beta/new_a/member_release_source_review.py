@@ -1063,10 +1063,13 @@ _PURCHASE_PRODUCT_SHA256 = '8dfcc30d6d4a92e574c02ce604dac9e992dfd47bf4b08f61b1a6
 
 _CHILD_LOG_BASELINE = "40b6500f4f81410421225a693b1c43fe5c82852a"
 _CHILD_LOG_PRODUCT_PATHS = frozenset({
-    "scripts/windows/weak-early-beta-daily-runner.mjs",
+    "scripts/windows/test-new-a-runner.mjs",
     "scripts/windows/test-weak-early-beta-daily-runner.mjs",
+    "scripts/windows/weak-early-beta-daily-runner.mjs",
+    "tests/test_new_a_member_publisher.py",
+    "weak_early_beta/new_a/member_publication.py",
 })
-_CHILD_LOG_PRODUCT_SHA256 = "d3c4497c61f6c75a08cc6ddd9474f1cb89d3026015f33553dcf85ca118c10373"
+_CHILD_LOG_PRODUCT_SHA256 = "165293ed778281dd4cdc26d804af9c0ffffe79d5ffe3ae8e585e510f540a05d6"
 
 
 def _member_successor(repo, baseline, candidate):

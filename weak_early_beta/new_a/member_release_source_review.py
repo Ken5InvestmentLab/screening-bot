@@ -65,6 +65,7 @@ FONT_SIZE_REVIEW_SCHEMA = "NEW_A_MEMBER_FONT_SIZE_SUCCESSOR_SOURCE_REVIEW_V1"
 DAILY_UI_REVIEW_SCHEMA = "NEW_A_MEMBER_DAILY_UI_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_INTRO_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_INTRO_SUCCESSOR_SOURCE_REVIEW_V1"
 PREMIUM_FORMAT_REVIEW_SCHEMA = "NEW_A_MEMBER_PREMIUM_FORMAT_SUCCESSOR_SOURCE_REVIEW_V1"
+DISCLOSURE_REPAIR_REVIEW_SCHEMA = "NEW_A_MEMBER_DISCLOSURE_REPAIR_SUCCESSOR_SOURCE_REVIEW_V1"
 CHILD_LOG_REVIEW_SCHEMA = "NEW_A_MEMBER_CHILD_LOG_SUCCESSOR_SOURCE_REVIEW_V1"
 PURCHASE_REVIEW_SCHEMA = "NEW_A_MEMBER_PURCHASE_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -90,6 +91,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     PURCHASE_REVIEW_SCHEMA,
     CHILD_LOG_REVIEW_SCHEMA,
     PREMIUM_FORMAT_REVIEW_SCHEMA,
+    DISCLOSURE_REPAIR_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -1084,8 +1086,43 @@ _PREMIUM_FORMAT_PRODUCT_PATHS = _PREMIUM_FORMAT_ADDITIONS | frozenset({
 _PREMIUM_FORMAT_PRODUCT_SHA256 = "2632723e41473602d3487249b9628bee2b882d906002eb9ee3f769327ab20637"
 
 
+_DISCLOSURE_REPAIR_BASELINE = "284ae5b066cd88d9cf77af052d40ff14e600738a"
+_DISCLOSURE_REPAIR_ADDITIONS = frozenset({
+    "scripts/windows/new-a-filing-evidence.mjs",
+    "scripts/windows/new-a-repair-progress.mjs",
+    "scripts/windows/test-new-a-filing-evidence.mjs",
+    "scripts/windows/test-new-a-repair-progress.mjs",
+})
+_DISCLOSURE_REPAIR_PRODUCT_PATHS = _DISCLOSURE_REPAIR_ADDITIONS | frozenset({
+    ".github/workflows/weak-early-beta-reliability.yml",
+    "scripts/windows/AGENTS.md",
+    "scripts/windows/cloud-premium-references/AGENTS.md",
+    "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+    "scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs",
+    "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+    "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+    "scripts/windows/new-a-fundamental-stage.mjs",
+    "scripts/windows/test-new-a-fundamental-stage.mjs",
+    "tests/test_new_a_cloud_worker_release_readback.py",
+    "tests/test_new_a_unpublished_delivery.py",
+    "weak_early_beta/new_a/cloud_worker_release_readback.py",
+    "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
+})
+_DISCLOSURE_REPAIR_PRODUCT_SHA256 = "c90de7fd68f63e1d03cf4981459653e764a3df72f20f37c7ea1631fb185509bf"
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _PREMIUM_FORMAT_BASELINE:
+    if baseline == _DISCLOSURE_REPAIR_BASELINE:
+        if (not _DISCLOSURE_REPAIR_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _DISCLOSURE_REPAIR_PRODUCT_SHA256 or "")):
+            raise ValueError("Disclosure repair reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_DISCLOSURE_REPAIR_ADDITIONS)
+        if paths != _DISCLOSURE_REPAIR_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Disclosure repair successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _DISCLOSURE_REPAIR_PRODUCT_PATHS) != _DISCLOSURE_REPAIR_PRODUCT_SHA256:
+            raise ValueError("Disclosure repair successor differs from the reviewed bytes")
+        schema = DISCLOSURE_REPAIR_REVIEW_SCHEMA
+    elif baseline == _PREMIUM_FORMAT_BASELINE:
         if not _PREMIUM_FORMAT_PRODUCT_PATHS or not re.fullmatch(r"[a-f0-9]{64}", _PREMIUM_FORMAT_PRODUCT_SHA256 or ""):
             raise ValueError("Premium format reviewed product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=_PREMIUM_FORMAT_ADDITIONS)
@@ -1570,6 +1607,7 @@ def review_member_release_source(repo, baseline, candidate):
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
         if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+                         _DISCLOSURE_REPAIR_BASELINE,
                          _CHILD_LOG_BASELINE, _PURCHASE_BASELINE, _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
                          _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE, _HISTORY_DISPLAY_BASELINE, _STATIC_STOCK_LAYOUT_BASELINE, _COMPACT_WATCH_CARDS_BASELINE, _LABEL_CONTRAST_BASELINE, _VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE, _HOLDING_CARDS_BASELINE, _LOADING_PERFORMANCE_BASELINE, _ISSUER_DATE_AND_CACHE_NAMES_BASELINE}

@@ -1463,6 +1463,11 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(schema, "NEW_A_MEMBER_PREMIUM_FORMAT_SUCCESSOR_SOURCE_REVIEW_V1")
         self._assert_same_build_handover(member.CHILD_LOG_REVIEW_SCHEMA, schema)
 
+    def test_disclosure_repair_inherits_exact_policy_and_requires_same_build_new_deployment(self):
+        schema = member.DISCLOSURE_REPAIR_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_DISCLOSURE_REPAIR_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._assert_same_build_handover(member.PREMIUM_FORMAT_REVIEW_SCHEMA, schema)
+
     def _assert_same_build_handover(self, prior_schema, schema):
         self.assertEqual(member.MEMBER_SUCCESSORS[prior_schema], schema)
         self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)

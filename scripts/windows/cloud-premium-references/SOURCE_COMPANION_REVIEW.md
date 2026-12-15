@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `da981949e985030297b96b634a5f6027b2c389b0`. Worker SHA-256:
-`0a8bbc46c396a1043cbf6b74feeec9d37ec579dcba3e22e4127b981162b8a6f1`. The prompt, quality examples and
+Premium worker from `665e941a9db5792b587755655868ad8681d42c36`. Worker SHA-256:
+`56fca33ed7820263a74a4de6fbb6743c474649bb805e499dd4bd686dde8ca23a`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -144,3 +144,12 @@ issuer, listing, article, REST record and RSS item on the same origin.
 Require the exact issuer, stock code, URL, title, clocks, article bytes,
 reviewed metadata and original cutoff. Acceptance is specific to the
 freshly verified document. The fallback cannot authorize an index page.
+
+Compare this selected research branch against the reviewed live Premium
+baseline in COPY_MANIFEST.json. Both use the same committed, individually
+reviewed inventory. It contains 89 entries, including the corrected annual
+filing title. A known publication time always takes precedence over an
+older date-only label. Both retry a transient connection error or 5xx GET
+once, retain all disclosure links and bound exchange listing lookups.
+Keep the Cloud-specific issuer resolver, no-send boundary and HTML format.
+Premium resume, posting and scheduling instructions stay with Premium.

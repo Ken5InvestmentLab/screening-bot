@@ -80,7 +80,10 @@ export async function recoverUnpublishedDay({repo, entryInvocation=null, runStep
     const receipt = JSON.parse((await step(config.pythonPath,
       ['-B','-m','weak_early_beta.new_a.fundamental_unpublished_delivery','--runtime',runtime,
         '--lease-file',admission.path,'--lease-sha256',admission.sha256,'--arbitration-sha256',arbitration.sha256],
-      {cwd:repo,env,capture:true,timeoutMs:1800000,
+      // This single child performs both publications, all primary readbacks
+      // and the final outbox reconciliation. Allow a 30-minute window per
+      // publication. Individual network deadlines and the JST gate still apply.
+      {cwd:repo,env,capture:true,timeoutMs:2 * 30 * 60_000,
         log:path.join(path.dirname(admission.path),'unpublished-delivery-'+randomUUID())})).stdout);
     const deferred=receipt.status==='PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD'&&receipt.ok===false
       &&receipt.analysisComplete===true&&receipt.notificationDeferred===true&&receipt.notificationsSent===0;

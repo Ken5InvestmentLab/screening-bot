@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
 import './test-new-a-repair-progress.mjs';
 import './test-new-a-filing-evidence.mjs';
-import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
+import { buildEmbed as capitalBuildEmbed, verifyDisclosureUrls } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
 import { runNewAFundamentalStage, runPremiumResearch, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
 import { premiumFormatIssues } from './new-a-premium-format.mjs';
 
@@ -51,12 +52,43 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, 'da981949e985030297b96b634a5f6027b2c389b0');
+  assert.equal(manifest.source_commit, '665e941a9db5792b587755655868ad8681d42c36');
+  const peer = manifest.reviewed_premium;
+  assert.match(peer.commit, /^[a-f0-9]{40}$/);
+  assert.equal(peer.branch, 'experiment/fundamental-scoring-test');
+  const index = 'verified-untimed-disclosures.json';
+  assert.equal(manifest.files[index].sha256, peer.files[index]);
+  const rows = JSON.parse(fs.readFileSync(path.join(base, index), 'utf8'));
+  assert(rows.length >= 89 && rows.every(row => row.publicationDateVerified === true
+    && /^[a-f0-9]{64}$/.test(row.contentSha256)));
+  // Explicit local release check. Compare the committed sources and never
+  // import a live checkout or carry over unrelated work in progress.
+  if (process.env.CLOUD_PREMIUM_REVIEW_REPO) {
+    const git = (...args) => execFileSync('git', ['--no-optional-locks', ...args], {
+      cwd: process.env.CLOUD_PREMIUM_REVIEW_REPO, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+    const head = git('rev-parse', '--verify', 'refs/heads/' + peer.branch).toString().trim();
+    for (const name of ['worker.mjs', index, 'AUTOMATION_PROMPT.md']) {
+      const digest = createHash('sha256').update(git('show', head + ':premium_worker/' + name)).digest('hex');
+      assert.equal(digest, peer.files[name], 'Review changed Premium source before release: ' + name);
+    }
+  }
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
   assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, 'PREMIUM_PM_SAVED_PROMPT.txt')))
     .digest('hex'), manifest.saved_task_sha256);
+});
+
+test('the selected Cloud worker retries one transient GET but keeps permanent failures visible', async () => {
+  const report = { fields: [{ name: '開示リンク', value: '[資料](https://issuer.example/doc.pdf)' }] };
+  for (const status of [503, 403, 404]) {
+    let calls = 0;
+    const check = verifyDisclosureUrls(report, { fetchImpl: async () =>
+      new Response('', { status: ++calls === 1 ? status : 200 }) });
+    if (status === 503) await check;
+    else await assert.rejects(check, error => error.issues[0].message.includes('HTTP ' + status));
+    assert.equal(calls, status === 503 ? 2 : 1);
+  }
 });
 
 test('batch diagnostics preserve every company and rule without per-company fallback', t => {

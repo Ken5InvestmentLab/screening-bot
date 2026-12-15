@@ -43,3 +43,11 @@ REST record and RSS item before accepting a direct link. A filing time is
 not evidence of a publication time. Cross-check the announcement, original
 document ID and PDF hash. Keep any machine-generated leads separate from
 the draft and require independent research and full validation.
+
+When updating the Cloud research copy, compare its separate source branch
+and the committed Premium worker, inventory and instructions. Set
+`CLOUD_PREMIUM_REVIEW_REPO` to the existing Premium repository for the
+local `node --test scripts/windows/test-new-a-fundamental-stage.mjs` run.
+Review any mismatch before updating `reviewed_premium`. Record intended
+differences, test a stalled batch and a successful repair, then verify
+the selected operating commit. Leave uncommitted Premium changes alone.

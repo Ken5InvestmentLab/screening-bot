@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
+import './test-new-a-repair-progress.mjs';
 import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
 import { runNewAFundamentalStage, runPremiumResearch, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
 import { premiumFormatIssues } from './new-a-premium-format.mjs';

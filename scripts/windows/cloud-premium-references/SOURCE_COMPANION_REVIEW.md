@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `3c07e54360dc210fcfa92a819e719204c1d5ebe0`. Worker SHA-256:
-`89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1`. The prompt, quality examples and
+Premium worker from `da981949e985030297b96b634a5f6027b2c389b0`. Worker SHA-256:
+`0a8bbc46c396a1043cbf6b74feeec9d37ec579dcba3e22e4127b981162b8a6f1`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -138,3 +138,9 @@ page count, exact title, issuer and cutoff at validation and fresh readback.
 A calendar-day placeholder never establishes a release time. A failed batch
 may supply a separately verified subset for diagnostics only. Keep every
 failed issuer pending and repeat the entire validation before publication.
+
+For a clocked WordPress news detail, independently match the official
+issuer, listing, article, REST record and RSS item on the same origin.
+Require the exact issuer, stock code, URL, title, clocks, article bytes,
+reviewed metadata and original cutoff. Acceptance is specific to the
+freshly verified document. The fallback cannot authorize an index page.

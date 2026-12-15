@@ -1371,7 +1371,7 @@ function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap, report = {
   const value = String(fieldMap.get("開示リンク") || "").trim();
   if (value === "開示リンク未確認") return;
   for (const { label, url } of extractMarkdownLinks(value)) {
-    if (!isDirectDisclosureLinkUrl(url)) {
+    if (!isDirectDisclosureLinkUrl(url) && !issuerDateEvidence?.allowsDetail?.(report, label, url)) {
       throw new Error(`report ${alertId} disclosure link must be a direct disclosure URL: ${label}`);
     }
     if (!isTimestampedDisclosureLabel(label, url, report.symbolCode) && !issuerDateEvidence?.allows(report, label, url)) {

@@ -38,3 +38,8 @@ unknown-source failures HELD with all drafts/evidence. Verify EIR annual
 filings through the issuer-linked Japanese feed and original PDF. Treat an
 unverified clock as unknown. On mixed failures, use verified peer evidence
 for diagnostics only and keep the entire batch unpublished until it passes.
+For issuer news, match the individual article, issuer, official index,
+REST record and RSS item before accepting a direct link. A filing time is
+not evidence of a publication time. Cross-check the announcement, original
+document ID and PDF hash. Keep any machine-generated leads separate from
+the draft and require independent research and full validation.

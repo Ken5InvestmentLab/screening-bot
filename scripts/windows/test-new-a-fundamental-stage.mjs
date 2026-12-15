@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
 import './test-new-a-repair-progress.mjs';
+import './test-new-a-filing-evidence.mjs';
 import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
 import { runNewAFundamentalStage, runPremiumResearch, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
 import { premiumFormatIssues } from './new-a-premium-format.mjs';
@@ -50,7 +51,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '3c07e54360dc210fcfa92a819e719204c1d5ebe0');
+  assert.equal(manifest.source_commit, 'da981949e985030297b96b634a5f6027b2c389b0');
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
@@ -353,6 +354,10 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         return 0;
       }
       assert.match(options.input, /PREMIUM_PM_SAVED_PROMPT.txt/);
+      assert.match(options.input, /臨時報告書.*発表日時/);
+      assert.match(options.input, /wordpress_rest.*rssPubDate/);
+      assert.match(options.input, /eir-annual-v1/);
+      assert.match(options.input, /合計は○年○月○日時点で○株分/);
       assert.match(options.input, /短い2文程度/);
       assert.match(options.input, /1文24〜90字/);
       assert.match(options.input, /Sources.*2〜4本/);

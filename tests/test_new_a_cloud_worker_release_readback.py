@@ -1,8 +1,10 @@
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from weak_early_beta.new_a import cloud_worker_release_readback as reader
 from weak_early_beta.new_a.files import atomic_write
@@ -30,6 +32,79 @@ def payload(deployment_id=DEPLOYMENT, versions=None, **other):
         "versions": [{"version_id": VERSION, "percentage": 100}] if versions is None else versions,
         **other,
     }).encode()
+
+
+class DeploymentStatusTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = Path(folder.name).resolve()
+        self.gate = self.repo / "weak-early-beta-gate"
+        self.cli = self.gate / "node_modules/wrangler/bin/wrangler.js"
+        self.cli.parent.mkdir(parents=True)
+        self.cli.touch()
+        self.config = self.gate / "wrangler.jsonc"
+        self.config.write_text("{}", encoding="utf-8")
+        self.node = str(self.repo / "fixture-node")
+        Path(self.node).touch()
+        (self.gate / ".env").write_text("CLOUDFLARE_API_TOKEN=fixture-db\n", encoding="utf-8")
+        (self.gate / ".env.local").write_text("CF_API_KEY=fixture-key\n", encoding="utf-8")
+
+    def test_unpublished_status_uses_only_user_login_and_keeps_original_d1_environment(self):
+        overrides = {
+            "CLOUDFLARE_ACCOUNT_ID": "fixture-account", "CLOUDFLARE_API_TOKEN": "fixture-db",
+            "CF_API_TOKEN": "legacy", "CLOUDFLARE_EMAIL": "fixture@example.invalid", "CF_EMAIL": "legacy",
+            "CLOUDFLARE_API_KEY": "fixture", "CF_API_KEY": "legacy", "DISCORD_TOKEN": "unrelated",
+            "WRANGLER_TOKEN_URL": "https://example.invalid", "NODE_OPTIONS": "--env-file=.env",
+            "CLOUDFLARE_API_BASE_URL": "https://example.invalid", "USERPROFILE": str(self.repo),
+        }
+        working_dirs = []
+
+        def run(command, *, cwd, env, **options):
+            working_dirs.append(Path(cwd))
+            self.assertNotEqual(Path(cwd), self.gate)
+            self.assertEqual(list(Path(cwd).iterdir()), [])
+            self.assertEqual(command, [self.node, str(self.cli), "deployments", "status", "--config",
+                                       str(self.config), "--env=", "--name", TARGET["service"], "--json"])
+            self.assertEqual(env["USERPROFILE"], str(self.repo))
+            self.assertEqual(env["CLOUDFLARE_ACCOUNT_ID"], "fixture-account")
+            self.assertEqual(env["CLOUDFLARE_API_BASE_URL"], "https://api.cloudflare.com/client/v4")
+            self.assertEqual(env["CI"], "true")
+            self.assertEqual(options["stdin"], subprocess.DEVNULL)
+            for key in overrides.keys() - {"USERPROFILE", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_BASE_URL"}:
+                self.assertNotIn(key, env)
+            self.assertEqual(os.environ["CLOUDFLARE_API_TOKEN"], "fixture-db")
+            return subprocess.CompletedProcess(command, 0, payload(), b"")
+
+        with patch.dict(os.environ, overrides), patch.object(reader.subprocess, "run", side_effect=run):
+            self.assertEqual(reader.deployment_status(self.repo, self.node, unpublished_recovery=True), payload())
+            self.assertTrue(all(os.environ.get(key) == value for key, value in overrides.items()))
+        self.assertEqual(len(working_dirs), 1)
+        self.assertFalse(working_dirs[0].exists())
+
+    def test_normal_query_keeps_gate_and_configured_environment(self):
+        with patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "fixture-db"}), patch.object(
+                reader.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, payload(), b"")) as run:
+            self.assertEqual(reader.deployment_status(self.repo, self.node), payload())
+        self.assertEqual(run.call_args.kwargs["cwd"], self.gate)
+        self.assertEqual(run.call_args.kwargs["env"]["CLOUDFLARE_API_TOKEN"], "fixture-db")
+
+    def test_recovery_refusal_does_not_retry_or_reuse_d1_credentials(self):
+        failed = subprocess.CompletedProcess([], 1, payload(), b"No access to the specified resource")
+        with patch.object(reader.subprocess, "run", return_value=failed) as run:
+            with self.assertRaises(PermissionError):
+                reader.deployment_status(self.repo, self.node, unpublished_recovery=True)
+        run.assert_called_once()
+        self.assertFalse(Path(run.call_args.kwargs["cwd"]).exists())
+
+    def test_recovery_requires_the_configured_absolute_node_and_exact_config(self):
+        with patch.object(reader.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Canonical"):
+                reader.deployment_status(self.repo, "node", unpublished_recovery=True)
+            self.config.unlink()
+            with self.assertRaisesRegex(ValueError, "Canonical"):
+                reader.deployment_status(self.repo, self.node, unpublished_recovery=True)
+        run.assert_not_called()
 
 
 class CloudWorkerReleaseReadbackTest(unittest.TestCase):
@@ -81,6 +156,27 @@ class CloudWorkerReleaseReadbackTest(unittest.TestCase):
         self.deployment_status.side_effect = [payload(), payload("20000000-0000-4000-8000-000000000019")]
         with self.assertRaisesRegex(ValueError, "deployment changed"):
             reader.read_active_production_release(self.repo, APPROVED)
+
+    def test_unpublished_requires_both_isolated_samples_with_the_full_primary_challenge(self):
+        result = reader.read_active_production_release(self.repo, APPROVED, unpublished_recovery=True)
+        self.assertEqual(result["active_owner_sha256"], ACTIVE)
+        self.assertEqual(self.deployment_status.call_args_list, [
+            call(self.repo, "fixture-node", unpublished_recovery=True),
+            call(self.repo, "fixture-node", unpublished_recovery=True),
+        ])
+        self.assertTrue(self.WranglerD1.call_args.kwargs["require_primary"])
+        self.assertEqual(self.read_active_metadata.call_count, 2)
+        self.observe_normal_response.assert_called_once_with(
+            source=SOURCE, version_id=VERSION, build_input_sha256="c" * 64,
+            policy_sha256="d" * 64, active=ACTIVE,
+        )
+
+    def test_second_recovery_sample_cannot_be_skipped_on_permission_failure(self):
+        self.deployment_status.side_effect = [payload(), PermissionError("refused")]
+        with self.assertRaises(PermissionError):
+            reader.read_active_production_release(self.repo, APPROVED, unpublished_recovery=True)
+        self.assertEqual(self.deployment_status.call_count, 2)
+        self.assertEqual(self.read_active_metadata.call_count, 2)
 
     def test_owner_generation_drift_stops_before_the_second_provider_read(self):
         self.read_active_metadata.side_effect = [

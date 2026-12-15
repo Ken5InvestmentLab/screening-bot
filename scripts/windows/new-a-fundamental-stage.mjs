@@ -5,21 +5,22 @@ import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { PREMIUM_FORMAT_GUIDE, premiumFormatIssues } from './new-a-premium-format.mjs';
 import { DISCLOSURE_REVIEW_GUIDE, trackRepairProgress } from './new-a-repair-progress.mjs';
+import { filingRepairEvidence } from './new-a-filing-evidence.mjs';
 import {
   CLOUD_LEGACY_REPORT_CONTRACT, cleanEnvironment, codexInvocation, command,
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': '253fa9b1a78e33aed2002c41176e3855a418306c9b086b3b03710f80d3ddc2b5',
+  'COPY_MANIFEST.json': '5df0ab0b3dafa90682627a34b06f844abc1b50cbcf5a8b5137750c3445a5e4f2',
   'verified-untimed-disclosures.json': '27f364be26d4d57207b68596246a7732bc280fd0926892e4ab15c28103ff529b',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
-  'PREMIUM_CLOUD_WORKER.mjs': '89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1',
-  'issuer-date-evidence.mjs': '424784ab34031384f6e22ba8683d44daa3cd30a957719a2e33db89ade7c4b12b',
+  'PREMIUM_CLOUD_WORKER.mjs': '0a8bbc46c396a1043cbf6b74feeec9d37ec579dcba3e22e4127b981162b8a6f1',
+  'issuer-date-evidence.mjs': 'c6fc0d23ee004a29fce82dd8dcf59d5fcf33bee5838065c24042fe9564063106',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': '78821428aefd9905464fd8470a888ce8684f43b47e0216f9736ce9101576b3c1',
+  'SOURCE_COMPANION_REVIEW.md': '8570fc6b99887e6e55608d8c14e91bf3d395c7bafebe4444576cdb8beedcf48d',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -290,6 +291,25 @@ export async function verifyPremiumDirectUrls(reports, fetchImpl = fetch) {
   }));
 }
 
+// Look up missing release clocks only for the rejected drafts. The host
+// supplies leads to the researcher, never a replacement disclosure or pass.
+// Keep one time budget for the batch even if many companies need review.
+export async function filingRepairLeads(targets, reports, fetchImpl = globalThis.fetch) {
+  const deadline = AbortSignal.timeout(30_000);
+  const queue = targets.values(), leads = new Map();
+  const bounded = (url, options) => fetchImpl(url, { ...options,
+    signal: AbortSignal.any([deadline, options.signal]) });
+  const check = async () => {
+    for (const alert of queue) {
+      if (deadline.aborted) break;
+      const matches = await filingRepairEvidence({ alert, report: reports.get(alert.alertId), fetchImpl: bounded });
+      if (matches.length) leads.set(alert.alertId, matches);
+    }
+  };
+  await Promise.all([check(), check()]);
+  return targets.filter(a => leads.has(a.alertId)).map(({ alertId }) => ({ alertId, matches: leads.get(alertId) }));
+}
+
 export async function runPremiumResearch({ claim, claimPath, reportPath, config, repo, runDir, env, runStep,
   invokeAnalysis, checkDirectUrls, browserSourceReadback = null, issuerDateEvidence = null }) {
   if (!config.fundamentalConfigPath) throw new Error('Configured Cloud fundamental runtime is required');
@@ -382,8 +402,15 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   ];
   const draft = async (name, targets, failures = []) => {
     const file = path.join(claimDir, `${name}-${attempt}.json`);
+    const leads = failures.length ? await filingRepairLeads(targets, reports) : [];
+    if (leads.length) {
+      assertClaim();
+      writeJson(path.join(validationDir, 'filing-leads-' + name + '-' + attempt + '.json'),
+        { claimSha256: claimHash, draftSha256: sha256(readOwnedBytes(pendingFile)), leads });
+    }
     const result = await model(name, file, [
       ...draftContract, '執筆対象のalertId: ' + JSON.stringify(targets.map(alert => alert.alertId)),
+      ...(leads.length ? ['独立に照合した発表日時の候補です。原報と訂正を区別し、該当する各URLと原本を再確認して一致した場合だけ根拠として使います。候補自体は合格判定になりません。' + JSON.stringify(leads)] : []),
       `既存の原稿 ${pendingFile} は参照できます。修正指名（引用した検証データ）: ${JSON.stringify(failures)}。指名外の原稿は出力に含めません。`,
     ]);
     if (result.claimId !== claim.claimId) throw new Error('Cloud fundamental draft claim ID differs');

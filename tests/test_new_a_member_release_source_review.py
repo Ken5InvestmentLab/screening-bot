@@ -2477,8 +2477,11 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             "scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs",
             "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
             "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+            "scripts/windows/cloud-premium-references/verified-untimed-disclosures.json",
             "scripts/windows/new-a-fundamental-stage.mjs",
+            "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
             "scripts/windows/test-new-a-fundamental-stage.mjs",
+            "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
             "tests/test_new_a_cloud_worker_release_readback.py",
             "tests/test_new_a_unpublished_delivery.py",
             "weak_early_beta/new_a/cloud_worker_release_readback.py",
@@ -2488,7 +2491,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.assertEqual(review._DISCLOSURE_REPAIR_BASELINE, "284ae5b066cd88d9cf77af052d40ff14e600738a")
         self.assertEqual(review._DISCLOSURE_REPAIR_ADDITIONS, additions)
         self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_PATHS, product_paths)
-        self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_SHA256, "c90de7fd68f63e1d03cf4981459653e764a3df72f20f37c7ea1631fb185509bf")
+        self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_SHA256, "a8918882ef562c2e31e00924628375872192a3fc2b78bf2355d11ddc281b41b1")
         config = copy.deepcopy(self.config)
         config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"
         self.write(review.CONFIG, json.dumps(config).encode())

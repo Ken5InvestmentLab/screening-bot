@@ -987,5 +987,159 @@
     "verificationNote": "ダイドーリミテッド公式IRの掲載日、題名とPDFの証券コード、日付、吸収合併契約の承認および効力発生予定日を照合。公式一覧と本文に公表時刻の記載なし。同日の適時開示一覧にある定款は別資料。",
     "contentSha256": "545ccb4095c6ba68bfe8709b06c6b44bff04487883b3c3f9179a2ec21b929e0f",
     "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "9158",
+    "label": "2026-11-13 CUC、大腸がん領域における医療AIの研究開発を行うBoston Medical Sciencesへ出資(時刻記載なし)",
+    "url": "https://www.cuc-jpn.com/wp/wp-content/uploads/2026/11/CUC_20261113_pressrelease.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.cuc-jpn.com/news/",
+    "verificationNote": "シーユーシー（9158）の2026-11-13付資料。発行体ニュースのBoston Medical Sciences株式会社への出資の掲載日と直リンクを確認。PDF 1頁の発表日、医療AI研究開発に関する正式表題と発行元が一致。発行体または取引所の掲載情報と原本に公表時刻の記載なし。",
+    "contentSha256": "0a4d601e519cb5257405126744783f942161bcf0b19c35b7656c2d3f6dbe0e27",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "9158",
+    "label": "2026-07-15 募集新株予約権に係る募集事項の公告(時刻記載なし)",
+    "url": "https://www.cuc-jpn.com/wp/wp-content/uploads/2026/07/CUC_20260715_J_01.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.cuc-jpn.com/company/fiscal/",
+    "verificationNote": "シーユーシー（9158）の2026-07-15付資料。公式電子公告欄の募集新株予約権に係る募集事項の公告と直リンクを確認。PDF 1頁の公告者と公告日を照合。6月25日の決議日とは区別した。発行体または取引所の掲載情報と原本に公表時刻の記載なし。",
+    "contentSha256": "b814ba562836c3fe11b2998852d699efcf6da24490fd047d79618eac2d308845",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "8999",
+    "label": "2026-11-12 半期報告書（2026年4月1日-2026年9月30日）(時刻記載なし)",
+    "url": "https://www.grandy.co.jp/assets/images/ir/liblary/R081112-R0903-2Q.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.grandy.co.jp/ir/library",
+    "verificationNote": "グランディハウス（8999）の2026-11-12付資料。公式IRライブラリで半期報告書の直リンクと同じ項目の掲載日2026.11.12を確認。PDF 1頁の第36期中、4月1日から9月30日までの対象期間、提出日と提出者が一致。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
+    "contentSha256": "1e3e655a331f341428184355708fbb3f296772fffb6ba6e32cb50b86cc353bf7",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "9434",
+    "label": "2026-11-10 半期報告書(時刻記載なし)",
+    "url": "https://www.softbank.jp/corp/set/data/ir/documents/security_reports/pdf/sbkk_fy2026q2_security_reports.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.softbank.jp/corp/ir/news/calendar/",
+    "verificationNote": "ソフトバンク（9434）の2026-11-10付資料。公式IRカレンダーで第41期中間期の半期報告書提出日を確認。公式有価証券報告書一覧の2026年度欄から原本に直結し、PDF 4頁に第41期中、4月1日から9月30日までの期間、提出日と提出者の記載あり。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
+    "contentSha256": "84f2806143fd735dd83d8394fd53fae39a6170430fb720ec438d47674de56e83",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "4996",
+    "label": "2026-12-04 オーストラリアにおけるピロキサスルホン製品に対する 特許権侵害訴訟の終結について（Conquest Crop Protection Pty Ltd）(時刻記載なし)",
+    "url": "https://ir.kumiai-chem.co.jp/ja/newsrelease/news-20261204/main/0/link/20261204jp.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://ir.kumiai-chem.co.jp/ja/allnewsrelease.html",
+    "verificationNote": "クミアイ化学工業（4996）の2026-12-04付資料。公式ニュース一覧の掲載日と原本へのリンクを確認。PDF 1頁の発行元、日付、オーストラリアでのピロキサスルホン製品に関する特許権侵害訴訟終結の表題と相手先Conquest Crop Protection Pty Ltdを照合。発行体または取引所の掲載情報と原本に公表時刻の記載なし。",
+    "contentSha256": "f42e60d17bd1ad185106ccaf6ec10ee7a735e320a622d5a90ac7d4691bf1746e",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "8105",
+    "label": "2026-12-09 第1回無担保転換社債型新株予約権付社債の繰上償還完了のお知らせ(時刻記載なし)",
+    "url": "https://www.bitcoin.co.jp/ir-documents/2026/12/notice-regarding-completion-of-early-redemption-of-the-first-series-unsecured-convertible-bonds-with-stock-acquisition-r-ja-prese1br.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.bitcoin.co.jp/investor-relations/disclosures",
+    "verificationNote": "Bitcoin Japan（8105）の2026-12-09付資料。公式IRニュースの掲載日と原本への直リンクを確認。PDF 1頁の発行元、日付、第1回無担保転換社債型新株予約権付社債の繰上償還完了の表題を照合。12月7日は償還日。発行体または取引所の掲載情報と原本に公表時刻の記載なし。",
+    "contentSha256": "034e1d9968239a7f7c080a332626ff2aa726eaa60bf9434a7b994136ffc4e0cf",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "8105",
+    "label": "2026-12-01 第1回無担保転換社債型新株予約権付社債の繰上償還に関する補足説明(時刻記載なし)",
+    "url": "https://www.bitcoin.co.jp/ir-documents/2026/12/supplementary-explanation-regarding-the-early-redemption-of-the-first-series-unsecured-convertible-bonds-with-stock-acqu-ja-prestfof.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.bitcoin.co.jp/investor-relations/disclosures",
+    "verificationNote": "Bitcoin Japan（8105）の2026-12-01付資料。公式IRニュースの日付・直リンクとPDF 1頁の発行元、日付、第1回無担保転換社債型新株予約権付社債の繰上償還に関する補足説明の表題を照合。11月30日の別開示と区別した。発行体または取引所の掲載情報と原本に公表時刻の記載なし。",
+    "contentSha256": "2cad47035e92b21208984b82dd4ca40dca81dcdb0d2f0dfdc843d62ea4f51312",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "6470",
+    "label": "2026-11-12 半期報告書-121期（2026年4月1日-2026年9月30日）(時刻記載なし)",
+    "url": "https://www.taihonet.co.jp/assets/media/2026/11/20261112_stockreport.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.taihonet.co.jp/ir/library/stockreport/",
+    "verificationNote": "大豊工業（6470）の2026-11-12付資料。公式IRライブラリで121期の半期報告書の掲載日と直リンクを確認。PDF 3頁の第121期中、4月1日から9月30日までの期間、提出日と提出者が一致。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
+    "contentSha256": "810e8f7c23f3b96c413f2b2fd8322ee0a8869b476968f3ab3630d961153f3cf6",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "646A",
+    "label": "2026-09-07 新規上場申請のための有価証券報告書（Ⅰの部）(時刻記載なし)",
+    "url": "https://www.jpx.co.jp/listing/stocks/new/t13vrt000001xstd-att/09CrasusChemical-1s.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.jpx.co.jp/listing/stocks/new/index.html",
+    "verificationNote": "クラサスケミカル（646A）の2026-09-07付資料。JPXの新規上場会社一覧で646Aの上場承認日とⅠの部の直リンクを確認。PDF 3頁の新規上場申請のための有価証券報告書（Ⅰの部）、発行元と日付が一致。9月29日は上場日。JPX原本を3回取得し同一のSHA-256を再計算。発行体または取引所の掲載情報と原本に公表時刻の記載なし。",
+    "contentSha256": "c5300b87bb1b5c1978e5b4c7d68002eb959e0fb98df2892edfed726cc82bfb52",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "3053",
+    "label": "2026-11-16 2026年12月期10月度実績のお知らせ(時刻記載なし)",
+    "url": "https://www.pepper-fs.co.jp/_img/ir/monthly_report/2026/PFS20261116.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.pepper-fs.co.jp/ir/monthly_report/library.php",
+    "verificationNote": "ペッパーフードサービス（3053）の2026-11-16付資料。公式月次実績の掲載日、表題と直リンクを確認。PDF 1頁の2026年12月期10月度実績のお知らせ、発行元、証券コードと発表日が一致。発行体または取引所の掲載情報と原本に公表時刻の記載なし。",
+    "contentSha256": "7d67f95d74322d828ecffe7e494621050014667e5d817956c228ce2f8057494d",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "4334",
+    "label": "2026-09-14 第35期 半期報告書(時刻記載なし)",
+    "url": "https://www.yukes.co.jp/wp-content/uploads/2026/09/20260914.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.yukes.co.jp/ir/release/",
+    "verificationNote": "ユークス（4334）の2026-09-14付資料。公式IR一覧の掲載日と第35期 半期報告書の直リンクを確認。PDF 3頁で期別、提出日と提出者を照合。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
+    "contentSha256": "50e639c2d1c6a0fce20ba600e9fedb4334210441b788a0bbd5e51ec4cf894f68",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "4334",
+    "label": "2026-04-27 第34期 有価証券報告書(時刻記載なし)",
+    "url": "https://www.yukes.co.jp/wp-content/uploads/2026/04/20260427.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.yukes.co.jp/ir/release/",
+    "verificationNote": "ユークス（4334）の2026-04-27付資料。公式IR一覧の掲載日と第34期 有価証券報告書の直リンクを確認。PDF 3頁で期別、提出日と提出者を照合。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
+    "contentSha256": "8a1d43bec93dbd05674a296aef42dec52d40925fca33ef48477c5b757651f4cf",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "3202",
+    "label": "2026-06-22 第206期（2026年3月期）有価証券報告書(時刻記載なし)",
+    "url": "https://www.daitobo.co.jp/ir/library/pdf/security_2026.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.daitobo.co.jp/news/",
+    "verificationNote": "ダイトウボウ（3202）の2026-06-22付資料。公式ニュースの掲載日と第206期（2026年3月期）有価証券報告書の直リンクを確認。有価証券報告書一覧とPDF 4頁の提出者、期別と提出日を照合。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
+    "contentSha256": "2c4dbcd40c10c51829400905ee52671799c940e4d8d53e1ea018ac1425b27348",
+    "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "3202",
+    "label": "2026-11-04 2027年3月期 半期報告書(時刻記載なし)",
+    "url": "https://www.daitobo.co.jp/ir/library/pdf/security_2027_2.pdf",
+    "kind": "issuer-file",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://www.daitobo.co.jp/news/",
+    "verificationNote": "ダイトウボウ（3202）の2026-11-04付資料。公式ニュースの掲載日と第207期（2027年3月期）半期報告書の直リンクを確認。公式資料一覧の表題とPDF 4頁の提出者、期別と提出日を照合。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
+    "contentSha256": "218825e40f4847246354c15c520ab74a83975dc3061f7597a1bff308b91a236a",
+    "reviewedOn": "2026-12-15"
   }
 ]

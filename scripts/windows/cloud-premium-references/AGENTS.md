@@ -50,4 +50,10 @@ and the committed Premium worker, inventory and instructions. Set
 local `node --test scripts/windows/test-new-a-fundamental-stage.mjs` run.
 Review any mismatch before updating `reviewed_premium`. Record intended
 differences, test a stalled batch and a successful repair, then verify
-the selected operating commit. Leave uncommitted Premium changes alone.
+the selected operating commit. Check the latest successful Premium
+validation receipt and the working files as well. Differences in them
+are review leads only. Leave uncommitted Premium changes alone.
+When an additional public original is independently reverified, keep
+the committed baseline intact and pin the new rows separately. Exclude
+replaced documents, ambiguous dates and known release clocks from
+the untimed supplement.

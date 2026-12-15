@@ -101,14 +101,37 @@ async function freshOriginal(url, maximum, fetchImpl, cache) {
   if (cache.has(url)) {
     const raw = cache.get(url); check(raw.length <= maximum, 'cached original exceeds its bounded size'); return raw;
   }
-  const response = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(30000),
-    headers: { 'Cache-Control': 'no-cache' } });
-  check(response.status === 200 && (!response.url || response.url === url), 'original GET failed or redirected: ' + url);
-  const pieces = []; let length = 0;
-  for await (const piece of response.body) {
-    length += piece.length; check(length <= maximum, 'original GET exceeds its bounded size'); pieces.push(Buffer.from(piece));
+  // A socket can close after a successful status. Discard every partial
+  // byte and redo only this GET, once, within the original 30-second limit.
+  const signal = AbortSignal.timeout(30000);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetchImpl(url, { method: 'GET', redirect: 'error', signal,
+        headers: { 'Cache-Control': 'no-cache' } });
+      check(!response.redirected && (!response.url || response.url === url), 'original GET failed or redirected: ' + url);
+      if (!attempt && [500, 502, 503, 504].includes(response.status) && !response.headers?.has('retry-after')) {
+        await response.body?.cancel?.();
+        signal.throwIfAborted();
+        continue;
+      }
+      check(response.status === 200, 'original GET failed or redirected: ' + url);
+      const pieces = []; let length = 0;
+      for await (const piece of response.body) {
+        length += piece.length;
+        check(length <= maximum, 'original GET exceeds its bounded size');
+        pieces.push(Buffer.from(piece));
+      }
+      const raw = Buffer.concat(pieces);
+      check(raw.length > 0, 'original GET is empty');
+      cache.set(url, raw);
+      return raw;
+    } catch (error) {
+      const transient = ['UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
+        'UND_ERR_BODY_TIMEOUT', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE']
+        .includes(error?.cause?.code ?? error?.code);
+      if (attempt || signal.aborted || !transient) throw error;
+    }
   }
-  const raw = Buffer.concat(pieces); check(raw.length > 0, 'original GET is empty'); cache.set(url, raw); return raw;
 }
 function libraryAnchor(body, listing, url) {
   check(typeof listing.identityMarker === 'string' && listing.identityMarker.trim() && body.includes(listing.identityMarker)

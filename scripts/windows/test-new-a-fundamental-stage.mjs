@@ -52,24 +52,46 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '665e941a9db5792b587755655868ad8681d42c36');
+  assert.equal(manifest.source_commit, 'b60f0ba12ef11b34ac19ffd62e51944dccb5a77f');
   const peer = manifest.reviewed_premium;
   assert.match(peer.commit, /^[a-f0-9]{40}$/);
   assert.equal(peer.branch, 'experiment/fundamental-scoring-test');
   const index = 'verified-untimed-disclosures.json';
-  assert.equal(manifest.files[index].sha256, peer.files[index]);
   const rows = JSON.parse(fs.readFileSync(path.join(base, index), 'utf8'));
-  assert(rows.length >= 89 && rows.every(row => row.publicationDateVerified === true
+  assert.equal(manifest.files[index].sha256, peer.reviewed_selection_sha256);
+  assert.deepEqual(Object.keys(peer.reviewed_worktree).sort(), Object.keys(peer.files).sort());
+  assert(Object.values(peer.reviewed_worktree).every(value => /^[a-f0-9]{64}$/.test(value)));
+  // The release may include independently checked originals. Reconstruct
+  // the entire committed baseline and verify both inventories separately.
+  const digestRows = items => createHash('sha256')
+    .update(JSON.stringify(items, null, 2) + '\n').digest('hex');
+  assert.equal(peer.inventory_rows, 89);
+  assert.equal(digestRows(rows.slice(0, peer.inventory_rows)), peer.files[index]);
+  const extra = rows.slice(peer.inventory_rows);
+  assert.equal(extra.length, manifest.reviewed_supplement.independent_rows);
+  assert.equal(digestRows(extra), manifest.reviewed_supplement.sha256);
+  assert(extra.length > 0);
+  for (const row of extra) {
+    assert.equal(rows.filter(other => other.symbolCode === row.symbolCode
+      && other.label === row.label && other.url === row.url).length, 1);
+    assert.match(row.sourceUrl, /^https:\/\//);
+    assert.match(row.label, /^\d{4}-\d\d-\d\d .+\(時刻記載なし\)$/);
+    assert(row.verificationNote?.trim().length > 12);
+  }
+  assert(rows.every(row => row.publicationDateVerified === true
     && /^[a-f0-9]{64}$/.test(row.contentSha256)));
-  // Explicit local release check. Compare the committed sources and never
-  // import a live checkout or carry over unrelated work in progress.
+  // Check both the committed baseline and what the local Premium task
+  // reads. Neither comparison executes code from the Premium checkout.
   if (process.env.CLOUD_PREMIUM_REVIEW_REPO) {
-    const git = (...args) => execFileSync('git', ['--no-optional-locks', ...args], {
+    const git = (...args) => execFileSync('git', ['--no-optional-locks', '--no-lazy-fetch', ...args], {
       cwd: process.env.CLOUD_PREMIUM_REVIEW_REPO, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
     const head = git('rev-parse', '--verify', 'refs/heads/' + peer.branch).toString().trim();
     for (const name of ['worker.mjs', index, 'AUTOMATION_PROMPT.md']) {
       const digest = createHash('sha256').update(git('show', head + ':premium_worker/' + name)).digest('hex');
       assert.equal(digest, peer.files[name], 'Review changed Premium source before release: ' + name);
+      const live = fs.readFileSync(path.join(process.env.CLOUD_PREMIUM_REVIEW_REPO, 'premium_worker', name));
+      assert.equal(createHash('sha256').update(live).digest('hex'), peer.reviewed_worktree[name],
+        'Review changed working Premium source before release: ' + name);
     }
   }
   for (const [name, entry] of Object.entries(manifest.files)) {

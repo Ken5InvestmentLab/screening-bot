@@ -1,9 +1,13 @@
 """Real local claims/receipts with isolated publication and transport boundaries."""
+from contextlib import contextmanager
+import json
 from pathlib import Path
 from unittest.mock import patch
 import unittest
 
 from tests import test_new_a_fundamentals as fixtures
+from weak_early_beta.new_a import cloud_worker_release_readback, fundamental_unpublished_delivery as delivery
+from weak_early_beta.new_a import member_publication, member_rollout
 from weak_early_beta.new_a.files import atomic_write, file_sha, read
 from weak_early_beta.new_a.fundamental_unpublished_delivery import continue_delivery, verified_research, SCHEMA
 
@@ -76,6 +80,82 @@ class UnpublishedDeliveryTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
         self.assertEqual(self.origin.read_bytes(), self.original)
+
+    def test_recovery_batches_each_approval_separately_and_rechecks_the_worker(self):
+        repo = self.f.repo
+        release = {"source_commit": self.value["lease"]["source_commit"], "version_id": "fixture-worker"}
+        old = {**self.ready, "as_of": "2026-11-17"}
+        active = "7" * 64
+        marker = {"identity": json.dumps(old), "digest": "8" * 64}
+        policy = {"mode": "enabled", "worker_version_id": release["version_id"],
+                  "source_commit": release["source_commit"]}
+        self.value["lease"]["primary"] = {"ready": old, "owner_active_sha256": active,
+                                           "member": marker, "member_policy": policy}
+        events = []
+
+        @contextmanager
+        def blobs(path):
+            self.assertEqual(path, repo)
+            events.append("begin")
+            yield
+            events.append("end")
+
+        def approved(path):
+            self.assertEqual(path, repo)
+            self.assertEqual(events[-1], "begin")
+            events.append("approve")
+            return release
+
+        def observed(path, current, *, unpublished_recovery):
+            self.assertEqual((path, current), (repo, release))
+            self.assertIs(unpublished_recovery, True)
+            self.assertEqual(events[-1], "end")
+            events.append("observe")
+            return {"active_owner_sha256": active}
+
+        with (patch.object(member_publication, "approval_blobs", side_effect=blobs),
+              patch.object(member_publication, "ordinary_runtime_release", side_effect=approved),
+              patch.object(member_rollout, "_policy", return_value=policy),
+              patch.object(delivery, "read_member_marker", return_value=marker),
+              patch.object(delivery, "read_active_metadata", return_value=(old, old, active)) as primary,
+              patch.object(cloud_worker_release_readback, "read_active_production_release", side_effect=observed)):
+            self.assertEqual(delivery.verify_primaries(self.value, object(), object()), old)
+            self.assertEqual(delivery.verify_live_worker(self.value, object()), {"active_owner_sha256": active})
+        one_check = ["begin", "approve", "end"]
+        self.assertEqual(events, one_check * 2 + ["observe"] + one_check)
+        self.assertEqual(primary.call_count, 3)
+
+    def test_approval_change_after_recovery_probe_is_not_cached(self):
+        original = {"source_commit": self.value["lease"]["source_commit"], "version_id": "old"}
+        active = "7" * 64
+        with (patch.object(member_publication, "approval_blobs") as batch,
+              patch.object(member_publication, "ordinary_runtime_release",
+                           side_effect=[original, {**original, "version_id": "different"}]),
+              patch.object(delivery, "read_active_metadata", return_value=({}, {}, active)),
+              patch.object(cloud_worker_release_readback, "read_active_production_release",
+                           return_value={"active_owner_sha256": active})):
+            with self.assertRaisesRegex(ValueError, "raced"):
+                delivery.verify_live_worker(self.value, object())
+            self.assertEqual(batch.call_count, 2)
+
+    def test_management_permission_denied_keeps_unpublished_archive_without_side_effects(self):
+        self.complete()
+        release = {"source_commit": self.value["lease"]["source_commit"]}
+        with (patch.object(delivery, "guard"), patch.object(delivery, "verify_primaries", return_value=self.ready),
+              patch.object(delivery, "_verified_release", return_value=release),
+              patch.object(delivery, "read_active_metadata", return_value=({}, {}, "7" * 64)),
+              patch.object(cloud_worker_release_readback, "read_active_production_release",
+                           side_effect=PermissionError("refused")) as status):
+            with self.assertRaises(PermissionError):
+                continue_delivery(self.value, object(), object(), notify=self.notify,
+                                  publish_owner=self.owner, publish_member=self.member)
+        status.assert_called_once_with(self.f.repo, release, unpublished_recovery=True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.origin.read_bytes(), self.original)
+        self.assertEqual((self.f.runtime / "daily-latest.json").read_bytes(), self.original)
+        attempts = list(Path(self.value["lease"]["work"]).glob("delivery/*/result.json"))
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(read(attempts[0])["status"], "RECONCILE_RETAINED_STAGES")
 
     def test_complete_continuation_orders_normal_stages_and_preserves_original_failure(self):
         self.complete()

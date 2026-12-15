@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `0a43affbe3b623add1594af27cd3c9d9b891e997`. Worker SHA-256:
-`89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1`. The prompt, quality examples and
+Premium worker from `b60f0ba12ef11b34ac19ffd62e51944dccb5a77f`. Worker SHA-256:
+`56fca33ed7820263a74a4de6fbb6743c474649bb805e499dd4bd686dde8ca23a`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -130,3 +130,29 @@ formal claim name and same-origin issuer link. Dynamic asset query parameters
 may change the full HTML bytes. The observation records both the reviewed raw
 hash and the fresh raw hash without equating them. Local proof tampering, a
 changed company name, changed publication row/date/clock or PDF hash still fails.
+
+The December 15 shared resolver verifies date-only Japanese EIR annual
+filings. It follows the issuer page, same-origin loader and declared provider
+configuration to the specific record, then verifies the original PDF hash,
+page count, exact title, issuer and cutoff at validation and fresh readback.
+A calendar-day placeholder never establishes a release time. A failed batch
+may supply a separately verified subset for diagnostics only. Keep every
+failed issuer pending and repeat the entire validation before publication.
+
+For a clocked WordPress news detail, independently match the official
+issuer, listing, article, REST record and RSS item on the same origin.
+Require the exact issuer, stock code, URL, title, clocks, article bytes,
+reviewed metadata and original cutoff. Acceptance is specific to the
+freshly verified document. The fallback cannot authorize an index page.
+
+Compare this selected research branch against the reviewed live Premium
+baseline in COPY_MANIFEST.json. The selected inventory preserves all 89 entries of the committed
+Premium inventory, including the corrected annual filing title. It also
+contains 14 separately reviewed public originals. The baseline and the
+additional rows are pinned separately. Check both the live validation
+receipt and the working copy for changes before the next release.
+Never import a local inventory automatically. A known publication time always takes precedence over an
+older date-only label. Both retry a transient connection error or 5xx GET
+once, retain all disclosure links and bound exchange listing lookups.
+Keep the Cloud-specific issuer resolver, no-send boundary and HTML format.
+Premium resume, posting and scheduling instructions stay with Premium.

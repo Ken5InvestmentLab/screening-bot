@@ -3,21 +3,24 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { PREMIUM_FORMAT_GUIDE, premiumFormatIssues } from './new-a-premium-format.mjs';
+import { DISCLOSURE_REVIEW_GUIDE, trackRepairProgress } from './new-a-repair-progress.mjs';
+import { filingRepairEvidence } from './new-a-filing-evidence.mjs';
 import {
   CLOUD_LEGACY_REPORT_CONTRACT, cleanEnvironment, codexInvocation, command,
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': '55de516f5bd9d046380d16504822db00be72479589d8874513e54640cc26a81c',
-  'verified-untimed-disclosures.json': '27f364be26d4d57207b68596246a7732bc280fd0926892e4ab15c28103ff529b',
+  'COPY_MANIFEST.json': 'e4cb553514e9b6f74c919421644101885049c20eb9eab47d171576ba4becef25',
+  'verified-untimed-disclosures.json': '57584b29ce3762e8c1f697989e32c40b09f78d21b76c8c50e507062d691b0476',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
-  'PREMIUM_CLOUD_WORKER.mjs': '89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1',
-  'issuer-date-evidence.mjs': '8b8cdeb33f0b14b03d2ed8ae0fc33807395f9f63fbe03872e156451cce4b058a',
+  'PREMIUM_CLOUD_WORKER.mjs': '56fca33ed7820263a74a4de6fbb6743c474649bb805e499dd4bd686dde8ca23a',
+  'issuer-date-evidence.mjs': 'fdc63587300ef6f3a32a3c895b501ba733ff654cf1e4b5b09e34f7122d0568f9',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': '541a8475e9709b7b8b0a022c3d0c8bd0036031da12924e1553b90e532c0ccef0',
+  'SOURCE_COMPANION_REVIEW.md': '1944522b72ad5d358cb61cc133d5c41855415b094543524a3b94fe665f0a7024',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -288,6 +291,25 @@ export async function verifyPremiumDirectUrls(reports, fetchImpl = fetch) {
   }));
 }
 
+// Look up missing release clocks only for the rejected drafts. The host
+// supplies leads to the researcher, never a replacement disclosure or pass.
+// Keep one time budget for the batch even if many companies need review.
+export async function filingRepairLeads(targets, reports, fetchImpl = globalThis.fetch) {
+  const deadline = AbortSignal.timeout(30_000);
+  const queue = targets.values(), leads = new Map();
+  const bounded = (url, options) => fetchImpl(url, { ...options,
+    signal: AbortSignal.any([deadline, options.signal]) });
+  const check = async () => {
+    for (const alert of queue) {
+      if (deadline.aborted) break;
+      const matches = await filingRepairEvidence({ alert, report: reports.get(alert.alertId), fetchImpl: bounded });
+      if (matches.length) leads.set(alert.alertId, matches);
+    }
+  };
+  await Promise.all([check(), check()]);
+  return targets.filter(a => leads.has(a.alertId)).map(({ alertId }) => ({ alertId, matches: leads.get(alertId) }));
+}
+
 export async function runPremiumResearch({ claim, claimPath, reportPath, config, repo, runDir, env, runStep,
   invokeAnalysis, checkDirectUrls, browserSourceReadback = null, issuerDateEvidence = null }) {
   if (!config.fundamentalConfigPath) throw new Error('Configured Cloud fundamental runtime is required');
@@ -343,9 +365,9 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const prompt = [
     profileInstructions[0][1],
     'Cloud 2.0が既に取得した不変claimだけを使用します。claimの読み取り元: ' + claimPath,
-    '11/2版Premiumを基礎に修正済みの現行Premiumと完全照合した保存済みタスク、手順書、見本、品質チェックの次の固定資料を最初に読んでください:\n' + references.join('\n'),
+    '11/2版Premiumを基礎にした保存済みタスク、手順書、見本、品質チェックの次の固定資料を最初に読んでください:\n' + references.join('\n'),
     '照合、調査、初稿、指名された修正、全件再検証の手順と品質を適用してください。Cloudが所有権、時刻、HTML保存を管理します。Premium資料で言及される収集、スケジュール、GAS、Discord、実送信、状態変更、fail処理、Git操作は実行しないでください。例示用の銘柄、リンク、JSON識別子は実データとして使わないでください。',
-    '元のPREMIUM_LEGACY_WORKER.mjsは不変のコピー元です。全件検証には、現行Premiumと同じバイト列のPREMIUM_CLOUD_WORKER.mjsを使います。SOURCE_COMPANION_REVIEW.mdを読み、COPY_MANIFEST.jsonでコピー元を照合し、資料の掲載日精度と資本状況の観測日を保持してください。時刻や残高を推測して埋めず、根拠資料や引用を検証回避のために削除しないでください。',
+    '元のPREMIUM_LEGACY_WORKER.mjsは不変のコピー元です。全件検証には、固定したPREMIUM_CLOUD_WORKER.mjsを使います。SOURCE_COMPANION_REVIEW.mdを読み、COPY_MANIFEST.jsonでコピー元を照合し、資料の掲載日精度と資本状況の観測日を保持してください。時刻や残高を推測して埋めず、根拠資料や引用を検証回避のために削除しないでください。',
     '実際の公式IR/ニュース、IRBANKとTDnet/JPX相当一覧を会社ごとに照合します。最新の開示は定型の題名でも原本を見て重要性を確認し、最も新しい重要開示と同時公表の関連資料をまとめます。資料本文を読み、一次資料に基づく具体的なKPI、材料、リスクを日本語で記載します。',
     'analysisCutoffはCloudの実着手時刻で固定します。これを過ぎた公表と、公表時刻未確認の当日資料は採用しません。増資、ワラント、CB、MSワラント、行使・失効・潜在株式数と確定できない残高も追跡します。',
     '調査不足と会社固有の希薄化リスクを混同しません。発行・残存する商品があるという一次資料の根拠がない銘柄へ、「潜在株式残高・希薄化リスクは未確認」等の定型文を注意点や材料インパクトへ追加しないでください。調査未了の事実は内部記録へ残して必要な調査を続け、未確認だけを理由に混在/要確認へ分類しません。根拠なく希薄化なしとも断定しません。',
@@ -374,12 +396,21 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     '11/2版の手順を使い、disclosureAuditPath、disclosureEvidence、audit-disclosures、research-*、公式一覧全件の機械的監査は要求しません。個別の公表日だけの原本と正式な統合報告書は、コピーしたshared guide通り実際に読んだ全頁数・原本hashとpublicationRecord等のlocatorを残し、hostが掲載原本を個別に照合します。既知の公表時計を時刻なしへ変更しません。採用資料の事実確認、最新重要資料、希薄化確認と直接リンク到達確認は維持します。',
     'Cloud保存に必要なalertId、symbolCode、signalDate、analysisCutoffは不変claimに一致させ、sourceChecksとdisclosuresは実際に確認した情報から作ります。公表時刻不明の当日開示は確定できるまで保留し、時刻を推測しません。',
     CLOUD_LEGACY_REPORT_CONTRACT,
+    PREMIUM_FORMAT_GUIDE,
+    DISCLOSURE_REVIEW_GUIDE,
     `トップレベルは {"claimId":"${claim.claimId}","reports":[…]} です。各分析に既存の日本語項目をすべて入れてください。`,
   ];
   const draft = async (name, targets, failures = []) => {
     const file = path.join(claimDir, `${name}-${attempt}.json`);
+    const leads = failures.length ? await filingRepairLeads(targets, reports) : [];
+    if (leads.length) {
+      assertClaim();
+      writeJson(path.join(validationDir, 'filing-leads-' + name + '-' + attempt + '.json'),
+        { claimSha256: claimHash, draftSha256: sha256(readOwnedBytes(pendingFile)), leads });
+    }
     const result = await model(name, file, [
       ...draftContract, '執筆対象のalertId: ' + JSON.stringify(targets.map(alert => alert.alertId)),
+      ...(leads.length ? ['独立に照合した発表日時の候補です。原報と訂正を区別し、該当する各URLと原本を再確認して一致した場合だけ根拠として使います。候補自体は合格判定になりません。' + JSON.stringify(leads)] : []),
       `既存の原稿 ${pendingFile} は参照できます。修正指名（引用した検証データ）: ${JSON.stringify(failures)}。指名外の原稿は出力に含めません。`,
     ]);
     if (result.claimId !== claim.claimId) throw new Error('Cloud fundamental draft claim ID differs');
@@ -402,7 +433,11 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
           skipVerified: (report, label, url) => reviewedUntimed.some(item => item.publicationDateVerified === true
             && item.symbolCode === report.symbolCode && item.url === url && normalizeLabel(item.label) === normalizeLabel(label)) });
       } catch (error) {
-        if (!Array.isArray(error.repairTargets)) throw error;
+        if (!Array.isArray(error.repairTargets) || !error.repairTargets.length) throw error;
+        // One unsupported issuer must not make the full worker reject every
+        // other company's correctly verified date-only links. This pass still
+        // fails, even if the worker accepts every document in the subset.
+        validationIssuerDates = error.verifiedSubset ?? null;
         failures.push(...error.repairTargets);
       }
     }
@@ -511,9 +546,15 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
           writeJson(path.join(validationDir, `browser-source-${pass}-${suffix}.json`), receipt.browserSourceReadback);
         }
         if (sha256(readOwnedBytes(state)) !== legacyStateHash) throw new Error('Legacy dry-run changed its isolated state');
-        if (receipt.ok !== true || receipt.posted !== 0 || receipt.results?.length !== alerts.length ||
+        if (receipt.ok !== true || receipt.posted !== 0 || receipt.htmlOnly !== true || receipt.localOnly !== false ||
+            !Array.isArray(receipt.results) || receipt.results.length !== alerts.length ||
             alerts.some(alert => !receipt.results.some(item => item.alertId === alert.alertId && item.dryRun === true && !item.skipped))) {
           throw new Error('Exact Premium legacy full dry-run did not validate every owned alert');
+        }
+        for (const alert of alerts) {
+          const result = receipt.results.find(item => item.alertId === alert.alertId);
+          const issues = premiumFormatIssues(result.payload);
+          if (issues.length) failures.push(repairTarget(alert, issues.join('。')));
         }
       };
       try {
@@ -528,6 +569,8 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     return failures;
   };
   let failures = await validateBatch(0);
+  const observe = trackRepairProgress(claim);
+  observe(0, failures, reports);
   // Follow the shared Premium guide until the full batch passes. A retry count
   // does not establish source insufficiency or authorize abandoning a report.
   for (let pass = 1; failures.length; pass++) {
@@ -539,13 +582,15 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     failures = await validateBatch(pass);
     const conflicts = repeatedOfficialTitleConflicts({ claim, before: previousReports,
       after: readModelFile(pendingFile, env), previousFailures, failures });
+    const stalled = observe(pass, failures, reports);
+    if (stalled.length) conflicts.push(...stalled);
     if (conflicts.length) {
       const checkpoint = path.join(claimDir, `source-rule-conflict-${attempt}-${pass}.json`);
       fs.writeFileSync(checkpoint, JSON.stringify({ schema: 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CHECKPOINT_V1',
         claimId: claim.claimId, claimSha256: claimHash, pass, previousReportsSha256: previousDraft,
         retainedReportsSha256: sha256(readOwnedBytes(pendingFile)), conflicts, previousFailures, failures,
         imported: 0, posted: 0, reportsRetained: true }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-      const error = new Error('Cloud fundamental source-rule conflict persists after targeted repair; retain the claim, all drafts and original evidence for source review');
+      const error = new Error('Cloud fundamental validation remains blocked after targeted repair; retain the claim, all drafts and original evidence for review');
       error.code = 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CONFLICT';
       error.checkpoint = checkpoint;
       throw error;

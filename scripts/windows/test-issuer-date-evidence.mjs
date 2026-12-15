@@ -135,6 +135,31 @@ test('ordinary direct-name path still verifies without a profile', async t => {
   assert(result); assert(!f.calls.includes(profileUrl));
 });
 
+test('a transient original GET can recover without another model pass or a partial proof', async t => {
+  const f = fixture(t, false);
+  let pdfRequests = 0;
+  const result = await resolveIssuerDateEvidence({ ...f.options, fetchImpl: async url => {
+    if (url === pdfUrl && ++pdfRequests === 1) return new Response('', { status: 503 });
+    return f.fetchImpl(url);
+  } });
+  assert.equal(pdfRequests, 2);
+  assert.equal(f.calls.filter(url => url === sourceUrl).length, 1);
+  const loaded = loadIssuerDateEvidence({ ...f.options, file: result.path, sha256: result.sha256 });
+  const deadline = [];
+  const [proof] = await loaded.reverify({ fetchImpl: async (url, opts) => {
+    if (url === pdfUrl && deadline.push(opts.signal) === 1) {
+      return { status: 200, url, body: (async function* () {
+        yield Buffer.from('discard this incomplete response');
+        throw new TypeError('terminated', { cause: { code: 'UND_ERR_SOCKET' } });
+      })() };
+    }
+    return f.fetchImpl(url);
+  } });
+  assert.equal(deadline.length, 2);
+  assert.equal(deadline[0], deadline[1]);
+  assert.equal(proof.documentSha256, digest(f.originals.get(pdfUrl)));
+});
+
 test('resolver retains missing formal identity as a repair target without alias fallback', async t => {
   const f = fixture(t); delete f.report.disclosures[0].issuerIdentityProfile;
   await assert.rejects(resolveIssuerDateEvidence(f.options), error =>

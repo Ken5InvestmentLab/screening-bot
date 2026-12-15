@@ -115,10 +115,30 @@ function npmInvocation(config, script = 'check', platform = process.platform) {
   if (!fs.existsSync(npmCli)) throw new Error(`Windows npm CLI not found: ${npmCli}`);
   return { exe: config.nodePath, args: [npmCli, 'run', script] };
 }
+const childLogOpenBackoffMs = [25, 50, 100, 200, 400, 800, 1600];
+const childLogWait = new Int32Array(new SharedArrayBuffer(4));
+
+function writeChildLog(file, mode, bytes) {
+  // A short-lived Windows reader can deny an append handle. Retry only open:
+  // after a write or close error some bytes may already be on disk.
+  let fd;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fd = fs.openSync(file, mode);
+      break;
+    } catch (error) {
+      const delay = childLogOpenBackoffMs[attempt];
+      if (!delay || !['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) throw error;
+      Atomics.wait(childLogWait, 0, 0, delay);
+    }
+  }
+  try { fs.writeFileSync(fd, bytes); }
+  finally { fs.closeSync(fd); }
+}
 async function run(exe, args, { cwd, env, log, timeoutMs = 12_000_000 }) {
   fs.mkdirSync(path.dirname(log), { recursive: true });
-  fs.writeFileSync(`${log}.stdout`, '');
-  fs.writeFileSync(`${log}.stderr`, '');
+  writeChildLog(`${log}.stdout`, 'w', '');
+  writeChildLog(`${log}.stderr`, 'w', '');
   const journal = fields => atomicJson(`${log}.process.json`, {
     identity: 'CLOUD_CHILD_PROCESS_V1', ...fields,
   }, { retryReplacing: true });
@@ -160,7 +180,7 @@ async function run(exe, args, { cwd, env, log, timeoutMs = 12_000_000 }) {
     const stream = (name, childStream, consume) => childStream?.on('data', chunk => {
       try {
         consume(chunk);
-        fs.appendFileSync(`${log}.${name}`, chunk);
+        writeChildLog(`${log}.${name}`, 'a', chunk);
       } catch (error) {
         stopOnFailure(error);
       }
@@ -933,8 +953,9 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
     if (regularAnalysis && memberPublicationEnabled) {
       saveProgress('member-data-publication');
       try {
+        // Include the final authorization and primary readbacks after member activation.
         const member = await requireOk(python, ['-B', '-m', 'weak_early_beta.new_a.cli', 'publish-member', '--remote'],
-          { cwd: repo, env, log: path.join(runDir, 'new-a-member-publish'), capture: true, timeoutMs: 900_000 });
+          { cwd: repo, env, log: path.join(runDir, 'new-a-member-publish'), capture: true, timeoutMs: 30 * 60_000 });
         const receipt = JSON.parse(member.stdout.trim());
         if (receipt.schema !== 'NEW_A_MEMBER_PUBLICATION_V1' || receipt.published !== true ||
             receipt.active_readback_verified !== true || receipt.source?.status !== 'READY' || published.as_of !== today ||

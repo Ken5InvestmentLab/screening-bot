@@ -70,6 +70,26 @@ class MemberReleaseSourceReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed beyond"):
             self.inspect()
 
+    def test_premium_format_rejects_unchanged_role_only_audience(self):
+        self.old_config["name"] = review.acceptance.SERVICE
+        self.old_config["d1_databases"].append(review.MEMBER_BINDING.copy())
+        self.old_config["vars"].update(CLOUD_MEMBER_VIEW_ENABLED="true", CLOUD_MEMBER_AUDIENCE="role_only")
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with patch.object(review, "_PREMIUM_FORMAT_BASELINE", BEFORE):
+            with self.assertRaisesRegex(ValueError, "existing tiered audience"):
+                self.inspect()
+
+    def test_disclosure_repair_rejects_unchanged_role_only_audience(self):
+        self.old_config["name"] = review.acceptance.SERVICE
+        self.old_config["d1_databases"].append(review.MEMBER_BINDING.copy())
+        self.old_config["vars"].update(CLOUD_MEMBER_VIEW_ENABLED="true", CLOUD_MEMBER_AUDIENCE="role_only")
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with patch.object(review, "_DISCLOSURE_REPAIR_BASELINE", BEFORE):
+            with self.assertRaisesRegex(ValueError, "existing tiered audience"):
+                self.inspect()
+
     def test_refuses_role_change_or_another_d1(self):
         self.new_config["vars"]["DISCORD_ALLOWED_ROLE_IDS"] = "different"
         with self.assertRaisesRegex(ValueError, "existing production"):
@@ -2183,7 +2203,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         product_paths = frozenset({product, "tests/new_a_member_worker.test.cjs"})
         self.assertEqual(review.CHRISTMAS_BETA_REVIEW_SCHEMA,
                          "NEW_A_MEMBER_CHRISTMAS_BETA_SUCCESSOR_SOURCE_REVIEW_V1")
-        self.assertEqual(review._CHRISTMAS_BETA_BASELINE, '40b6500f4f81410421225a693b1c43fe5c82852a')
+        self.assertEqual(review._CHRISTMAS_BETA_BASELINE, '837279ff92ac45823f212333d35ff927e75e52ed')
         self.assertEqual(review._CHRISTMAS_BETA_PRODUCT_PATHS, frozenset({
             'tests/new_a_member_consistency.test.cjs',
             'tests/new_a_member_worker.test.cjs',
@@ -2367,3 +2387,267 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.git("commit", "-qm", "Synthetic rejected mode change")
             with self.assertRaisesRegex(ValueError, "mode or inventory"):
                 review.review_member_release_source(self.repo, baseline, self.git("rev-parse", "HEAD"))
+
+    def test_child_log_requires_exact_predecessor_scope_bytes_and_authorization(self):
+        product = "scripts/windows/weak-early-beta-daily-runner.mjs"
+        product_paths = frozenset({
+            product,
+            "scripts/windows/test-weak-early-beta-daily-runner.mjs",
+            "scripts/windows/test-new-a-runner.mjs",
+            "weak_early_beta/new_a/member_publication.py",
+            "tests/test_new_a_member_publisher.py",
+        })
+        self.assertEqual(review.CHILD_LOG_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_CHILD_LOG_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._CHILD_LOG_BASELINE, '40b6500f4f81410421225a693b1c43fe5c82852a')
+        self.assertEqual(review._CHILD_LOG_PRODUCT_PATHS, product_paths)
+        self.assertEqual(review._CHILD_LOG_PRODUCT_SHA256, '165293ed778281dd4cdc26d804af9c0ffffe79d5ffe3ae8e585e510f540a05d6')
+        with (patch.object(review, "_CHILD_LOG_PRODUCT_PATHS", None),
+              patch.object(review, "_CHILD_LOG_PRODUCT_SHA256", None),
+              patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
+            with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                review._member_successor(self.repo, review._CHILD_LOG_BASELINE, "f" * 40)
+        self.assertEqual(review._SUCCESSOR_REVIEW_PATHS, frozenset({
+            "weak_early_beta/new_a/member_release_source_review.py",
+            "weak_early_beta/new_a/member_ordinary_acceptance.py",
+            "tests/test_new_a_member_release_source_review.py",
+            "tests/test_new_a_member_ordinary_acceptance.py",
+        }))
+        config = json.dumps(self.config, indent=2).encode().replace(
+            b'    "CLOUD_MEMBER_VIEW_ENABLED": "true",\n',
+            review._ROLE_ONLY_CONFIG_LINE + review._TIERED_AUDIENCE_LINE)
+        self.write(review.CONFIG, config)
+        other = "scripts/windows/weak-early-beta-task-entry.mjs"
+        self.write(other, b"unchanged task entry")
+        for name in sorted(product_paths | review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Synthetic child_log accepted predecessor")
+        for name in sorted(product_paths):
+            self.write(name, b"reviewed synthetic child_log product " + name.encode())
+        product_only = self.commit("Synthetic child_log product without review metadata")
+        product_sha = review._product_digest(self.repo, product_only, product_paths)
+        with (patch.object(review, "_CHILD_LOG_BASELINE", baseline),
+              patch.object(review, "_CHILD_LOG_PRODUCT_PATHS", product_paths),
+              patch.object(review, "_CHILD_LOG_PRODUCT_SHA256", product_sha)):
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, product_only)
+            for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
+                self.write(name, b"reviewed " + name.encode())
+            candidate = self.commit("Synthetic exact child log and publication fixes with four review files")
+            for attribute, unpinned in (("_CHILD_LOG_PRODUCT_SHA256", None),
+                                        ("_CHILD_LOG_PRODUCT_PATHS", frozenset())):
+                with self.subTest(unpinned=attribute), patch.object(review, attribute, unpinned):
+                    with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                        review.review_member_release_source(self.repo, baseline, candidate)
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.CHILD_LOG_REVIEW_SCHEMA)
+            self.assertEqual(result["accepted_owner_source"], baseline)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            self.assertEqual(result["member_database_id"], review.MEMBER_BINDING["database_id"])
+            with self.assertRaises(ValueError):
+                review.review_member_release_source(self.repo, self.baseline, candidate)
+            for name, data, error in (
+                (product, b"unreviewed runner alteration", "reviewed bytes"),
+                ("scripts/windows/test-weak-early-beta-daily-runner.mjs", b"unreviewed test alteration", "reviewed bytes"),
+                ("scripts/windows/test-new-a-runner.mjs", b"unreviewed timeout change", "reviewed bytes"),
+                ("weak_early_beta/new_a/member_publication.py", b"unreviewed approval change", "reviewed bytes"),
+                ("tests/test_new_a_member_publisher.py", b"unreviewed publication test", "reviewed bytes"),
+                (other, b"unreviewed task entry alteration", "exact reviewed source scope"),
+                (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
+                (review.ENTRY, b"unreviewed owner authorization", "existing Discord or owner authorization"),
+                (review.CONFIG, config.replace(b'"tiered"', b'"role_only"'), "approved Worker configuration"),
+            ):
+                with self.subTest(altered_path=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        review.review_member_release_source(self.repo, baseline,
+                                                           self.commit("Synthetic rejected modification"))
+            self.git("reset", "--hard", candidate)
+            self.write("unreviewed-new-file.txt", b"unapproved addition")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected new file"))
+            self.git("reset", "--hard", candidate)
+            self.git("rm", "-q", product)
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.commit("Synthetic rejected deletion"))
+            self.git("reset", "--hard", candidate)
+            self.git("update-index", "--chmod=+x", product)
+            self.git("commit", "-qm", "Synthetic rejected mode change")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review.review_member_release_source(self.repo, baseline, self.git("rev-parse", "HEAD"))
+
+    def test_premium_format_requires_exact_predecessor_scope_bytes_and_authorization(self):
+        addition = "scripts/windows/new-a-premium-format.mjs"
+        product_paths = frozenset({
+            addition,
+            "scripts/windows/AGENTS.md",
+            "scripts/windows/new-a-fundamental-stage.mjs",
+            "scripts/windows/test-new-a-fundamental-stage.mjs",
+        })
+        self.assertEqual(review.PREMIUM_FORMAT_REVIEW_SCHEMA, "NEW_A_MEMBER_PREMIUM_FORMAT_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._PREMIUM_FORMAT_BASELINE, "5a63a626d4484f6831a198fde0bbb92426fd4c6d")
+        self.assertEqual(review._PREMIUM_FORMAT_ADDITIONS, frozenset({addition}))
+        self.assertEqual(review._PREMIUM_FORMAT_PRODUCT_PATHS, product_paths)
+        self.assertEqual(review._PREMIUM_FORMAT_PRODUCT_SHA256, "2632723e41473602d3487249b9628bee2b882d906002eb9ee3f769327ab20637")
+        config = copy.deepcopy(self.config)
+        config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"
+        self.write(review.CONFIG, json.dumps(config).encode())
+        other = "scripts/windows/weak-early-beta-daily-runner.mjs"
+        self.write(other, b"unchanged runner")
+        for name in sorted((product_paths - {addition}) | review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Accepted child log predecessor")
+        for name in sorted(product_paths):
+            self.write(name, b"reviewed product " + name.encode())
+        product_only = self.commit("Premium format without review metadata")
+        for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"reviewed " + name.encode())
+        candidate = self.commit("Exact Premium format and four review files")
+        product_sha = review._product_digest(self.repo, product_only, product_paths)
+        with (patch.object(review, "_PREMIUM_FORMAT_BASELINE", baseline),
+              patch.object(review, "_PREMIUM_FORMAT_PRODUCT_SHA256", product_sha)):
+            for attribute, unpinned in (("_PREMIUM_FORMAT_PRODUCT_SHA256", None),
+                                        ("_PREMIUM_FORMAT_PRODUCT_SHA256", "not-a-hash"),
+                                        ("_PREMIUM_FORMAT_PRODUCT_PATHS", frozenset())):
+                with (self.subTest(unpinned=attribute), patch.object(review, attribute, unpinned),
+                      patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
+                    with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                        review._member_successor(self.repo, baseline, candidate)
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, product_only)
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.PREMIUM_FORMAT_REVIEW_SCHEMA)
+            self.assertEqual(result["accepted_owner_source"], baseline)
+            self.assertEqual(result["candidate_source"], candidate)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            self.assertEqual(result["member_database_id"], review.MEMBER_BINDING["database_id"])
+            with self.assertRaises(ValueError):
+                review.review_member_release_source(self.repo, self.baseline, candidate)
+            for name in sorted(product_paths):
+                with self.subTest(altered_product=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, b"unreviewed change")
+                    with self.assertRaisesRegex(ValueError, "reviewed bytes"):
+                        review._member_successor(self.repo, baseline, self.commit("Altered product"))
+            for name, data, error in (
+                (other, b"unreviewed runner", "exact reviewed source scope"),
+                (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
+                ("unreviewed-new-file.txt", b"unapproved addition", "mode or inventory"),
+                (review.ENTRY, b"unreviewed owner authorization", "existing Discord or owner authorization"),
+                (review.CONFIG, json.dumps(self.config).encode(), "approved Worker configuration"),
+            ):
+                with self.subTest(altered_path=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        review.review_member_release_source(self.repo, baseline, self.commit("Rejected modification"))
+            self.git("reset", "--hard", candidate)
+            self.git("rm", "-q", addition)
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review._member_successor(self.repo, baseline, self.commit("Missing format module"))
+            self.git("reset", "--hard", candidate)
+            self.git("update-index", "--chmod=+x", addition)
+            self.git("commit", "-qm", "Rejected executable format module")
+            with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))
+
+    def test_disclosure_repair_requires_exact_predecessor_scope_bytes_and_authorization(self):
+        additions = frozenset({
+            "scripts/windows/new-a-filing-evidence.mjs",
+            "scripts/windows/new-a-repair-progress.mjs",
+            "scripts/windows/test-new-a-filing-evidence.mjs",
+            "scripts/windows/test-new-a-repair-progress.mjs",
+        })
+        product_paths = additions | frozenset({
+            ".github/workflows/weak-early-beta-reliability.yml",
+            "scripts/windows/AGENTS.md",
+            "scripts/windows/cloud-premium-references/AGENTS.md",
+            "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+            "scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs",
+            "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+            "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+            "scripts/windows/cloud-premium-references/verified-untimed-disclosures.json",
+            "scripts/windows/new-a-fundamental-stage.mjs",
+            "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
+            "scripts/windows/test-issuer-date-evidence.mjs",
+            "scripts/windows/test-new-a-fundamental-stage.mjs",
+            "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
+            "tests/test_new_a_cloud_worker_release_readback.py",
+            "tests/test_new_a_unpublished_delivery.py",
+            "weak_early_beta/new_a/cloud_worker_release_readback.py",
+            "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
+        })
+        self.assertEqual(review.DISCLOSURE_REPAIR_REVIEW_SCHEMA, "NEW_A_MEMBER_DISCLOSURE_REPAIR_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._DISCLOSURE_REPAIR_BASELINE, "284ae5b066cd88d9cf77af052d40ff14e600738a")
+        self.assertEqual(review._DISCLOSURE_REPAIR_ADDITIONS, additions)
+        self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_PATHS, product_paths)
+        self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_SHA256, "1de21e228f94514f1ed3875ac980bc71c60cb57b8da8cb080e7ec0027ef24c0a")
+        config = copy.deepcopy(self.config)
+        config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"
+        self.write(review.CONFIG, json.dumps(config).encode())
+        other = "scripts/windows/weak-early-beta-daily-runner.mjs"
+        self.write(other, b"unchanged runner")
+        for name in sorted((product_paths - additions) | review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"prior " + name.encode())
+        baseline = self.commit("Accepted Premium formatting predecessor")
+        for name in sorted(product_paths):
+            self.write(name, b"reviewed product " + name.encode())
+        product_only = self.commit("Disclosure repair without review metadata")
+        for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
+            self.write(name, b"reviewed " + name.encode())
+        candidate = self.commit("Disclosure repair and four review files")
+        product_sha = review._product_digest(self.repo, product_only, product_paths)
+        with (patch.object(review, "_DISCLOSURE_REPAIR_BASELINE", baseline),
+              patch.object(review, "_DISCLOSURE_REPAIR_PRODUCT_SHA256", product_sha)):
+            for attribute, unpinned in (("_DISCLOSURE_REPAIR_PRODUCT_SHA256", None),
+                                        ("_DISCLOSURE_REPAIR_PRODUCT_SHA256", "not-a-hash"),
+                                        ("_DISCLOSURE_REPAIR_PRODUCT_PATHS", frozenset())):
+                with (self.subTest(unpinned=attribute), patch.object(review, attribute, unpinned),
+                      patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
+                    with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                        review._member_successor(self.repo, baseline, candidate)
+            with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                review.review_member_release_source(self.repo, baseline, product_only)
+            result = review.review_member_release_source(self.repo, baseline, candidate)
+            self.assertEqual(result["schema"], review.DISCLOSURE_REPAIR_REVIEW_SCHEMA)
+            self.assertEqual(result["accepted_owner_source"], baseline)
+            self.assertEqual(result["candidate_source"], candidate)
+            self.assertEqual(result["member_audience"], "tiered")
+            self.assertTrue(result["owner_only_gate_preserved"])
+            self.assertEqual(result["member_database_id"], review.MEMBER_BINDING["database_id"])
+            with self.assertRaises(ValueError):
+                review.review_member_release_source(self.repo, self.baseline, candidate)
+            for name in sorted(product_paths):
+                with self.subTest(altered_product=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, b"unreviewed change")
+                    with self.assertRaisesRegex(ValueError, "reviewed bytes"):
+                        review._member_successor(self.repo, baseline, self.commit("Altered product"))
+            issuer_test = "scripts/windows/test-issuer-date-evidence.mjs"
+            for name, data, error in (
+                (issuer_test, b"prior " + issuer_test.encode(), "exact reviewed source scope"),
+                (other, b"unreviewed runner", "exact reviewed source scope"),
+                (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
+                ("unreviewed-new-file.txt", b"unapproved addition", "mode or inventory"),
+                (review.ENTRY, b"unreviewed owner authorization", "existing Discord or owner authorization"),
+                (review.CONFIG, json.dumps(self.config).encode(), "approved Worker configuration"),
+            ):
+                with self.subTest(altered_path=name):
+                    self.git("reset", "--hard", candidate)
+                    self.write(name, data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        review.review_member_release_source(self.repo, baseline, self.commit("Rejected modification"))
+            for name in sorted(additions):
+                with self.subTest(added_path=name):
+                    self.git("reset", "--hard", candidate)
+                    self.git("rm", "-q", name)
+                    with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+                        review._member_successor(self.repo, baseline, self.commit("Missing disclosure module"))
+                    self.git("reset", "--hard", candidate)
+                    self.git("update-index", "--chmod=+x", name)
+                    self.git("commit", "-qm", "Rejected executable disclosure module")
+                    with self.assertRaisesRegex(ValueError, "mode or inventory"):
+                        review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))

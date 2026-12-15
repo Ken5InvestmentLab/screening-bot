@@ -64,8 +64,11 @@ ANALYSIS_BEFORE_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_ANALYSIS_BEFORE_PUBLIC
 FONT_SIZE_REVIEW_SCHEMA = "NEW_A_MEMBER_FONT_SIZE_SUCCESSOR_SOURCE_REVIEW_V1"
 DAILY_UI_REVIEW_SCHEMA = "NEW_A_MEMBER_DAILY_UI_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_INTRO_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_INTRO_SUCCESSOR_SOURCE_REVIEW_V1"
-PURCHASE_REVIEW_SCHEMA = "NEW_A_MEMBER_PURCHASE_SUCCESSOR_SOURCE_REVIEW_V1"
+PREMIUM_FORMAT_REVIEW_SCHEMA = "NEW_A_MEMBER_PREMIUM_FORMAT_SUCCESSOR_SOURCE_REVIEW_V1"
+DISCLOSURE_REPAIR_REVIEW_SCHEMA = "NEW_A_MEMBER_DISCLOSURE_REPAIR_SUCCESSOR_SOURCE_REVIEW_V1"
 CHRISTMAS_BETA_REVIEW_SCHEMA = "NEW_A_MEMBER_CHRISTMAS_BETA_SUCCESSOR_SOURCE_REVIEW_V1"
+CHILD_LOG_REVIEW_SCHEMA = "NEW_A_MEMBER_CHILD_LOG_SUCCESSOR_SOURCE_REVIEW_V1"
+PURCHASE_REVIEW_SCHEMA = "NEW_A_MEMBER_PURCHASE_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -87,6 +90,9 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     DAILY_UI_REVIEW_SCHEMA,
     HELP_INTRO_REVIEW_SCHEMA,
     PURCHASE_REVIEW_SCHEMA,
+    CHILD_LOG_REVIEW_SCHEMA,
+    PREMIUM_FORMAT_REVIEW_SCHEMA,
+    DISCLOSURE_REPAIR_REVIEW_SCHEMA,
     CHRISTMAS_BETA_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
@@ -1061,7 +1067,57 @@ _PURCHASE_PRODUCT_PATHS = frozenset({
 _PURCHASE_PRODUCT_SHA256 = '8dfcc30d6d4a92e574c02ce604dac9e992dfd47bf4b08f61b1a645bb9ab295a8'
 
 
-_CHRISTMAS_BETA_BASELINE = '40b6500f4f81410421225a693b1c43fe5c82852a'
+_CHILD_LOG_BASELINE = "40b6500f4f81410421225a693b1c43fe5c82852a"
+_CHILD_LOG_PRODUCT_PATHS = frozenset({
+    "scripts/windows/test-new-a-runner.mjs",
+    "scripts/windows/test-weak-early-beta-daily-runner.mjs",
+    "scripts/windows/weak-early-beta-daily-runner.mjs",
+    "tests/test_new_a_member_publisher.py",
+    "weak_early_beta/new_a/member_publication.py",
+})
+_CHILD_LOG_PRODUCT_SHA256 = "165293ed778281dd4cdc26d804af9c0ffffe79d5ffe3ae8e585e510f540a05d6"
+
+
+_PREMIUM_FORMAT_BASELINE = "5a63a626d4484f6831a198fde0bbb92426fd4c6d"
+_PREMIUM_FORMAT_ADDITIONS = frozenset({"scripts/windows/new-a-premium-format.mjs"})
+_PREMIUM_FORMAT_PRODUCT_PATHS = _PREMIUM_FORMAT_ADDITIONS | frozenset({
+    "scripts/windows/AGENTS.md",
+    "scripts/windows/new-a-fundamental-stage.mjs",
+    "scripts/windows/test-new-a-fundamental-stage.mjs",
+})
+_PREMIUM_FORMAT_PRODUCT_SHA256 = "2632723e41473602d3487249b9628bee2b882d906002eb9ee3f769327ab20637"
+
+
+_DISCLOSURE_REPAIR_BASELINE = "284ae5b066cd88d9cf77af052d40ff14e600738a"
+_DISCLOSURE_REPAIR_ADDITIONS = frozenset({
+    "scripts/windows/new-a-filing-evidence.mjs",
+    "scripts/windows/new-a-repair-progress.mjs",
+    "scripts/windows/test-new-a-filing-evidence.mjs",
+    "scripts/windows/test-new-a-repair-progress.mjs",
+})
+_DISCLOSURE_REPAIR_PRODUCT_PATHS = _DISCLOSURE_REPAIR_ADDITIONS | frozenset({
+    ".github/workflows/weak-early-beta-reliability.yml",
+    "scripts/windows/AGENTS.md",
+    "scripts/windows/cloud-premium-references/AGENTS.md",
+    "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+    "scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs",
+    "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+    "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+    "scripts/windows/cloud-premium-references/verified-untimed-disclosures.json",
+    "scripts/windows/new-a-fundamental-stage.mjs",
+    "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
+    "scripts/windows/test-issuer-date-evidence.mjs",
+    "scripts/windows/test-new-a-fundamental-stage.mjs",
+    "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
+    "tests/test_new_a_cloud_worker_release_readback.py",
+    "tests/test_new_a_unpublished_delivery.py",
+    "weak_early_beta/new_a/cloud_worker_release_readback.py",
+    "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
+})
+_DISCLOSURE_REPAIR_PRODUCT_SHA256 = "1de21e228f94514f1ed3875ac980bc71c60cb57b8da8cb080e7ec0027ef24c0a"
+
+
+_CHRISTMAS_BETA_BASELINE = '837279ff92ac45823f212333d35ff927e75e52ed'
 _CHRISTMAS_BETA_PRODUCT_PATHS = frozenset({
     'tests/new_a_member_consistency.test.cjs',
     'tests/new_a_member_worker.test.cjs',
@@ -1076,7 +1132,8 @@ _CHRISTMAS_BETA_PRODUCT_SHA256 = '5ce6fe1822ef5a1ce380671065da6d3a7130b1e038d6be
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _CHRISTMAS_BETA_BASELINE:
-        if not _CHRISTMAS_BETA_PRODUCT_PATHS or _CHRISTMAS_BETA_PRODUCT_SHA256 is None:
+        if (not _CHRISTMAS_BETA_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _CHRISTMAS_BETA_PRODUCT_SHA256 or "")):
             raise ValueError("Christmas beta reviewed product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate)
         if paths != _CHRISTMAS_BETA_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
@@ -1084,6 +1141,34 @@ def _member_successor(repo, baseline, candidate):
         if _product_digest(repo, candidate, _CHRISTMAS_BETA_PRODUCT_PATHS) != _CHRISTMAS_BETA_PRODUCT_SHA256:
             raise ValueError("Christmas beta successor differs from the reviewed bytes")
         schema = CHRISTMAS_BETA_REVIEW_SCHEMA
+    elif baseline == _DISCLOSURE_REPAIR_BASELINE:
+        if (not _DISCLOSURE_REPAIR_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _DISCLOSURE_REPAIR_PRODUCT_SHA256 or "")):
+            raise ValueError("Disclosure repair reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_DISCLOSURE_REPAIR_ADDITIONS)
+        if paths != _DISCLOSURE_REPAIR_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Disclosure repair successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _DISCLOSURE_REPAIR_PRODUCT_PATHS) != _DISCLOSURE_REPAIR_PRODUCT_SHA256:
+            raise ValueError("Disclosure repair successor differs from the reviewed bytes")
+        schema = DISCLOSURE_REPAIR_REVIEW_SCHEMA
+    elif baseline == _PREMIUM_FORMAT_BASELINE:
+        if not _PREMIUM_FORMAT_PRODUCT_PATHS or not re.fullmatch(r"[a-f0-9]{64}", _PREMIUM_FORMAT_PRODUCT_SHA256 or ""):
+            raise ValueError("Premium format reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_PREMIUM_FORMAT_ADDITIONS)
+        if paths != _PREMIUM_FORMAT_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Premium format successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _PREMIUM_FORMAT_PRODUCT_PATHS) != _PREMIUM_FORMAT_PRODUCT_SHA256:
+            raise ValueError("Premium format successor differs from the reviewed bytes")
+        schema = PREMIUM_FORMAT_REVIEW_SCHEMA
+    elif baseline == _CHILD_LOG_BASELINE:
+        if not _CHILD_LOG_PRODUCT_PATHS or _CHILD_LOG_PRODUCT_SHA256 is None:
+            raise ValueError("Child log reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _CHILD_LOG_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Child log successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _CHILD_LOG_PRODUCT_PATHS) != _CHILD_LOG_PRODUCT_SHA256:
+            raise ValueError("Child log successor differs from the reviewed bytes")
+        schema = CHILD_LOG_REVIEW_SCHEMA
     elif baseline == _PURCHASE_BASELINE:
         if not _PURCHASE_PRODUCT_PATHS or _PURCHASE_PRODUCT_SHA256 is None:
             raise ValueError("Direct purchase reviewed product bytes are not pinned")
@@ -1550,7 +1635,9 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _CHRISTMAS_BETA_BASELINE, _PURCHASE_BASELINE, _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
+        if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+                         _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE,
+                         _CHILD_LOG_BASELINE, _PURCHASE_BASELINE, _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
                          _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE, _HISTORY_DISPLAY_BASELINE, _STATIC_STOCK_LAYOUT_BASELINE, _COMPACT_WATCH_CARDS_BASELINE, _LABEL_CONTRAST_BASELINE, _VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE, _HOLDING_CARDS_BASELINE, _LOADING_PERFORMANCE_BASELINE, _ISSUER_DATE_AND_CACHE_NAMES_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):

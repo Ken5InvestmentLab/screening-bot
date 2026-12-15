@@ -14,6 +14,10 @@ on:
       - 'scripts/windows/new-a-owner-notice-host.mjs'
       - 'scripts/windows/new-a-fundamental-stage.mjs'
       - 'scripts/windows/test-new-a-fundamental-stage.mjs'
+      - 'scripts/windows/*new-a-filing-evidence.mjs'
+      - 'scripts/windows/*new-a-repair-progress.mjs'
+      - 'scripts/windows/cloud-premium-references/**'
+      - 'scripts/windows/test-issuer-date-evidence.mjs'
       - 'scripts/windows/*unpublished-fundamental-recovery.mjs'
       - 'scripts/windows/*fundamental-backlog-recovery.mjs'
       - 'weak-early-beta-gate/**'
@@ -23,6 +27,8 @@ on:
       - 'tests/new_a_*.test.cjs'
       - 'tests/test_weak_early_beta*.py'
       - 'tests/test_new_a_native_recovery.py'
+      - 'tests/test_new_a_unpublished_delivery.py'
+      - 'tests/test_new_a_cloud_worker_release_readback.py'
       - 'tests/test_corporate_action_metadata.py'
       - 'tests/test_corporate_action_event_bounds.py'
       - 'tests/test_endpoint_holds.py'
@@ -84,4 +90,5 @@ jobs:
           tests.test_new_a_operational_admission tests.test_new_a_operational_integration
           tests.test_new_a_fixed_source_recovery
           tests.test_new_a_fundamental_backlog tests.test_new_a_fundamental_unpublished_origin
+          tests.test_new_a_cloud_worker_release_readback
           tests.test_new_a_unpublished_delivery tests.test_new_a_wrangler_response tests.test_new_a_member_publisher

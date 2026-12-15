@@ -13,7 +13,7 @@ from .files import atomic_write, file_sha, private_root, read
 from .fundamental_backlog import (_authority, context, validate_origin, owned, check,
                                   LOCKS, HEX)
 from .fundamentals import publication_readiness, _manifest
-from .member_publication import ready_identity
+from .member_publication import _verified_release, ready_identity
 from .operational_admission import read_active_metadata
 from .member_publisher import read_member_marker
 
@@ -122,9 +122,10 @@ def verify_primaries(value, owner, member, *, require_current=False):
     ready = ready_identity(row, manifest)
     predecessor = lease["primary"]
     from . import member_rollout
-    from .continuing_transition import ordinary_runtime_release
     policy = member_rollout._policy(member)
-    release = ordinary_runtime_release(value["repo"])
+    # As in ordinary member publication, batch only immutable Git blob reads
+    # inside each full approval check. Never reuse the release between stages.
+    release = _verified_release(value["repo"])
     check(policy == predecessor["member_policy"] and release is not None
           and member_rollout._mode(policy, release) == "enabled", "unpublished member policy changed or is not enabled")
     run = read(root / "latest-run.json")
@@ -153,15 +154,14 @@ def verify_primaries(value, owner, member, *, require_current=False):
 
 
 def verify_live_worker(value, owner):
-    from .continuing_transition import ordinary_runtime_release
     from .cloud_worker_release_readback import read_active_production_release
-    release = ordinary_runtime_release(value["repo"])
+    release = _verified_release(value["repo"])
     check(release is not None and release["source_commit"] == value["lease"]["source_commit"],
           "unpublished ordinary Worker approval differs")
     before = read_active_metadata(owner)
-    proof = read_active_production_release(value["repo"], release)
+    proof = read_active_production_release(value["repo"], release, unpublished_recovery=True)
     check(proof["active_owner_sha256"] == before[2], "unpublished live owner challenge differs")
-    check(read_active_metadata(owner) == before and ordinary_runtime_release(value["repo"]) == release,
+    check(read_active_metadata(owner) == before and _verified_release(value["repo"]) == release,
           "unpublished Worker or primary raced during fresh verification")
     return proof
 

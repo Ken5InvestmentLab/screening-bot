@@ -1,11 +1,13 @@
 """Private, read-only proof of the known production Worker and its owner D1."""
 
+from contextlib import nullcontext
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 
 from . import continuing_acceptance as acceptance
 from .continuing_transition import RUNTIME_RELEASE_SCHEMA, checked_normal_deployment
@@ -34,18 +36,36 @@ def deployment_metadata(raw, expected_version):
     return {"id": identity, "created_on": deployment["created_on"], "version_id": expected_version}
 
 
-def deployment_status(repo, node):
+def _management_environment():
+    """Let Wrangler use its existing user login, without the runner's D1 credentials."""
+    allowed = {
+        "SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "TEMP", "TMP", "TMPDIR",
+        "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+        "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "LANG", "LC_ALL", "TZ",
+        "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_AUTH_USE_KEYRING",
+    }
+    return {**{key: value for key, value in os.environ.items() if key.upper() in allowed}, "CI": "true"}
+
+
+def deployment_status(repo, node, *, unpublished_recovery=False):
     gate = repo / "weak-early-beta-gate"
     config = gate / "wrangler.jsonc"
     cli = gate / "node_modules/wrangler/bin/wrangler.js"
     if config.resolve() != config or cli.resolve() != cli or not cli.is_file():
         raise ValueError("Canonical Wrangler deployment command unavailable")
-    process = subprocess.run(
-        [node, str(cli), "deployments", "status", "--config", str(config),
-         "--env=", "--name", acceptance.SERVICE, "--json"],
-        cwd=gate, env={**os.environ, "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4"},
-        capture_output=True, timeout=45,
-    )
+    if unpublished_recovery and (not config.is_file() or not Path(node).is_absolute() or not Path(node).is_file()):
+        raise ValueError("Canonical deployment runtime unavailable")
+    env = _management_environment() if unpublished_recovery else os.environ.copy()
+    env["CLOUDFLARE_API_BASE_URL"] = "https://api.cloudflare.com/client/v4"
+    # Wrangler also loads .env from its working directory, even with --config.
+    # Isolate only the management query. The publisher keeps the original D1 context.
+    with (TemporaryDirectory(prefix="cloud-status-") if unpublished_recovery else nullcontext(gate)) as cwd:
+        process = subprocess.run(
+            [node, str(cli), "deployments", "status", "--config", str(config),
+             "--env=", "--name", acceptance.SERVICE, "--json"],
+            cwd=cwd, env=env, stdin=subprocess.DEVNULL if unpublished_recovery else None,
+            capture_output=True, timeout=45,
+        )
     if process.returncode != 0:
         if b"No access to the specified resource" in process.stderr:
             raise PermissionError("Cloudflare refused production deployment readback")
@@ -55,7 +75,7 @@ def deployment_status(repo, node):
     return process.stdout
 
 
-def read_active_production_release(repo, approved_release):
+def read_active_production_release(repo, approved_release, *, unpublished_recovery=False):
     """Combine two provider status reads with a live nonce and primary D1 proof."""
     repo = Path(repo).resolve()
     target = acceptance.target(repo)
@@ -68,7 +88,7 @@ def read_active_production_release(repo, approved_release):
 
     node = read(repo / ".cache/weak_early_beta/daily-runner.config.json")["nodePath"]
     version_id = approved_release["version_id"]
-    before_raw = deployment_status(repo, node)
+    before_raw = deployment_status(repo, node, unpublished_recovery=unpublished_recovery)
     before = deployment_metadata(before_raw, version_id)
     owner = WranglerD1(repo, private_root(repo) / "sql", execute=True, node=node, require_primary=True)
     try:
@@ -83,7 +103,7 @@ def read_active_production_release(repo, approved_release):
     finally:
         owner.close()
 
-    after_raw = deployment_status(repo, node)
+    after_raw = deployment_status(repo, node, unpublished_recovery=unpublished_recovery)
     if deployment_metadata(after_raw, version_id) != before:
         raise ValueError("Active Cloudflare deployment changed during Worker readback")
     if acceptance.head(repo) != approved_release["source_commit"] or acceptance.target(repo) != target:

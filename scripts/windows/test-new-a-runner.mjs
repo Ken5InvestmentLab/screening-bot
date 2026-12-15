@@ -231,6 +231,8 @@ test('Role-limited daily publishes only the matching owner generation to the mem
  const member=f.calls.findIndex(({args})=>args.includes('publish-member'));
  const previews=f.calls.flatMap(({args},i)=>args.includes('notify')?[i]:[]);
  assert(member>=0&&member<notify&&previews.every(i=>i>member));
+ assert.equal(f.calls[member].timeoutMs,30*60_000);
+ assert.equal(f.calls.filter(({args})=>args.includes('publish-member')).length,1);
 });
 
 test('Role-limited daily cannot enter detection without an exact approved Worker',async()=>{

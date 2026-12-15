@@ -1,23 +1,116 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
-import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
-import { runNewAFundamentalStage, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
+import './test-new-a-repair-progress.mjs';
+import './test-new-a-filing-evidence.mjs';
+import { buildEmbed as capitalBuildEmbed, verifyDisclosureUrls } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
+import { runNewAFundamentalStage, runPremiumResearch, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
+import { premiumFormatIssues } from './new-a-premium-format.mjs';
+
+function formattedPayload(values = {}) {
+  const names = ['材料インパクト', '事業概要', '足元材料', 'ファンダ要点', '注意点', '開示リンク', 'Sources'];
+  return { embeds: [{ title: '分析', fields: names.map(name => ({ name, value: values[name] ?? '例', inline: false })) }] };
+}
+
+test('Premium checks the formatted UTF-16 fields, rejects damaged dry-runs and never cuts links', () => {
+  const exact = '株'.repeat(1022) + '📈';
+  assert.deepEqual(premiumFormatIssues(formattedPayload({ 事業概要: exact })), []);
+  for (const name of ['事業概要', '注意点', 'Sources', '開示リンク']) {
+    const errors = premiumFormatIssues(formattedPayload({ [name]: exact + '円' }));
+    assert.equal(errors.length, 1);
+    assert(errors[0].includes(name) && errors[0].includes('1025'));
+  }
+  const links = Array.from({ length: 16 }, (_, i) => '・[資料' + i + '](https://issuer.example/' + 'a'.repeat(50) + i + '.pdf)').join('\r\n');
+  const payload = formattedPayload({ 開示リンク: links });
+  assert(links.length > 1024);
+  assert.deepEqual(premiumFormatIssues(payload), []);
+  assert.deepEqual(payload, formattedPayload({ 開示リンク: links }));
+  assert.match(premiumFormatIssues(formattedPayload({ 開示リンク: links + '\n' + exact + '円' }))[0], /開示リンク（続き3）/);
+  assert.throws(() => premiumFormatIssues(undefined), /formatted Premium/);
+  payload.embeds[0].fields.pop();
+  assert.throws(() => premiumFormatIssues(payload), /formatted Premium/);
+});
+
+test('Premium total includes title, reserved budget and disclosure continuation labels exactly once', () => {
+  const line = '株'.repeat(1024);
+  const payload = formattedPayload({ 事業概要: line, 足元材料: line, ファンダ要点: line, 開示リンク: line + '\n' + line });
+  const { title, fields } = payload.embeds[0];
+  const fixed = 64 + title.length + fields.reduce((n, f) => n + f.name.length, 0)
+    + '開示リンク（続き2）'.length + 5 * 1024 + 2; // one each for impact and Sources
+  fields[4].value = '例'.repeat(6000 - fixed);
+  assert.deepEqual(premiumFormatIssues(payload), []);
+  fields[4].value += '株';
+  assert.match(premiumFormatIssues(payload)[0], /6001.*6,000/);
+});
 
 test('selected Premium copy manifest matches every executed reference without companion code changes', () => {
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '0a43affbe3b623add1594af27cd3c9d9b891e997');
+  assert.equal(manifest.source_commit, 'b60f0ba12ef11b34ac19ffd62e51944dccb5a77f');
+  const peer = manifest.reviewed_premium;
+  assert.match(peer.commit, /^[a-f0-9]{40}$/);
+  assert.equal(peer.branch, 'experiment/fundamental-scoring-test');
+  const index = 'verified-untimed-disclosures.json';
+  const rows = JSON.parse(fs.readFileSync(path.join(base, index), 'utf8'));
+  assert.equal(manifest.files[index].sha256, peer.reviewed_selection_sha256);
+  assert.deepEqual(Object.keys(peer.reviewed_worktree).sort(), Object.keys(peer.files).sort());
+  assert(Object.values(peer.reviewed_worktree).every(value => /^[a-f0-9]{64}$/.test(value)));
+  // The release may include independently checked originals. Reconstruct
+  // the entire committed baseline and verify both inventories separately.
+  const digestRows = items => createHash('sha256')
+    .update(JSON.stringify(items, null, 2) + '\n').digest('hex');
+  assert.equal(peer.inventory_rows, 89);
+  assert.equal(digestRows(rows.slice(0, peer.inventory_rows)), peer.files[index]);
+  const extra = rows.slice(peer.inventory_rows);
+  assert.equal(extra.length, manifest.reviewed_supplement.independent_rows);
+  assert.equal(digestRows(extra), manifest.reviewed_supplement.sha256);
+  assert(extra.length > 0);
+  for (const row of extra) {
+    assert.equal(rows.filter(other => other.symbolCode === row.symbolCode
+      && other.label === row.label && other.url === row.url).length, 1);
+    assert.match(row.sourceUrl, /^https:\/\//);
+    assert.match(row.label, /^\d{4}-\d\d-\d\d .+\(時刻記載なし\)$/);
+    assert(row.verificationNote?.trim().length > 12);
+  }
+  assert(rows.every(row => row.publicationDateVerified === true
+    && /^[a-f0-9]{64}$/.test(row.contentSha256)));
+  // Check both the committed baseline and what the local Premium task
+  // reads. Neither comparison executes code from the Premium checkout.
+  if (process.env.CLOUD_PREMIUM_REVIEW_REPO) {
+    const git = (...args) => execFileSync('git', ['--no-optional-locks', '--no-lazy-fetch', ...args], {
+      cwd: process.env.CLOUD_PREMIUM_REVIEW_REPO, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+    const head = git('rev-parse', '--verify', 'refs/heads/' + peer.branch).toString().trim();
+    for (const name of ['worker.mjs', index, 'AUTOMATION_PROMPT.md']) {
+      const digest = createHash('sha256').update(git('show', head + ':premium_worker/' + name)).digest('hex');
+      assert.equal(digest, peer.files[name], 'Review changed Premium source before release: ' + name);
+      const live = fs.readFileSync(path.join(process.env.CLOUD_PREMIUM_REVIEW_REPO, 'premium_worker', name));
+      assert.equal(createHash('sha256').update(live).digest('hex'), peer.reviewed_worktree[name],
+        'Review changed working Premium source before release: ' + name);
+    }
+  }
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
   assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, 'PREMIUM_PM_SAVED_PROMPT.txt')))
     .digest('hex'), manifest.saved_task_sha256);
+});
+
+test('the selected Cloud worker retries one transient GET but keeps permanent failures visible', async () => {
+  const report = { fields: [{ name: '開示リンク', value: '[資料](https://issuer.example/doc.pdf)' }] };
+  for (const status of [503, 403, 404]) {
+    let calls = 0;
+    const check = verifyDisclosureUrls(report, { fetchImpl: async () =>
+      new Response('', { status: ++calls === 1 ? status : 200 }) });
+    if (status === 503) await check;
+    else await assert.rejects(check, error => error.issues[0].message.includes('HTTP ' + status));
+    assert.equal(calls, status === 503 ? 2 : 1);
+  }
 });
 
 test('batch diagnostics preserve every company and rule without per-company fallback', t => {
@@ -128,6 +221,85 @@ test('repeated source-rule conflict holds changed drafts and every good report w
   assert.equal(checkpoint.retainedReportsSha256, createHash('sha256').update(fs.readFileSync(path.join(claimDir, 'pending-reports.json'))).digest('hex'));
 });
 
+test('mixed issuer failure preserves a verified peer and stops repeated document errors despite changing notes', async t => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mixed-date-test-')));
+  t.after(() => {
+    assert.equal(path.dirname(repo), fs.realpathSync(os.tmpdir()));
+    assert(path.basename(repo).startsWith('mixed-date-test-'));
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+  const work = path.join(repo, 'drafts'), runDir = path.join(repo, 'host');
+  fs.mkdirSync(work);
+  const cfg = path.join(repo, 'config.json'), model = path.join(repo, 'fixture.exe');
+  fs.writeFileSync(model, 'inert');
+  fs.writeFileSync(cfg, JSON.stringify({ repoPath: repo, codexHome: repo, nodePath: process.execPath, codexExecutable: model }));
+  const claimPath = path.join(work, 'claim.json'), reportPath = path.join(work, 'reports.json');
+  const alerts = ['1234', '2345'].map(symbolCode => ({
+    alertId: 'owned-' + symbolCode, symbolCode, symbolName: '架空企業' + symbolCode,
+    signalDate: '2026-12-11', analysisCutoff: '2026-12-11T08:30:00Z',
+  }));
+  const claim = { claimId: 'c'.repeat(64), alerts };
+  const source = 'https://issuer.example/ir/', url = source + 'report.pdf', pdf = Buffer.from('%PDF-fixture');
+  const title = '半期報告書', label = '2026-12-10 ' + title + '(時刻記載なし)';
+  const reports = alerts.map((alert, i) => ({ ...alert, fields: [{ name: '開示リンク', value: '[' + label + '](' + url + ')' }],
+    disclosures: [{ title, url, publishedAt: '2026-12-10', publishedAtPrecision: 'date_only',
+      contentReviewed: true, reviewedPageCount: 1, contentSha256: createHash('sha256').update(pdf).digest('hex'),
+      publicationSourceUrl: source,
+      publicationRecord: i ? null : { tag: 'li', publicationField: { tag: 'span' }, listedUrl: url, title } }] }));
+  const pending = path.join(work, 'pending-reports.json');
+  fs.writeFileSync(claimPath, JSON.stringify(claim));
+  fs.writeFileSync(pending, JSON.stringify({ claimId: claim.claimId, reports }));
+  t.mock.method(globalThis, 'fetch', async target => {
+    assert([source, url].includes(target));
+    const bytes = target === url ? pdf : Buffer.from('架空企業1234<li><span>2026年12月10日</span><a href="' + url + '">' + title + '</a></li>');
+    return { url: target, status: 200, body: (async function* () { yield bytes; })() };
+  });
+  let repairs = 0, checks = 0;
+  await assert.rejects(runPremiumResearch({
+    claim, claimPath, reportPath, repo, runDir, env: {},
+    config: { fundamentalConfigPath: cfg, pythonPath: 'not-executed', nodePath: 'not-executed' },
+    async invokeAnalysis(exe, args, { input }) {
+      if (input.includes('読み書き確認だけ')) {
+        const raw = fs.readFileSync(input.match(/。([^。]+runtime-probe-input-[^ ]+\.txt) を読み/)[1], 'utf8');
+        fs.writeFileSync(input.match(/を (.+runtime-probe-output-[^ ]+\.json) に保存/)[1], JSON.stringify({ probe: raw }));
+        return 0;
+      }
+      assert.match(input, /執筆対象のalertId: \["owned-2345"\]/);
+      assert.match(input, /eir-annual-v1/);
+      assert(++repairs <= 2);
+      fs.writeFileSync(input.match(/今回の書き込み先は (.+) のみです。$/u)[1],
+        JSON.stringify({ claimId: claim.claimId, reports: [{ ...reports[1], validationNotes: [repairs] }] }));
+      return 0;
+    },
+    async runStep(exe, args, { log }) {
+      if (args.includes('-c')) return { stdout: '{}' };
+      assert(args.includes('--dry-run'));
+      if (args.includes('--save-only')) {
+        const [report] = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1])).reports;
+        return { stdout: JSON.stringify({ ...report, ok: true, dryRun: true }) };
+      }
+      assert(args.includes('--html-only') && args.includes('--issuer-date-evidence'));
+      const proof = JSON.parse(fs.readFileSync(args[args.indexOf('--issuer-date-evidence') + 1]));
+      assert.deepEqual(proof.alerts.map(alert => alert.alertId), ['owned-1234']);
+      assert.equal(JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1])).reports.length, 2);
+      checks++;
+      fs.writeFileSync(log + '.stderr', JSON.stringify({ ok: false, repairTargets: [{
+        alertId: 'owned-2345', issues: [{ rule: 'assertDisclosureLinksAreDirectDisclosures', message: 'unverified: ' + label }],
+      }] }));
+      throw Error('unresolved date');
+    },
+  }), error => error.code === 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CONFLICT');
+  assert.equal(repairs, 2);
+  assert.equal(checks, 3);
+  assert.deepEqual(JSON.parse(fs.readFileSync(pending)).reports[0], reports[0]);
+  assert(!fs.existsSync(reportPath));
+  const checkpoint = fs.readdirSync(work).find(file => file.startsWith('source-rule-conflict-'));
+  const held = JSON.parse(fs.readFileSync(path.join(work, checkpoint)));
+  assert.equal(held.imported, 0);
+  assert.equal(held.posted, 0);
+  assert(held.conflicts.some(item => item.rule === 'individualIssuerPublicationDate' && item.observations.length === 3));
+});
+
 test('Cloud retains good reports, continues beyond two repairs and holds unchanged failed drafts without posting', async t => {
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'new-a-fundamental-stage-')));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
@@ -202,14 +374,16 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
           JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'COPY_MANIFEST.json'))).files['browser-source-readback.mjs'].sha256);
         const input = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1]));
         calls.push('legacy:' + input.reports.map(r => r.symbolCode).join(','));
-        if (input.reports.some(r => r.alertId === secondAlert.alertId && !repaired)) {
+        if (input.reports.some(r => r.alertId === secondAlert.alertId && !repaired && repairs !== 2)) {
           fs.writeFileSync(options.log + '.stderr', JSON.stringify({ ok: false, repairTargets: [{
             alertId: secondAlert.alertId, issues: [{ rule: 'fundamentals', message: 'company-specific KPI is missing' }],
           }] }));
           throw Error('batch validation failed');
         }
-        return { stdout: JSON.stringify({ ok: true, posted: 0,
-          results: input.reports.map(report => ({ alertId: report.alertId, dryRun: true })) }) };
+        return { stdout: JSON.stringify({ ok: true, posted: 0, htmlOnly: true, localOnly: false,
+          results: input.reports.map(report => ({ alertId: report.alertId, dryRun: true,
+            payload: formattedPayload(report.alertId === secondAlert.alertId && repairs === 2
+              ? { 注意点: '株'.repeat(1025) } : {}) })) }) };
       }
       assert(args.includes('--dry-run') && args.includes('--save-only'));
       const state = JSON.parse(fs.readFileSync(args[args.indexOf('--state') + 1], 'utf8'));
@@ -234,7 +408,14 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         return 0;
       }
       assert.match(options.input, /PREMIUM_PM_SAVED_PROMPT.txt/);
-      assert.match(options.input, /現行Premiumと完全照合/);
+      assert.match(options.input, /臨時報告書.*発表日時/);
+      assert.match(options.input, /wordpress_rest.*rssPubDate/);
+      assert.match(options.input, /eir-annual-v1/);
+      assert.match(options.input, /合計は○年○月○日時点で○株分/);
+      assert.match(options.input, /短い2文程度/);
+      assert.match(options.input, /1文24〜90字/);
+      assert.match(options.input, /Sources.*2〜4本/);
+      assert.match(options.input, /開示リンク.*1,000字未満/);
       assert.match(options.input, /COPY_MANIFEST.json/);
       assert.equal(options.input.split('issuerIdentityProfile').length - 1, 1);
       assert.match(options.input, /"url":"https:\/\/issuer\.example\/company\/summary\/","formalName":"株式会社検証会社"/);
@@ -255,7 +436,7 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         assert(/^repair-[1-3]-/.test(stage), options.input.match(/修正指名[^\n]*/)?.[0]);
         calls.push('model-repair-one');
         assert.match(options.input, /執筆対象のalertId: \["second-owned-event"\]/);
-        assert.match(options.input, /company-specific KPI is missing/);
+        assert.match(options.input, repairs === 2 ? /注意点は整形後1025字/ : /company-specific KPI is missing/);
         repairs++;
         repaired = repairs === 3;
         fs.writeFileSync(output, JSON.stringify({ claimId, reports: [{ ...secondReport, repaired, repairPass: repairs }] }));

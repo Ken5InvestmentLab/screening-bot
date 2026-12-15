@@ -51,6 +51,103 @@ test('child capture preserves UTF-8 split across stdout and stderr chunks', asyn
   assert.deepEqual(fs.readFileSync(log + '.stderr'), Buffer.from('日次通知'));
 });
 
+test('brief child log sharing errors preserve stdout, stderr and one execution', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-stream-open-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const log = path.join(directory, 'detect-1');
+  const marker = path.join(directory, 'starts');
+  const open = fs.openSync;
+  const misses = new Map([
+    [log + '.stdout', ['EACCES', 'EPERM']],
+    [log + '.stderr', ['EBUSY', 'EBUSY', 'EBUSY']],
+  ]);
+  t.mock.method(fs, 'openSync', (file, mode, ...args) => {
+    const failures = misses.get(file);
+    if (failures?.length && (mode === 'a' || (file === log + '.stdout' && failures.length === 2))) {
+      throw Object.assign(new Error('simulated Windows log contention'), { code: failures.shift() });
+    }
+    return open(file, mode, ...args);
+  });
+  const child = [
+    "require('node:fs').appendFileSync(process.argv[1], 'once');",
+    "process.stdout.write('検出結果');",
+    "process.stderr.write('集計開始\\n');",
+    "setTimeout(() => { process.stderr.write('集計完了\\n'); process.exitCode = 7; }, 50);",
+  ].join('\n');
+  const result = await run(process.execPath, ['-e', child, marker], {
+    cwd: directory, env: process.env, log, timeoutMs: 10_000,
+  });
+  assert.deepEqual(result, { code: 7, stdout: '検出結果', stderr: '集計開始\n集計完了\n' });
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'once');
+  for (const name of ['stdout', 'stderr']) {
+    assert.deepEqual(misses.get(log + '.' + name), []);
+    assert.deepEqual(fs.readFileSync(log + '.' + name), Buffer.from(result[name]));
+  }
+  const terminal = JSON.parse(fs.readFileSync(log + '.process.json', 'utf8'));
+  assert.equal(terminal.status, 'exited');
+  assert.equal(terminal.code, 7);
+});
+
+test('log open retries stop on persistent sharing denial or a disk failure', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-stream-permanent-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const log = path.join(directory, 'detect-1');
+  const open = fs.openSync;
+  let code;
+  let attempts;
+  t.mock.method(fs, 'openSync', (file, mode, ...args) => {
+    if (file === log + '.stderr' && mode === 'a') {
+      attempts++;
+      throw Object.assign(new Error('log open failed'), { code });
+    }
+    return open(file, mode, ...args);
+  });
+  for (const [problem, expected] of [['EBUSY', 8], ['ENOSPC', 1]]) {
+    code = problem;
+    attempts = 0;
+    await assert.rejects(run(process.execPath, ['-e', "process.stderr.write('output')"], {
+      cwd: directory, env: process.env, log, timeoutMs: 15_000,
+    }), { code });
+    assert.equal(attempts, expected);
+    assert.equal(fs.statSync(log + '.stderr').size, 0);
+    assert.equal(JSON.parse(fs.readFileSync(log + '.process.json', 'utf8')).status, 'exited');
+  }
+});
+
+test('an ambiguous write is never retried, and the log handle is closed', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-stream-partial-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const log = path.join(directory, 'detect-1');
+  const open = fs.openSync, write = fs.writeFileSync, close = fs.closeSync;
+  let tracked, writes = 0, closed = false;
+  t.mock.method(fs, 'openSync', (file, mode, ...args) => {
+    const fd = open(file, mode, ...args);
+    if (file === log + '.stderr' && mode === 'a') tracked = fd;
+    return fd;
+  });
+  t.mock.method(fs, 'writeFileSync', (fd, bytes, ...args) => {
+    if (tracked !== undefined && fd === tracked) {
+      writes++;
+      write(fd, bytes.subarray(0, 2));
+      throw Object.assign(new Error('partial log write'), { code: 'EBUSY' });
+    }
+    return write(fd, bytes, ...args);
+  });
+  t.mock.method(fs, 'closeSync', fd => {
+    if (fd === tracked) {
+      tracked = undefined;
+      closed = true;
+    }
+    return close(fd);
+  });
+  await assert.rejects(run(process.execPath, ['-e', "process.stderr.write('output')"], {
+    cwd: directory, env: process.env, log, timeoutMs: 10_000,
+  }), { code: 'EBUSY' });
+  assert.equal(writes, 1);
+  assert.equal(closed, true);
+  assert.equal(fs.readFileSync(log + '.stderr', 'utf8'), 'ou');
+});
+
 test('transient process journal contention preserves the child and its exact terminal result', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-process-contention-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));

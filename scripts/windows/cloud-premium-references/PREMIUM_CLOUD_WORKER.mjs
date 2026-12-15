@@ -417,12 +417,20 @@ export async function verifyDisclosureUrls(report, { cache = new Map(), fetchImp
       try {
         const parsed = new URL(url);
         if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("expected public HTTPS URL");
-        const response = await fetchImpl(url, { signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "Mozilla/5.0" } });
-        try {
-          return { httpStatus: response.status, issue: response.ok ? null
-            : { rule: "directUrls", url, message: `disclosure URL is unreachable: HTTP ${response.status}` } };
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const response = await fetchImpl(url, { signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "Mozilla/5.0" } });
+            const result = { httpStatus: response.status, issue: response.ok ? null
+              : { rule: "directUrls", url, message: `disclosure URL is unreachable: HTTP ${response.status}` } };
+            // We check reachability here; original document bodies are read in research.
+            try { await response.body?.cancel(); } catch { /* headers already received */ }
+            if (attempt === 0 && response.status >= 500) continue;
+            return result;
+          } catch (error) {
+            if (attempt === 0) continue;
+            throw error;
+          }
         }
-        finally { await response.body?.cancel(); }
       } catch (error) { return { httpStatus: null, issue: { rule: "directUrls", url, message: `disclosure URL is unreachable: ${error.message}` } }; }
     })());
     const result = await cache.get(url);
@@ -751,11 +759,20 @@ export function buildEmbed(report, { htmlOnly = false, issuerDateEvidence = null
     ...OPTIONAL_FIELDS.filter(name => fieldMap.has(name) && fieldMap.get(name)),
     ...REQUIRED_FIELDS
   ];
-  const fields = fieldNames.map(name => ({
-    name,
-    value: formatEmbedFieldValue(name, fieldMap.get(name) || (name === "開示リンク" ? "開示リンク未確認" : "未確認")),
-    inline: false
-  }));
+  const fields = fieldNames.flatMap(name => {
+    const value = formatEmbedFieldValue(name, fieldMap.get(name) || (name === "開示リンク" ? "開示リンク未確認" : "未確認"));
+    // Preserve complete disclosure links and their labels across Discord fields.
+    // Validation and HTTP checks still inspect the entire original report field.
+    if (htmlOnly || name !== "開示リンク" || value.length <= 1024) return [{ name, value, inline: false }];
+    const chunks = [];
+    let chunk = "";
+    for (const line of value.split(/\r?\n/)) {
+      if (chunk && chunk.length + 1 + line.length > 1024) { chunks.push(chunk); chunk = ""; }
+      chunk += (chunk ? "\n" : "") + line;
+    }
+    if (chunk) chunks.push(chunk);
+    return chunks.map((value, i) => ({ name: i ? `${name}（続き${i + 1}）` : name, value, inline: false }));
+  });
   if (!htmlOnly) {
     for (const field of fields) if (field.value.length > 1024) {
       issues.push({ rule: "discordLength", message: `report ${alertId} field ${field.name} exceeds 1024 characters; preserve evidence and shorten the prose` });
@@ -1371,7 +1388,7 @@ function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap, report = {
   const value = String(fieldMap.get("開示リンク") || "").trim();
   if (value === "開示リンク未確認") return;
   for (const { label, url } of extractMarkdownLinks(value)) {
-    if (!isDirectDisclosureLinkUrl(url)) {
+    if (!isDirectDisclosureLinkUrl(url) && !issuerDateEvidence?.allowsDetail?.(report, label, url)) {
       throw new Error(`report ${alertId} disclosure link must be a direct disclosure URL: ${label}`);
     }
     if (!isTimestampedDisclosureLabel(label, url, report.symbolCode) && !issuerDateEvidence?.allows(report, label, url)) {
@@ -1595,7 +1612,7 @@ async function assertNoNewerIrbankDisclosureMiss(report, claim, { analysisCutoff
   }
 }
 
-async function fetchIrbankDisclosureCandidates(symbolCode) {
+export async function fetchIrbankDisclosureCandidates(symbolCode, { fetchImpl = fetch } = {}) {
   const code = String(symbolCode || "").trim();
   if (!/^[0-9A-Z]{4,5}$/i.test(code)) return [];
 
@@ -1603,7 +1620,8 @@ async function fetchIrbankDisclosureCandidates(symbolCode) {
 
   let html = "";
   try {
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(15_000),
       headers: {
         "User-Agent": "Mozilla/5.0"
       }
@@ -1669,7 +1687,7 @@ function extractNearestDisclosureDateInfo(beforeText, titleText = "") {
   };
 }
 
-async function fetchYahooFinanceDisclosureCandidates(symbolCode) {
+export async function fetchYahooFinanceDisclosureCandidates(symbolCode, { fetchImpl = fetch } = {}) {
   const code = String(symbolCode || "").trim();
   if (!/^[0-9A-Z]{4,5}$/i.test(code)) return [];
 
@@ -1680,7 +1698,8 @@ async function fetchYahooFinanceDisclosureCandidates(symbolCode) {
     const sourceUrl = `https://finance.yahoo.co.jp/quote/${encodeURIComponent(code)}.${suffix}/disclosure`;
     let html = "";
     try {
-      const response = await fetch(sourceUrl, {
+      const response = await fetchImpl(sourceUrl, {
+        signal: AbortSignal.timeout(15_000),
         headers: {
           "User-Agent": "Mozilla/5.0"
         }
@@ -1713,6 +1732,9 @@ async function fetchYahooFinanceDisclosureCandidates(symbolCode) {
         sourceName: `Yahoo Finance ${suffix}`
       });
     }
+    // Once this exact ticker has a disclosure listing, other exchange suffixes
+    // are fallback routes rather than additional copies of the same inventory.
+    if (results.length) break;
   }
 
   return dedupeDisclosureCandidates(results);

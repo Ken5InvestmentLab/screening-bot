@@ -10,8 +10,8 @@ Follow the copied source checks, seven fields, targeted repairs, direct URL
 verification and full dry-run. Cloud alone owns immutable claims, cutoff and
 HTML import. The isolated credential-free worker may only post --dry-run with
 the no-send preload. It must never collect or send Premium notifications.
-A research failure may hold fundamentals while verified detection publication
-continues; ownership and import-integrity failures remain fatal.
+Retain the verified detection privately during a research hold. Owner and
+member publication and result delivery require the complete verified batch.
 
 Use the shared all-report diagnostics. Preserve valid drafts and exact-byte
 HTML checks within a repair run, repair all named IDs together, then repeat
@@ -34,6 +34,26 @@ The shared integrated-original adapter verifies actual recent official records,
 complete PDF review and the issuer-to-provider link before allowing the original
 title. Preserve known clocks and record the explicit Japanese-provider timezone
 policy; do not infer publication times from filenames or PDF metadata. Keep
-unknown-source failures HELD with all drafts/evidence. Data publication may
-continue, but new daily notifications must wait until every current fundamental
-is verified and published in the exact owner/member generation.
+unknown-source failures HELD with all drafts/evidence. Verify EIR annual
+filings through the issuer-linked Japanese feed and original PDF. Treat an
+unverified clock as unknown. On mixed failures, use verified peer evidence
+for diagnostics only and keep the entire batch unpublished until it passes.
+For issuer news, match the individual article, issuer, official index,
+REST record and RSS item before accepting a direct link. A filing time is
+not evidence of a publication time. Cross-check the announcement, original
+document ID and PDF hash. Keep any machine-generated leads separate from
+the draft and require independent research and full validation.
+
+When updating the Cloud research copy, compare its separate source branch
+and the committed Premium worker, inventory and instructions. Set
+`CLOUD_PREMIUM_REVIEW_REPO` to the existing Premium repository for the
+local `node --test scripts/windows/test-new-a-fundamental-stage.mjs` run.
+Review any mismatch before updating `reviewed_premium`. Record intended
+differences, test a stalled batch and a successful repair, then verify
+the selected operating commit. Check the latest successful Premium
+validation receipt and the working files as well. Differences in them
+are review leads only. Leave uncommitted Premium changes alone.
+When an additional public original is independently reverified, keep
+the committed baseline intact and pin the new rows separately. Exclude
+replaced documents, ambiguous dates and known release clocks from
+the untimed supplement.

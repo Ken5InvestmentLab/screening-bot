@@ -42,8 +42,9 @@ function fixture(t) {
   calls.push('research');assert.equal(options.origin,origin);assert.equal(options.claimPath,claimPath);arb.assertOwner();
   assert.equal(fs.existsSync(path.join(runtime,'daily.lock')),false);
   return {ok:true,productionPublished:false,notificationsSent:0,unpublishedAdmission:saveAdmission()};
- },runStep:async(exe,args)=>{
+ },runStep:async(exe,args,options)=>{
   calls.push('delivery');assert.equal(exe,config.pythonPath);
+  assert.equal(options.timeoutMs,3_600_000);
   assert(args.includes('weak_early_beta.new_a.fundamental_unpublished_delivery'));
   assert.equal(args[args.indexOf('--lease-file')+1],admission);
   assert.equal(args[args.indexOf('--arbitration-sha256')+1],hash(fs.readFileSync(path.join(runtime,'task-entry.lock'))));

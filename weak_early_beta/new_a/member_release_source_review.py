@@ -1104,6 +1104,7 @@ _DISCLOSURE_REPAIR_PRODUCT_PATHS = _DISCLOSURE_REPAIR_ADDITIONS | frozenset({
     "scripts/windows/cloud-premium-references/verified-untimed-disclosures.json",
     "scripts/windows/new-a-fundamental-stage.mjs",
     "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
+    "scripts/windows/test-issuer-date-evidence.mjs",
     "scripts/windows/test-new-a-fundamental-stage.mjs",
     "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
     "tests/test_new_a_cloud_worker_release_readback.py",
@@ -1111,7 +1112,7 @@ _DISCLOSURE_REPAIR_PRODUCT_PATHS = _DISCLOSURE_REPAIR_ADDITIONS | frozenset({
     "weak_early_beta/new_a/cloud_worker_release_readback.py",
     "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
 })
-_DISCLOSURE_REPAIR_PRODUCT_SHA256 = "a8918882ef562c2e31e00924628375872192a3fc2b78bf2355d11ddc281b41b1"
+_DISCLOSURE_REPAIR_PRODUCT_SHA256 = "1de21e228f94514f1ed3875ac980bc71c60cb57b8da8cb080e7ec0027ef24c0a"
 
 
 def _member_successor(repo, baseline, candidate):

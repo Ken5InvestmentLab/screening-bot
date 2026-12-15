@@ -2480,6 +2480,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             "scripts/windows/cloud-premium-references/verified-untimed-disclosures.json",
             "scripts/windows/new-a-fundamental-stage.mjs",
             "scripts/windows/new-a-unpublished-fundamental-recovery.mjs",
+            "scripts/windows/test-issuer-date-evidence.mjs",
             "scripts/windows/test-new-a-fundamental-stage.mjs",
             "scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs",
             "tests/test_new_a_cloud_worker_release_readback.py",
@@ -2491,7 +2492,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.assertEqual(review._DISCLOSURE_REPAIR_BASELINE, "284ae5b066cd88d9cf77af052d40ff14e600738a")
         self.assertEqual(review._DISCLOSURE_REPAIR_ADDITIONS, additions)
         self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_PATHS, product_paths)
-        self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_SHA256, "a8918882ef562c2e31e00924628375872192a3fc2b78bf2355d11ddc281b41b1")
+        self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_SHA256, "1de21e228f94514f1ed3875ac980bc71c60cb57b8da8cb080e7ec0027ef24c0a")
         config = copy.deepcopy(self.config)
         config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"
         self.write(review.CONFIG, json.dumps(config).encode())
@@ -2533,7 +2534,9 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     self.write(name, b"unreviewed change")
                     with self.assertRaisesRegex(ValueError, "reviewed bytes"):
                         review._member_successor(self.repo, baseline, self.commit("Altered product"))
+            issuer_test = "scripts/windows/test-issuer-date-evidence.mjs"
             for name, data, error in (
+                (issuer_test, b"prior " + issuer_test.encode(), "exact reviewed source scope"),
                 (other, b"unreviewed runner", "exact reviewed source scope"),
                 (self.prepare_path, b"prior " + self.prepare_path.encode(), "exact reviewed source scope"),
                 ("unreviewed-new-file.txt", b"unapproved addition", "mode or inventory"),

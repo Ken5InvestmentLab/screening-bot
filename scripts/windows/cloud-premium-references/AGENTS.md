@@ -10,8 +10,8 @@ Follow the copied source checks, seven fields, targeted repairs, direct URL
 verification and full dry-run. Cloud alone owns immutable claims, cutoff and
 HTML import. The isolated credential-free worker may only post --dry-run with
 the no-send preload. It must never collect or send Premium notifications.
-A research failure may hold fundamentals while verified detection publication
-continues; ownership and import-integrity failures remain fatal.
+Retain the verified detection privately during a research hold. Owner and
+member publication and result delivery require the complete verified batch.
 
 Use the shared all-report diagnostics. Preserve valid drafts and exact-byte
 HTML checks within a repair run, repair all named IDs together, then repeat
@@ -34,6 +34,7 @@ The shared integrated-original adapter verifies actual recent official records,
 complete PDF review and the issuer-to-provider link before allowing the original
 title. Preserve known clocks and record the explicit Japanese-provider timezone
 policy; do not infer publication times from filenames or PDF metadata. Keep
-unknown-source failures HELD with all drafts/evidence. Data publication may
-continue, but new daily notifications must wait until every current fundamental
-is verified and published in the exact owner/member generation.
+unknown-source failures HELD with all drafts/evidence. Verify EIR annual
+filings through the issuer-linked Japanese feed and original PDF. Treat an
+unverified clock as unknown. On mixed failures, use verified peer evidence
+for diagnostics only and keep the entire batch unpublished until it passes.

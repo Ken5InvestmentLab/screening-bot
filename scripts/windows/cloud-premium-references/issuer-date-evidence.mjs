@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -215,6 +216,164 @@ export function individualIrpocketPublication(body, sourceUrl, record, documentU
     title: norm(documentTitle), listedUrl: documentUrl, publicationFieldEvidence: value, recordId: record.id };
 }
 
+// EIR's annual-report record is a calendar date, never a midnight clock.
+// Follow the issuer's Japanese V4/V5 installation. Only fetch public HTTPS
+// assets. Neither loader, configuration nor JSONP is ever executed.
+const EIR = 'https://ssl4.eir-parts.net';
+const EIR_FORMAT = 'eir-annual-v1';
+const EIR_LOCATORS = new Set([EIR_FORMAT, 'eir_jsonp', 'eir_announcement_jsonp']);
+function eirIssuer(report, disclosure) {
+  const pages = [...new Set((report.sourceChecks || [])
+    .filter(check => check.role === 'official_ir' && check.checked === true).map(check => check.url))];
+  const page = disclosure.publicationIssuerUrl || (pages.length === 1 && pages[0]);
+  check(typeof page === 'string' && pages.some(url => https(url).origin === https(page).origin)
+    && https(page).origin !== EIR && !https(page).search, 'EIR requires a checked official IR page on the issuer origin');
+  return page;
+}
+// Collect literal script elements only. Inert markup and script-looking
+// strings inside other script bodies are not installation declarations.
+function eirScripts(html) {
+  return [...activeHtml(html).replace(/<(template|noscript|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+    .filter(([, attributes]) => !/\stype\s*=/i.test(attributes)
+      || /\stype\s*=\s*["'](?:application|text)\/javascript["']/i.test(attributes));
+}
+function eirLoader(html, issuerUrl, symbolName) {
+  const titles = [...publicationHtml(html).matchAll(/<title\b[^>]*>([\s\S]*?)<\/title>/gi)];
+  const name = norm(symbolName);
+  check(name && titles.length === 1 && plain(titles[0][1]).split('|').some(part => {
+    const firm = part.trim().replace(/\([^()]+\)$/, '').trim();
+    return firm === '株式会社' + name || firm === name + '株式会社' || firm === name;
+  }), 'the EIR page title must identify the exact owned issuer');
+  const loaders = eirScripts(html).flatMap(([, attributes]) => {
+    const sources = [...attributes.matchAll(/\ssrc\s*=\s*["']([^"']+)["']/gi)];
+    check(sources.length <= 1, 'ambiguous script source');
+    return sources.filter(match => /\/eir\/eir\.js(?:\?|$)/.test(match[1]));
+  });
+  check(loaders.length === 1, 'the official IR page must have one EIR loader');
+  const loader = https(new URL(loaders[0][1].replace(/&(?:amp|#0*38);/g, '&'), issuerUrl).href);
+  check(loader.origin === https(issuerUrl).origin && loader.pathname.endsWith('/eir/eir.js'),
+    'EIR loader is outside the issuer origin');
+  return loader.href;
+}
+function eirConfig(html, loader, symbolCode) {
+  const script = noComments(loader);
+  const declarations = [...script.matchAll(/^\s*(?:var|const)\s+(eirCode|uniCodeEir|eirLanguage)\s*=\s*['"]([\w-]+)['"]\s*;/gm)];
+  const one = key => {
+    const values = declarations.filter(match => match[1] === key);
+    check(values.length === 1, 'missing or ambiguous EIR loader identity');
+    return values[0][2];
+  };
+  check(/^[0-9A-Z]{4}$/.test(symbolCode) && one('eirCode') === symbolCode, 'EIR loader issuer differs');
+  const unique = one('uniCodeEir');
+  const inline = eirScripts(html).filter(([, attributes]) => !/\ssrc\s*=/i.test(attributes))
+    .map(([, , body]) => noComments(body)).join('\n');
+  const parts = [...inline.matchAll(/\bsetParts\(\s*['"]([\w-]+)['"]\s*\)/g)];
+  check(parts.length === 1, 'one official EIR page component is required');
+  const v5 = declarations.some(match => match[1] === 'eirLanguage');
+  const definitions = (v5 ? script : inline).split(/\r?\n/).map(line => line.trim());
+  const hasOne = statement => definitions.filter(line => line === statement).length === 1;
+  check(definitions.filter(line => /\beirUrl\s*=/.test(line)).length === 1
+    && hasOne((v5 ? 'const' : 'var') + " eirUrl = ('https:' == document.location.protocol ? 'https://ssl4' : 'http://v4') + '.eir-parts.net';"),
+    'official EIR HTTPS origin differs');
+  if (v5) {
+    check(one('eirLanguage') === 'jp'
+      && hasOne("var eirPass = eirUrl + '/Custom/' + eirLevel + '/v5parts/' + eirCode + '/' + eirLanguage + '/' + uniCodeEir + '/';")
+      && /scriptLoader\.setSrc\(\s*eirPassCore\s*\+\s*['"]eir_common\.js['"]\s*\)/.test(inline), 'unsupported Japanese EIR v5 installation');
+    return EIR + '/Custom/public/v5parts/' + symbolCode + '/jp/' + unique + '/app/conf/common_conf.js';
+  }
+  check(hasOne("var eirPass = eirUrl + '/Custom/public/parts/' + eirCode + '/' + uniCodeEir + '/parts/';")
+    && /\beirPass\s*\+\s*['"]junction\.js/.test(inline), 'unsupported Japanese EIR v4 installation');
+  return EIR + '/Custom/public/parts/' + symbolCode + '/' + unique + '/parts/conf/' + parts[0][1] + '.js';
+}
+function verifyEirChain(source, symbolCode, symbolName, issuer, loader, config) {
+  const html = issuer.toString('utf8');
+  check(eirLoader(html, source.issuerUrl, symbolName) === source.loaderUrl
+    && eirConfig(html, loader.toString('utf8'), symbolCode) === source.configUrl, 'official EIR loader or configuration differs');
+  const code = noComments(config.toString('utf8'));
+  const v5 = source.configUrl.includes('/v5parts/');
+  const entries = [...code.matchAll(/^\s*(var\s+json|_e\.json)\s*=\s*['"]([^'"]+)['"]\s*;\s*$/gm)];
+  const modes = [...code.matchAll(/(?:_e\.env\.testMode|\btestFlg)\s*=\s*([^;]+);/g)];
+  check(entries.length === 1 && modes.length === 1 && modes[0][1].trim() === 'false'
+    && (v5 ? entries[0][1] === '_e.json' && modes[0][0].startsWith('_e.env.testMode')
+      : entries[0][1] === 'var json' && modes[0][0].startsWith('testFlg')), 'missing or ambiguous EIR production feed');
+  // Both Japanese installation generations declare v4 for HTTP and ssl4 for HTTPS.
+  check(entries[0][2].replace(/^http:\/\/v4\.eir-parts\.net\//, EIR + '/') === source.sourceUrl,
+    'EIR announcement feed differs from the issuer configuration');
+  return { issuerUrl: source.issuerUrl, issuerSha256: hash(issuer), loaderUrl: source.loaderUrl,
+    loaderSha256: hash(loader), configUrl: source.configUrl, configSha256: hash(config), symbolCode };
+}
+
+// JSON.parse validates the grammar but otherwise silently takes the last
+// duplicate key. Reject duplicate keys, including escaped spellings.
+function eirJson(json) {
+  const data = JSON.parse(json), objects = [];
+  for (const match of json.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?|[{}]/g)) {
+    if (match[0] === '{') objects.push(new Set());
+    else if (match[0] === '}') objects.pop();
+    else if (match[1]) {
+      const key = JSON.parse(match[0].slice(0, -match[1].length));
+      check(!objects.at(-1).has(key), 'duplicate EIR JSON field');
+      objects.at(-1).add(key);
+    }
+  }
+  return data;
+}
+
+function eirAnnualPublication(body, source, symbolCode, disclosure) {
+  const { record, sourceUrl, url, label } = source;
+  check(disclosure.publicationSourceUrl === sourceUrl && isDeepStrictEqual(disclosure.publicationRecord, record)
+    && disclosure.contentReviewed === true && disclosure.readComplete !== false && disclosure.contentSha256 === source.documentSha256
+    && disclosure.totalPageCount === source.totalPages && disclosure.reviewedPageCount === source.totalPages
+    && disclosure.publishedAtPrecision === 'date_only' && disclosure.publishedAt === source.publicationDate
+    && disclosure.publicationTimeKnown !== true && !disclosure.publicationAt,
+    'EIR annual locator, time precision, PDF hash or full page review differs');
+  const feed = https(sourceUrl);
+  const pathMatch = feed.pathname.match(/^\/V4Public\/(?:EIR|eir)\/([0-9A-Z]{4})\/ja\/announcement\/announcement_(\d+)\.js$/);
+  check(feed.origin === EIR && !feed.search && pathMatch?.[1] === symbolCode, 'unsupported EIR announcement feed');
+  const parts = pathMatch[2], callback = 'eolparts_announcement_' + parts;
+  const wrapper = body.trim().match(/^(eolparts_announcement_\d+)\s*\(([\s\S]*)\)\s*;?$/);
+  check(wrapper?.[1] === callback, 'EIR callback differs');
+  const data = eirJson(wrapper[2]), header = data?.header?.[0];
+  check(header && Array.isArray(data.header) && data.header.length === 1 && header.customer_code === symbolCode
+    && header.parts_id === parts && header.category === 'announcement' && header.language === 'ja'
+    && header.callback === callback && header.yuho_display === 'True' && header.pdf_type === 'True'
+    && Array.isArray(data.item) && data.item.length <= 10000 && data.item_count === String(data.item.length),
+    'EIR header, issuer or item count differs');
+  check(EIR_LOCATORS.has(record.format) && typeof record.guid === 'string' && /^yuho_\d+$/.test(record.guid) && record.listedUrl === url
+    && typeof record.title === 'string' && typeof disclosure.title === 'string' && norm(record.title) === norm(disclosure.title)
+    && (record.format !== EIR_FORMAT || Object.keys(record).every(key => ['format', 'guid', 'title', 'listedUrl'].includes(key))),
+    'invalid EIR annual locator');
+  const hits = data.item.filter(item => item.guid === record.guid || item.link === url
+    || (item.news_type === 'yuho' && item.sub_type === 'Annual' && norm(item.title) === norm(record.title)));
+  const [row] = hits;
+  check(hits.length === 1 && row.guid === record.guid && row.link === url && row.type === 'pdf'
+    && row.news_type === 'yuho' && row.sub_type === 'Annual' && row.parent_tray_code === ''
+    && typeof row.tray_code === 'string' && /^S[0-9A-Z]{7}$/.test(row.tray_code)
+    && url === EIR + '/doc/' + symbolCode + '/yuho_pdf/' + row.tray_code + '/00.pdf'
+    && row.page_num === String(source.totalPages) && typeof row.title === 'string' && norm(row.title) === norm(record.title)
+    && typeof row.fiscal_ym === 'string' && /^20\d{2}(?:0[1-9]|1[0-2])$/.test(row.fiscal_ym)
+    && norm(row.title) === row.fiscal_ym.slice(0, 4) + '年' + Number(row.fiscal_ym.slice(4)) + '月期 有価証券報告書',
+    'EIR annual record missing, ambiguous or inconsistent with the reviewed original');
+  const publicationDate = date(source.publicationDate);
+  const [year, month, day] = publicationDate.split('-');
+  check(row.date === publicationDate.replaceAll('-', '/') + ' 00:00:00' && row.display_date === ''
+    && ((header.date_format === '52' && row.format_date === [year, month, day].join('.'))
+      || (header.date_format === '60' && row.format_date === year + '年' + month + '月' + day + '日'))
+    && !Object.keys(row).some(key => /time|clock|published|timestamp/i.test(key))
+    && norm(label) === publicationDate + ' ' + norm(row.title) + '(時刻記載なし)', 'EIR calendar day, title or time precision differs');
+  // Verify retained locators from pre-adapter drafts against the same source.
+  if (record.format === 'eir_jsonp') check(record.callback === callback && record.publicationField === 'date'
+    && record.rawPublicationValue === row.date && record.displayDateField === 'format_date'
+    && record.displayDateValue === row.format_date && record.pageCountField === 'page_num'
+    && record.pageCountValue === row.page_num, 'retained EIR calendar locator differs');
+  if (record.format === 'eir_announcement_jsonp') check(record.field === 'format_date' && record.value === row.format_date
+    && record.rawDateField === 'date' && record.rawDateValue === row.date && record.documentField === 'link',
+    'retained EIR announcement locator differs');
+  return { publicationDate, title: norm(row.title), listedUrl: url, publicationFieldEvidence: row.format_date,
+    recordId: row.guid, recordSha256: hash(Buffer.from(JSON.stringify(row))), publicationTimeKnown: false };
+}
+
 function clockedLabel(publication, title, label) {
   const jst = new Date(instant(publication) + 9 * 3600 * 1000).toISOString();
   const prefix = jst.slice(0, 10) + ' ' + norm(title) + '(' + jst.slice(11, 16);
@@ -260,8 +419,12 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
     for (const source of alert.sources) {
       const url = https(source.url), origin = https(source.sourceUrl);
       const clocked = source.format === 'irpocket-release-jst-v1';
+      const eir = source.format === EIR_FORMAT;
+      if (origin.origin === EIR && /\/announcement\/announcement_\d+\.js$/.test(origin.pathname)) {
+        check(eir, 'EIR JSONP must use the verified annual adapter');
+      }
       check(source.kind === 'issuer-file' && (clocked ? source.publicationTimeKnown === true
-        : source.format === 'issuer-ir-record-v1' && source.publicationTimeKnown === false)
+        : (eir || source.format === 'issuer-ir-record-v1') && source.publicationTimeKnown === false)
         && source.readComplete === true && Number.isSafeInteger(source.pagesRead) && source.pagesRead > 0
         && source.pagesRead === source.totalPages && typeof source.issuerIdentityMarker === 'string' && source.issuerIdentityMarker.trim(),
         'individual issuer original must be fully reviewed with its actual publication precision');
@@ -284,7 +447,17 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
           'date-only metadata or exact prior-day label differs');
       }
       const body = read(source.sourcePath, source.sourceSha256, 4 * 1024 * 1024).toString('utf8');
-      if (source.issuerIdentityProfile) {
+      if (eir) {
+        const disclosure = metadata[0];
+        check(!source.issuerIdentityProfile && !source.documentListing && !source.publicationAt
+          && source.issuerIdentityMarker === norm(claim.symbolName) && source.issuerUrl === eirIssuer(report, disclosure)
+          && labels.filter(m => m[2] === source.url).length === 1,
+          'EIR reviewed issuer or label differs');
+        verifyEirChain(source, alert.symbolCode, claim.symbolName,
+          read(source.issuerPath, source.issuerSha256, 4 * 1024 * 1024),
+          read(source.loaderPath, source.loaderSha256, 1024 * 1024),
+          read(source.configPath, source.configSha256, 1024 * 1024));
+      } else if (source.issuerIdentityProfile) {
         const profile = source.issuerIdentityProfile;
         check(!clocked && source.issuerIdentityMarker === norm(claim.symbolName),
           'linked profile must preserve the owned date-only issuer identity');
@@ -301,6 +474,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
         feedUrl: source.sourceUrl, symbolCode: alert.symbolCode, symbolName: claim.symbolName,
       });
       const publication = clocked ? individualIrpocketPublication(body, source.sourceUrl, source.record, source.url, metadata[0].title)
+        : eir ? eirAnnualPublication(body, source, alert.symbolCode, metadata[0])
         : individualIssuerPublication(body, source.sourceUrl, source.record);
       check(publication.publicationDate === publicationDate, 'official publication day differs');
       if (clocked) check(instant(publication.publicationAt) === instant(source.publicationAt), 'official publication clock differs');
@@ -328,7 +502,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
         integratedOriginal: clocked || dateOnlyIntegrated,
         verificationMethod: source.verificationMethod || 'EXPLICIT_HOST_INDIVIDUAL_ORIGINAL_REVIEW',
         contentReviewBasis: source.contentReviewBasis || 'EXPLICIT_HOST_REVIEW_PACKET' });
-      originals.push({ source, alert });
+      originals.push({ source, alert, reviewedRecordHash: publication.recordSha256 });
     }
   }
   const assertUnchanged = () => {
@@ -342,13 +516,19 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       assertUnchanged();
       freshlyVerified.clear();
       const failures = [];
-      for (const { source, alert } of originals) {
+      for (const { source, alert, reviewedRecordHash } of originals) {
         try {
           const body = (await freshOriginal(source.sourceUrl, 4 * 1024 * 1024, fetchImpl, cache)).toString('utf8');
           const clocked = source.format === 'irpocket-release-jst-v1';
+          const eir = source.format === EIR_FORMAT;
           let chainObservation = null;
           let profileObservation = null;
-          if (source.issuerIdentityProfile) {
+          if (eir) {
+            chainObservation = verifyEirChain(source, alert.symbolCode, state.claims[alert.alertId].symbolName,
+              await freshOriginal(source.issuerUrl, 4 * 1024 * 1024, fetchImpl, cache),
+              await freshOriginal(source.loaderUrl, 1024 * 1024, fetchImpl, cache),
+              await freshOriginal(source.configUrl, 1024 * 1024, fetchImpl, cache));
+          } else if (source.issuerIdentityProfile) {
             const profile = source.issuerIdentityProfile;
             check(!clocked && source.issuerIdentityMarker === norm(state.claims[alert.alertId].symbolName),
               'fresh linked profile must retain the owned date-only issuer identity');
@@ -372,9 +552,11 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
             chainObservation = { ...chain, issuerUrl: source.issuerUrl, issuerSha256: hash(issuer),
               loaderUrl: source.loaderUrl, loaderSha256: hash(loader), configUrl: source.configUrl, configSha256: hash(config) };
           }
-          const documentTitle = reports.find(report => report.alertId === alert.alertId).disclosures.find(item => item.url === source.url).title;
-          const publication = clocked ? individualIrpocketPublication(body, source.sourceUrl, source.record, source.url, documentTitle)
+          const disclosure = reports.find(report => report.alertId === alert.alertId).disclosures.find(item => item.url === source.url);
+          const publication = clocked ? individualIrpocketPublication(body, source.sourceUrl, source.record, source.url, disclosure.title)
+            : eir ? eirAnnualPublication(body, source, alert.symbolCode, disclosure)
             : individualIssuerPublication(body, source.sourceUrl, source.record);
+          if (eir) check(reviewedRecordHash === publication.recordSha256, 'fresh EIR annual record changed');
           check(publication.publicationDate === source.publicationDate, 'fresh individual publication date differs');
           if (clocked) check(instant(publication.publicationAt) === instant(source.publicationAt), 'fresh official publication clock differs');
           if (source.documentListing) libraryAnchor((await freshOriginal(source.documentListing.sourceUrl,
@@ -388,6 +570,8 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
             ...(clocked ? { publicationAt: publication.publicationAt, sourcePublishedValue: publication.sourcePublishedValue,
               sourceTimeZone: publication.sourceTimeZone, timeZoneBasis: publication.timeZoneBasis, issuerChain: chainObservation } : {}),
             sourceHtmlSha256: hash(Buffer.from(body)), documentSha256: hash(pdf),
+            ...(eir ? { issuerChain: chainObservation, recordId: publication.recordId,
+              recordSha256: publication.recordSha256, publicationTimeKnown: false } : {}),
             ...(profileObservation ? { issuerIdentityProfile: profileObservation } : {}),
             verificationMethod: 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH' });
         } catch (error) {
@@ -402,8 +586,9 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       assertUnchanged(); return freshObservations;
     },
     allows(report, label, url) {
-      const item = documents.get(report.alertId + '\n' + url);
+      const key = report.alertId + '\n' + url, item = documents.get(key);
       return Boolean(item && item.symbolCode === report.symbolCode
+        && (!item.publication.recordSha256 || freshlyVerified.has(key))
         && (item.cutoffSource !== 'IMMUTABLE_CLAIM' || item.analysisCutoff === report.analysisCutoff) && item.label === norm(label));
     },
     allowsCurrentIntegrated(report, label, url) {
@@ -462,10 +647,27 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         }
         const record = disclosure.publicationRecord;
         check(disclosure.publicationSourceUrl && record, 'individual publicationSourceUrl and publicationRecord locator are required');
+        const eir = EIR_LOCATORS.has(record.format);
+        if (eir) check(!clocked && !disclosure.issuerIdentityProfile && !disclosure.documentListing
+          && https(disclosure.publicationSourceUrl).origin === EIR && https(url).origin === EIR
+          && disclosure.totalPageCount === disclosure.reviewedPageCount,
+          'EIR requires a reviewed date-only annual filing from the configured provider');
         const source = await retrieve(disclosure.publicationSourceUrl, 4 * 1024 * 1024);
         const issuerIdentityMarker = norm(claim.symbolName);
+        let eirChain = null;
         let issuerIdentityProfile = null;
-        if (disclosure.issuerIdentityProfile) {
+        if (eir) {
+          const issuerUrl = eirIssuer(report, disclosure);
+          const issuer = await retrieve(issuerUrl, 4 * 1024 * 1024);
+          const html = issuer.raw.toString('utf8');
+          const loaderUrl = eirLoader(html, issuerUrl, claim.symbolName);
+          const loader = await retrieve(loaderUrl, 1024 * 1024);
+          const configUrl = eirConfig(html, loader.raw.toString('utf8'), claim.symbolCode);
+          const config = await retrieve(configUrl, 1024 * 1024);
+          eirChain = { issuerUrl, issuerPath: issuer.path, issuerSha256: issuer.sha256,
+            loaderUrl, loaderPath: loader.path, loaderSha256: loader.sha256,
+            configUrl, configPath: config.path, configSha256: config.sha256 };
+        } else if (disclosure.issuerIdentityProfile) {
           const locator = disclosure.issuerIdentityProfile;
           check(!clocked, 'linked issuer profiles are only supported for individually dated HTML records');
           check(https(locator.url).origin === https(disclosure.publicationSourceUrl).origin
@@ -490,7 +692,12 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
           verificationMethod: 'HOST_INDEPENDENT_ISSUER_ROW_AND_ORIGINAL_HASH',
           contentReviewBasis: 'RETAINED_REPORT_CONTENT_REVIEW_WITH_MATCHED_ORIGINAL_HASH' };
         if (issuerIdentityProfile) entry.issuerIdentityProfile = issuerIdentityProfile;
-        if (clocked) {
+        if (eir) {
+          Object.assign(entry, eirChain, { format: EIR_FORMAT });
+          verifyEirChain(entry, claim.symbolCode, claim.symbolName, cache.get(entry.issuerUrl),
+            cache.get(entry.loaderUrl), cache.get(entry.configUrl));
+          eirAnnualPublication(source.raw.toString('utf8'), entry, claim.symbolCode, disclosure);
+        } else if (clocked) {
           const issuerUrls = [...new Set([disclosure.publicationIssuerUrl || report.sourceChecks?.find(item => item.role === 'official_ir' && item.checked === true)?.url].filter(Boolean))];
           check(issuerUrls.length === 1, 'the owned official issuer publication page is required');
           const issuer = await retrieve(issuerUrls[0], 4 * 1024 * 1024);
@@ -540,23 +747,37 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         alerts.push(alert);
       } catch (error) {
         repairTargets.push({ alertId: report.alertId, symbolCode: report.symbolCode,
-          issues: [{ rule: 'individualIssuerPublicationDate', message: error.message }] });
+          issues: [{ rule: 'individualIssuerPublicationDate', message: error.message,
+            ...(sources.length === 1 ? { url: sources[0].url } : {}) }] });
       }
     }
   }
+  function pinVerified(complete, filename) {
+    if (!complete.length) return null;
+    const claimIds = new Set(complete.map(alert => state.claims[alert.alertId].claimId));
+    check(claimIds.size === 1, 'individual date evidence cannot span different owners');
+    const proof = { schema: 'PREMIUM_INDIVIDUAL_ISSUER_DATE_EVIDENCE_V1', claimId: [...claimIds][0],
+      recordedAt: observed, synthetic: false, platform_signature_claimed: false, alerts: complete };
+    const file = path.join(run, filename);
+    fs.writeFileSync(file, JSON.stringify(proof, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    const sha256 = hash(fs.readFileSync(file));
+    // A diagnostic subset must satisfy the same proof and ownership checks.
+    const verified = loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports, state, now });
+    return { path: file, sha256, ...verified };
+  }
   if (repairTargets.length) {
     const error = new Error('individual issuer publication verification requires targeted repair');
-    error.repairTargets = repairTargets; throw error;
+    error.repairTargets = repairTargets;
+    // A failed alert may still have valid individual sources. Never lend any
+    // of them to the next validation pass; retain only wholly verified peers.
+    const failed = new Set(repairTargets.map(target => target.alertId));
+    error.verifiedSubset = null;
+    try {
+      error.verifiedSubset = pinVerified(alerts.filter(alert => !failed.has(alert.alertId)), 'issuer-date-verified-subset.json');
+    } catch (cause) {
+      error.cause = cause;
+    }
+    throw error;
   }
-  if (!alerts.length) return null;
-  const claimIds = new Set(alerts.map(alert => state.claims[alert.alertId].claimId));
-  check(claimIds.size === 1, 'individual date evidence cannot span different owners');
-  const proof = { schema: 'PREMIUM_INDIVIDUAL_ISSUER_DATE_EVIDENCE_V1', claimId: [...claimIds][0],
-    recordedAt: observed, synthetic: false, platform_signature_claimed: false, alerts };
-  const file = path.join(run, 'issuer-date-evidence.json');
-  fs.writeFileSync(file, JSON.stringify(proof, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  const sha256 = hash(fs.readFileSync(file));
-  // Reuse exactly the same strict loader as the full CLI before exposing a pin.
-  const verified = loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports, state, now });
-  return { path: file, sha256, ...verified };
+  return pinVerified(alerts, 'issuer-date-evidence.json');
 }

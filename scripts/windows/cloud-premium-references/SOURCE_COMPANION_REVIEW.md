@@ -1,7 +1,7 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `0a43affbe3b623add1594af27cd3c9d9b891e997`. Worker SHA-256:
+Premium worker from `3c07e54360dc210fcfa92a819e719204c1d5ebe0`. Worker SHA-256:
 `89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
@@ -130,3 +130,11 @@ formal claim name and same-origin issuer link. Dynamic asset query parameters
 may change the full HTML bytes. The observation records both the reviewed raw
 hash and the fresh raw hash without equating them. Local proof tampering, a
 changed company name, changed publication row/date/clock or PDF hash still fails.
+
+The December 15 shared resolver verifies date-only Japanese EIR annual
+filings. It follows the issuer page, same-origin loader and declared provider
+configuration to the specific record, then verifies the original PDF hash,
+page count, exact title, issuer and cutoff at validation and fresh readback.
+A calendar-day placeholder never establishes a release time. A failed batch
+may supply a separately verified subset for diagnostics only. Keep every
+failed issuer pending and repeat the entire validation before publication.

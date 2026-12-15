@@ -1,8 +1,8 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "0a43affbe3b623add1594af27cd3c9d9b891e997",
-  "source_branch": "codex/issuer-profile-refresh-20261211",
+  "source_commit": "3c07e54360dc210fcfa92a819e719204c1d5ebe0",
+  "source_branch": "codex/issuer-eir-disclosure-20261215",
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
@@ -26,7 +26,7 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "8b8cdeb33f0b14b03d2ed8ae0fc33807395f9f63fbe03872e156451cce4b058a"
+      "sha256": "424784ab34031384f6e22ba8683d44daa3cd30a957719a2e33db89ade7c4b12b"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",

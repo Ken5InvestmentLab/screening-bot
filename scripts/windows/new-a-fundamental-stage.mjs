@@ -4,21 +4,22 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { PREMIUM_FORMAT_GUIDE, premiumFormatIssues } from './new-a-premium-format.mjs';
+import { DISCLOSURE_REVIEW_GUIDE, trackRepairProgress } from './new-a-repair-progress.mjs';
 import {
   CLOUD_LEGACY_REPORT_CONTRACT, cleanEnvironment, codexInvocation, command,
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': '55de516f5bd9d046380d16504822db00be72479589d8874513e54640cc26a81c',
+  'COPY_MANIFEST.json': '253fa9b1a78e33aed2002c41176e3855a418306c9b086b3b03710f80d3ddc2b5',
   'verified-untimed-disclosures.json': '27f364be26d4d57207b68596246a7732bc280fd0926892e4ab15c28103ff529b',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
   'PREMIUM_CLOUD_WORKER.mjs': '89c8326a6a21089016a271d16f4ac1d80e69039f0c7c1af0e7665e29a65727c1',
-  'issuer-date-evidence.mjs': '8b8cdeb33f0b14b03d2ed8ae0fc33807395f9f63fbe03872e156451cce4b058a',
+  'issuer-date-evidence.mjs': '424784ab34031384f6e22ba8683d44daa3cd30a957719a2e33db89ade7c4b12b',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': '541a8475e9709b7b8b0a022c3d0c8bd0036031da12924e1553b90e532c0ccef0',
+  'SOURCE_COMPANION_REVIEW.md': '78821428aefd9905464fd8470a888ce8684f43b47e0216f9736ce9101576b3c1',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -376,6 +377,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     'Cloud保存に必要なalertId、symbolCode、signalDate、analysisCutoffは不変claimに一致させ、sourceChecksとdisclosuresは実際に確認した情報から作ります。公表時刻不明の当日開示は確定できるまで保留し、時刻を推測しません。',
     CLOUD_LEGACY_REPORT_CONTRACT,
     PREMIUM_FORMAT_GUIDE,
+    DISCLOSURE_REVIEW_GUIDE,
     `トップレベルは {"claimId":"${claim.claimId}","reports":[…]} です。各分析に既存の日本語項目をすべて入れてください。`,
   ];
   const draft = async (name, targets, failures = []) => {
@@ -404,7 +406,11 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
           skipVerified: (report, label, url) => reviewedUntimed.some(item => item.publicationDateVerified === true
             && item.symbolCode === report.symbolCode && item.url === url && normalizeLabel(item.label) === normalizeLabel(label)) });
       } catch (error) {
-        if (!Array.isArray(error.repairTargets)) throw error;
+        if (!Array.isArray(error.repairTargets) || !error.repairTargets.length) throw error;
+        // One unsupported issuer must not make the full worker reject every
+        // other company's correctly verified date-only links. This pass still
+        // fails, even if the worker accepts every document in the subset.
+        validationIssuerDates = error.verifiedSubset ?? null;
         failures.push(...error.repairTargets);
       }
     }
@@ -536,6 +542,8 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     return failures;
   };
   let failures = await validateBatch(0);
+  const observe = trackRepairProgress(claim);
+  observe(0, failures, reports);
   // Follow the shared Premium guide until the full batch passes. A retry count
   // does not establish source insufficiency or authorize abandoning a report.
   for (let pass = 1; failures.length; pass++) {
@@ -547,13 +555,15 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     failures = await validateBatch(pass);
     const conflicts = repeatedOfficialTitleConflicts({ claim, before: previousReports,
       after: readModelFile(pendingFile, env), previousFailures, failures });
+    const stalled = observe(pass, failures, reports);
+    if (stalled.length) conflicts.push(...stalled);
     if (conflicts.length) {
       const checkpoint = path.join(claimDir, `source-rule-conflict-${attempt}-${pass}.json`);
       fs.writeFileSync(checkpoint, JSON.stringify({ schema: 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CHECKPOINT_V1',
         claimId: claim.claimId, claimSha256: claimHash, pass, previousReportsSha256: previousDraft,
         retainedReportsSha256: sha256(readOwnedBytes(pendingFile)), conflicts, previousFailures, failures,
         imported: 0, posted: 0, reportsRetained: true }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-      const error = new Error('Cloud fundamental source-rule conflict persists after targeted repair; retain the claim, all drafts and original evidence for source review');
+      const error = new Error('Cloud fundamental validation remains blocked after targeted repair; retain the claim, all drafts and original evidence for review');
       error.code = 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CONFLICT';
       error.checkpoint = checkpoint;
       throw error;

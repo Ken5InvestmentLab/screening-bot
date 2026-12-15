@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
 import { buildEmbed as capitalBuildEmbed } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
-import { runNewAFundamentalStage, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
+import { runNewAFundamentalStage, runPremiumResearch, verifyPremiumDirectUrls, premiumBatchRepairTargets } from './new-a-fundamental-stage.mjs';
 import { premiumFormatIssues } from './new-a-premium-format.mjs';
 
 function formattedPayload(values = {}) {
@@ -49,7 +49,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '0a43affbe3b623add1594af27cd3c9d9b891e997');
+  assert.equal(manifest.source_commit, '3c07e54360dc210fcfa92a819e719204c1d5ebe0');
   for (const [name, entry] of Object.entries(manifest.files)) {
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(base, name))).digest('hex'), entry.sha256);
   }
@@ -163,6 +163,85 @@ test('repeated source-rule conflict holds changed drafts and every good report w
   assert.notEqual(checkpoint.previousReportsSha256, checkpoint.retainedReportsSha256);
   assert.equal(checkpoint.imported, 0); assert.equal(checkpoint.posted, 0);
   assert.equal(checkpoint.retainedReportsSha256, createHash('sha256').update(fs.readFileSync(path.join(claimDir, 'pending-reports.json'))).digest('hex'));
+});
+
+test('mixed issuer failure preserves a verified peer and stops repeated document errors despite changing notes', async t => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mixed-date-test-')));
+  t.after(() => {
+    assert.equal(path.dirname(repo), fs.realpathSync(os.tmpdir()));
+    assert(path.basename(repo).startsWith('mixed-date-test-'));
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+  const work = path.join(repo, 'drafts'), runDir = path.join(repo, 'host');
+  fs.mkdirSync(work);
+  const cfg = path.join(repo, 'config.json'), model = path.join(repo, 'fixture.exe');
+  fs.writeFileSync(model, 'inert');
+  fs.writeFileSync(cfg, JSON.stringify({ repoPath: repo, codexHome: repo, nodePath: process.execPath, codexExecutable: model }));
+  const claimPath = path.join(work, 'claim.json'), reportPath = path.join(work, 'reports.json');
+  const alerts = ['1234', '2345'].map(symbolCode => ({
+    alertId: 'owned-' + symbolCode, symbolCode, symbolName: '架空企業' + symbolCode,
+    signalDate: '2026-12-11', analysisCutoff: '2026-12-11T08:30:00Z',
+  }));
+  const claim = { claimId: 'c'.repeat(64), alerts };
+  const source = 'https://issuer.example/ir/', url = source + 'report.pdf', pdf = Buffer.from('%PDF-fixture');
+  const title = '半期報告書', label = '2026-12-10 ' + title + '(時刻記載なし)';
+  const reports = alerts.map((alert, i) => ({ ...alert, fields: [{ name: '開示リンク', value: '[' + label + '](' + url + ')' }],
+    disclosures: [{ title, url, publishedAt: '2026-12-10', publishedAtPrecision: 'date_only',
+      contentReviewed: true, reviewedPageCount: 1, contentSha256: createHash('sha256').update(pdf).digest('hex'),
+      publicationSourceUrl: source,
+      publicationRecord: i ? null : { tag: 'li', publicationField: { tag: 'span' }, listedUrl: url, title } }] }));
+  const pending = path.join(work, 'pending-reports.json');
+  fs.writeFileSync(claimPath, JSON.stringify(claim));
+  fs.writeFileSync(pending, JSON.stringify({ claimId: claim.claimId, reports }));
+  t.mock.method(globalThis, 'fetch', async target => {
+    assert([source, url].includes(target));
+    const bytes = target === url ? pdf : Buffer.from('架空企業1234<li><span>2026年12月10日</span><a href="' + url + '">' + title + '</a></li>');
+    return { url: target, status: 200, body: (async function* () { yield bytes; })() };
+  });
+  let repairs = 0, checks = 0;
+  await assert.rejects(runPremiumResearch({
+    claim, claimPath, reportPath, repo, runDir, env: {},
+    config: { fundamentalConfigPath: cfg, pythonPath: 'not-executed', nodePath: 'not-executed' },
+    async invokeAnalysis(exe, args, { input }) {
+      if (input.includes('読み書き確認だけ')) {
+        const raw = fs.readFileSync(input.match(/。([^。]+runtime-probe-input-[^ ]+\.txt) を読み/)[1], 'utf8');
+        fs.writeFileSync(input.match(/を (.+runtime-probe-output-[^ ]+\.json) に保存/)[1], JSON.stringify({ probe: raw }));
+        return 0;
+      }
+      assert.match(input, /執筆対象のalertId: \["owned-2345"\]/);
+      assert.match(input, /eir-annual-v1/);
+      assert(++repairs <= 2);
+      fs.writeFileSync(input.match(/今回の書き込み先は (.+) のみです。$/u)[1],
+        JSON.stringify({ claimId: claim.claimId, reports: [{ ...reports[1], validationNotes: [repairs] }] }));
+      return 0;
+    },
+    async runStep(exe, args, { log }) {
+      if (args.includes('-c')) return { stdout: '{}' };
+      assert(args.includes('--dry-run'));
+      if (args.includes('--save-only')) {
+        const [report] = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1])).reports;
+        return { stdout: JSON.stringify({ ...report, ok: true, dryRun: true }) };
+      }
+      assert(args.includes('--html-only') && args.includes('--issuer-date-evidence'));
+      const proof = JSON.parse(fs.readFileSync(args[args.indexOf('--issuer-date-evidence') + 1]));
+      assert.deepEqual(proof.alerts.map(alert => alert.alertId), ['owned-1234']);
+      assert.equal(JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1])).reports.length, 2);
+      checks++;
+      fs.writeFileSync(log + '.stderr', JSON.stringify({ ok: false, repairTargets: [{
+        alertId: 'owned-2345', issues: [{ rule: 'assertDisclosureLinksAreDirectDisclosures', message: 'unverified: ' + label }],
+      }] }));
+      throw Error('unresolved date');
+    },
+  }), error => error.code === 'CLOUD_FUNDAMENTAL_SOURCE_RULE_CONFLICT');
+  assert.equal(repairs, 2);
+  assert.equal(checks, 3);
+  assert.deepEqual(JSON.parse(fs.readFileSync(pending)).reports[0], reports[0]);
+  assert(!fs.existsSync(reportPath));
+  const checkpoint = fs.readdirSync(work).find(file => file.startsWith('source-rule-conflict-'));
+  const held = JSON.parse(fs.readFileSync(path.join(work, checkpoint)));
+  assert.equal(held.imported, 0);
+  assert.equal(held.posted, 0);
+  assert(held.conflicts.some(item => item.rule === 'individualIssuerPublicationDate' && item.observations.length === 3));
 });
 
 test('Cloud retains good reports, continues beyond two repairs and holds unchanged failed drafts without posting', async t => {

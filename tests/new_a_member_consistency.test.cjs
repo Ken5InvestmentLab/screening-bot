@@ -416,7 +416,7 @@ function browser(options = {}) {
 }
 
 const betaStart = Date.parse('2026-12-20T20:00:00+09:00');
-const betaEnd = Date.parse('2027-01-19T00:00:00+09:00');
+const betaEnd = Date.parse('2027-01-20T00:00:00+09:00');
 
 function campaignTab(at, options = {}) {
   const timers = new Map();

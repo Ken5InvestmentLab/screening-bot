@@ -2199,8 +2199,6 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                 review.review_member_release_source(self.repo, baseline, self.git("rev-parse", "HEAD"))
 
     def test_christmas_beta_requires_exact_predecessor_scope_bytes_and_authorization(self):
-        product = "weak-early-beta-gate/src/new-a-role-facade.ts"
-        product_paths = frozenset({product, "tests/new_a_member_worker.test.cjs"})
         self.assertEqual(review.CHRISTMAS_BETA_REVIEW_SCHEMA,
                          "NEW_A_MEMBER_CHRISTMAS_BETA_SUCCESSOR_SOURCE_REVIEW_V1")
         self.assertEqual(review._CHRISTMAS_BETA_BASELINE, '837279ff92ac45823f212333d35ff927e75e52ed')
@@ -2214,11 +2212,31 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             'weak-early-beta-gate/src/new-a-role-integration.ts',
         }))
         self.assertEqual(review._CHRISTMAS_BETA_PRODUCT_SHA256, '5ce6fe1822ef5a1ce380671065da6d3a7130b1e038d6be4265e03ea0ca1bba5a')
-        with (patch.object(review, "_CHRISTMAS_BETA_PRODUCT_PATHS", None),
-              patch.object(review, "_CHRISTMAS_BETA_PRODUCT_SHA256", None),
+        self._check_christmas_source("_CHRISTMAS_BETA", review.CHRISTMAS_BETA_REVIEW_SCHEMA)
+
+    def test_christmas_beta_extension_requires_exact_predecessor_scope_bytes_and_authorization(self):
+        self.assertEqual(review.CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_CHRISTMAS_BETA_EXTENSION_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._CHRISTMAS_BETA_EXTENSION_BASELINE,
+                         "9c4712cf7aef1d35b7bb8e2b55d7f5f641c84fc7")
+        self.assertEqual(review._CHRISTMAS_BETA_EXTENSION_PRODUCT_PATHS, frozenset({
+            "tests/new_a_member_consistency.test.cjs",
+            "tests/new_a_member_worker.test.cjs",
+            "tests/new_a_role_facade_candidate.test.cjs",
+            "weak-early-beta-gate/src/new-a-role-facade.ts",
+        }))
+        self.assertEqual(review._CHRISTMAS_BETA_EXTENSION_PRODUCT_SHA256,
+                         "4b06bb528bbd24e9d806543f1361054aaffe8b634c5d5d9a72b011b840936041")
+        self._check_christmas_source("_CHRISTMAS_BETA_EXTENSION", review.CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA)
+
+    def _check_christmas_source(self, prefix, schema):
+        product = "weak-early-beta-gate/src/new-a-role-facade.ts"
+        product_paths = frozenset({product, "tests/new_a_member_worker.test.cjs"})
+        with (patch.object(review, prefix + "_PRODUCT_PATHS", None),
+              patch.object(review, prefix + "_PRODUCT_SHA256", None),
               patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
             with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
-                review._member_successor(self.repo, review._CHRISTMAS_BETA_BASELINE, "f" * 40)
+                review._member_successor(self.repo, getattr(review, prefix + "_BASELINE"), "f" * 40)
         self.assertEqual(review._SUCCESSOR_REVIEW_PATHS, frozenset({
             "weak_early_beta/new_a/member_release_source_review.py",
             "weak_early_beta/new_a/member_ordinary_acceptance.py",
@@ -2240,21 +2258,21 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.write(name, b"reviewed synthetic christmas-beta product " + name.encode())
         product_only = self.commit("Synthetic christmas-beta product without review metadata")
         product_sha = review._product_digest(self.repo, product_only, product_paths)
-        with (patch.object(review, "_CHRISTMAS_BETA_BASELINE", baseline),
-              patch.object(review, "_CHRISTMAS_BETA_PRODUCT_PATHS", product_paths),
-              patch.object(review, "_CHRISTMAS_BETA_PRODUCT_SHA256", product_sha)):
+        with (patch.object(review, prefix + "_BASELINE", baseline),
+              patch.object(review, prefix + "_PRODUCT_PATHS", product_paths),
+              patch.object(review, prefix + "_PRODUCT_SHA256", product_sha)):
             with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
                 review.review_member_release_source(self.repo, baseline, product_only)
             for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
                 self.write(name, b"reviewed " + name.encode())
             candidate = self.commit("Synthetic exact member view/test and four existing metadata files")
-            for attribute, unpinned in (("_CHRISTMAS_BETA_PRODUCT_SHA256", None),
-                                        ("_CHRISTMAS_BETA_PRODUCT_PATHS", frozenset())):
+            for attribute, unpinned in ((prefix + "_PRODUCT_SHA256", None),
+                                        (prefix + "_PRODUCT_PATHS", frozenset())):
                 with self.subTest(unpinned=attribute), patch.object(review, attribute, unpinned):
                     with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
                         review.review_member_release_source(self.repo, baseline, candidate)
             result = review.review_member_release_source(self.repo, baseline, candidate)
-            self.assertEqual(result["schema"], review.CHRISTMAS_BETA_REVIEW_SCHEMA)
+            self.assertEqual(result["schema"], schema)
             self.assertEqual(result["accepted_owner_source"], baseline)
             self.assertEqual(result["member_audience"], "tiered")
             self.assertTrue(result["owner_only_gate_preserved"])

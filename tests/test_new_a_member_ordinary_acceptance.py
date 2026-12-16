@@ -1534,12 +1534,20 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
     def test_christmas_beta_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
         schema = member.CHRISTMAS_BETA_REVIEW_SCHEMA
         self.assertEqual(schema, "NEW_A_MEMBER_CHRISTMAS_BETA_SUCCESSOR_SOURCE_REVIEW_V1")
-        self.assertEqual(member.MEMBER_SUCCESSORS[member.DISCLOSURE_REPAIR_REVIEW_SCHEMA], schema)
+        self._check_christmas_handover(member.DISCLOSURE_REPAIR_REVIEW_SCHEMA, schema)
+
+    def test_christmas_beta_extension_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
+        schema = member.CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_CHRISTMAS_BETA_EXTENSION_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._check_christmas_handover(member.CHRISTMAS_BETA_REVIEW_SCHEMA, schema)
+
+    def _check_christmas_handover(self, predecessor_schema, schema):
+        self.assertEqual(member.MEMBER_SUCCESSORS[predecessor_schema], schema)
         self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)
         self.assertIn(schema, member.VERSION_BOUND_HANDOVERS)
         def archived_review(path):
             return ({"schema": member.APPLICATION_SCHEMA} if path.name == "completed.json" else
-                    {"source_review": {"schema": member.DISCLOSURE_REPAIR_REVIEW_SCHEMA}})
+                    {"source_review": {"schema": predecessor_schema}})
         with patch.object(member, "read", side_effect=archived_review):
             _, selected = member._predecessor(self.operating, {"application_id": "a" * 64})
             self.assertEqual(selected, schema)

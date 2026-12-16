@@ -306,7 +306,7 @@ test('Cloud open beta grants only shared views under the full production release
   assert.equal((await f.call(sessionPath, denied, tiered)).status, 403);
   assert.equal((await f.call(sessionPath, denied, guest)).status, 403);
   f.setPolicy('enabled');
-  clock.now = Date.parse('2027-01-19T00:00:00+09:00');
+  clock.now = Date.parse('2027-01-20T00:00:00+09:00');
   assert.equal((await f.call(dashboard, denied, tiered)).status, 403);
   assert.equal((await f.call(dashboard, denied, guest)).status, 503);
   assert.equal((await f.call(dashboard, allowed, tiered)).status, 200);

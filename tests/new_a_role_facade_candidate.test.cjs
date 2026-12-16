@@ -139,7 +139,7 @@ test('Free reaches shared history, aggregate analytics and own display settings 
 });
 
 test('the open beta uses server time, preserves the Free binding and drops in-flight results at expiry', async () => {
-  const start = Date.parse('2026-12-20T11:00:00Z'), end = Date.parse('2027-01-18T15:00:00Z');
+  const start = Date.parse('2026-12-20T11:00:00Z'), end = Date.parse('2027-01-19T15:00:00Z');
   const clock = { now: start - 1 };
   const { roleFacade: route } = modules({ clock }).load('new-a-role-facade');
   const subject = '123456789012345678';
@@ -156,7 +156,7 @@ test('the open beta uses server time, preserves the Free binding and drops in-fl
   const headers = { 'x-cloud-member-session': session, 'x-cloud-campaign-now': String(start),
     'x-cloud-member-access': 'premium', 'x-cloud-campaign-view-only': 'false' };
   a.equal((await call('dashboard.json', { headers })).status, 403);
-  for (clock.now of [start, end - 1]) {
+  for (clock.now of [start, Date.parse('2027-01-19T00:00:00+09:00'), end - 1]) {
     const active = await call('session');
     a.equal(active.headers.get('x-cloud-member-access'), 'premium');
     a.equal(active.headers.get('x-cloud-member-session'), session);

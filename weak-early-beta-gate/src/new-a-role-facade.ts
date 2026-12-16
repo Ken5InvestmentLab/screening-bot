@@ -55,7 +55,7 @@ const sessionPath = '/api/cloud/new-a-view/session';
 const memberSessionHeader = 'x-cloud-member-session';
 const memberAccessHeader = 'x-cloud-member-access';
 const campaignStart = Date.parse('2026-12-20T20:00:00+09:00');
-const campaignEnd = Date.parse('2027-01-19T00:00:00+09:00');
+const campaignEnd = Date.parse('2027-01-20T00:00:00+09:00');
 
 export function campaignActive(now = Date.now()): boolean {
   return now >= campaignStart && now < campaignEnd;

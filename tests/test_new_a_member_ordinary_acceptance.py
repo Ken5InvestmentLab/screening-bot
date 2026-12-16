@@ -1473,6 +1473,11 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(schema, "NEW_A_MEMBER_FUJICCO_EVIDENCE_SUCCESSOR_SOURCE_REVIEW_V1")
         self._assert_same_build_handover(member.CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA, schema)
 
+    def test_next_session_exits_inherits_exact_policy_and_requires_same_build_new_deployment(self):
+        schema = member.NEXT_SESSION_EXITS_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_NEXT_SESSION_EXITS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._assert_same_build_handover(member.FUJICCO_EVIDENCE_REVIEW_SCHEMA, schema)
+
     def _assert_same_build_handover(self, prior_schema, schema):
         self.assertEqual(member.MEMBER_SUCCESSORS[prior_schema], schema)
         self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)

@@ -2627,6 +2627,21 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_FUJICCO_EVIDENCE", review.FUJICCO_EVIDENCE_REVIEW_SCHEMA,
                                       product_paths, "scripts/windows/test-new-a-fundamental-stage.mjs")
 
+    def test_next_session_exits_requires_exact_predecessor_scope_bytes_and_authorization(self):
+        additions = frozenset({
+            "tests/new_a_next_session_exits.test.cjs",
+            "tests/test_new_a_next_session_exits.py",
+        })
+        producer = "weak-early-beta-gate/scripts/prepare-new-a-entry-plan.cjs"
+        product_paths = additions | {producer, "weak_early_beta/new_a/notifications.py"}
+        self.assertEqual(review.NEXT_SESSION_EXITS_REVIEW_SCHEMA, "NEW_A_MEMBER_NEXT_SESSION_EXITS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._NEXT_SESSION_EXITS_BASELINE, "b40ecb192fe7b77daded6bb43956dc2e75ab2129")
+        self.assertEqual(review._NEXT_SESSION_EXITS_ADDITIONS, additions)
+        self.assertEqual(review._NEXT_SESSION_EXITS_PRODUCT_PATHS, product_paths)
+        self.assertEqual(review._NEXT_SESSION_EXITS_PRODUCT_SHA256, "ec6a0e6ce2827bb2d0afd94aeae0e8c62055ac673677a2c73f1ed246c5eca371")
+        self._check_disclosure_source("_NEXT_SESSION_EXITS", review.NEXT_SESSION_EXITS_REVIEW_SCHEMA,
+                                      product_paths, producer, additions)
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset()):
         config = copy.deepcopy(self.config)
         config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"

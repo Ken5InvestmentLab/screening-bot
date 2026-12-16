@@ -7,7 +7,8 @@ const path = require('node:path');
 const { openVerifiedBundle } = require('./prepare-new-a-member-projection.cjs');
 const { validateManifest } = require('../src/new-a-private.ts');
 const { SHARED_TRIAL_DEFAULTS, OPEN_EXIT_POLICY } = require('../src/new-a-preferences.ts');
-const { planNextEntries } = require('./new-a-ui-source/engine/finite-engine.cjs');
+const { planNextEntries, trialTerms } = require('./new-a-ui-source/engine/finite-engine.cjs');
+const { validDay } = require('./new-a-ui-source/engine/dataset-runtime.cjs');
 function portfolioAssets(model, asOf, snapshotSha) {
  const last = model?.daily?.at(-1);
  const number = value => typeof value === 'number' && Number.isFinite(value);
@@ -35,6 +36,64 @@ function portfolioAssets(model, asOf, snapshotSha) {
   cash_yen:resolved ? last.cash : null,holdings_value_yen:resolved ? last.holdings_value : null,
   total_assets_yen:resolved ? last.equity_diagnostic : null};
 }
+// A forced exit may shorten the trial but must match the rule already applied
+// by replay. A rule announced after the current close cannot justify a notice.
+function matchesExitSchedule(symbol, position, normal, nextIndex, rules, asOf, nextSession) {
+ const restrictions = rules.filter(r => r.symbol === symbol && r.confirmed_on >= position.entry_date && r.confirmed_on <= asOf);
+ if (!restrictions.length) {
+  return position.exit_i === normal
+   && !['exit_reason','forced_exit_reason','restriction_confirmed_on'].some(k => Object.hasOwn(position,k));
+ }
+ const [rule] = restrictions;
+ return restrictions.length === 1 && rule.confirmed_on === asOf && rule.exit_date === nextSession
+  && position.restriction_confirmed_on === asOf && position.exit_reason === 'RESTRICTED_FORCED_EXIT'
+  && position.forced_exit_reason === rule.reason && position.exit_i === nextIndex && position.exit_i <= normal;
+}
+
+// nextSession comes from the verified exchange calendar in notifications.py.
+// Never report a partial list. An unresolved account is different from no exits.
+function nextSessionExits(portfolio, input, asOf, nextSession, snapshotSha) {
+ const unavailable = { next_session_exits_status: 'UNAVAILABLE' };
+ const result = portfolio?.result, calendar = input?.calendar;
+ const marketDay = day => validDay(day) && ![0,6].includes(new Date(day + 'T00:00:00Z').getUTCDay());
+ if (!marketDay(asOf) || !marketDay(nextSession) || nextSession <= asOf
+  || typeof snapshotSha !== 'string' || !/^[a-f0-9]{64}$/.test(snapshotSha)
+  || !Array.isArray(calendar) || calendar.at(-1) !== asOf || input.limits?.completeThrough !== asOf
+  || calendar.some((day,i) => !marketDay(day) || (i && day <= calendar[i-1]))
+  || !['SAVED_SCOPE','LATEST_YEAR_STANDALONE'].includes(portfolio?.basis)
+  || !Array.isArray(result?.daily) || !result.daily.length || !Array.isArray(result.unresolved) || result.unresolved.length
+  || !Array.isArray(result.orders) || !Array.isArray(result.trades)
+  || !portfolioAssets(result, asOf, snapshotSha).resolved) return unavailable;
+ const trial = trialTerms('profit'), policy = result.trial_policy;
+ if (policy?.id !== trial.id || policy.exit_sessions !== trial.exit_sessions
+  || policy.daily_fill_cap !== trial.daily_fill_cap || policy.purchase_day_is_one !== true
+  || policy.timing !== 'OPEN' || policy.execution_status !== 'ANALYTICS_SIMULATION_ONLY') return unavailable;
+ // A recovered latest-year trial has its own zero-based indices.
+ const first = portfolio.basis === 'SAVED_SCOPE' ? 0 : calendar.findIndex(day => day.startsWith(asOf.slice(0,4)));
+ const {daily, open_positions: positions, metrics} = result;
+ const rules = input.limits.restrictionExitActions ?? [];
+ if (first < 0 || (portfolio.basis === 'LATEST_YEAR_STANDALONE' && first === 0)
+  || result.period[0] !== calendar[first] || first + daily.length !== calendar.length
+  || daily.some((row,i) => row?.date !== calendar[first+i])
+  || metrics.unresolvedCount !== 0 || metrics.open !== Object.keys(positions).length
+  || metrics.closed !== result.trades.length || metrics.fills !== metrics.open + metrics.closed
+  || !Array.isArray(rules) || metrics.open > SHARED_TRIAL_DEFAULTS.max_positions) return unavailable;
+ const symbols = [];
+ for (const [symbol,p] of Object.entries(positions)) {
+  if (!/^[0-9A-Z]{4}$/.test(symbol) || !Number.isSafeInteger(p?.entry_i) || p.entry_i < 1 || p.entry_i >= daily.length
+   || p.entry_date !== daily[p.entry_i].date || !Number.isSafeInteger(p.exit_i) || p.exit_i < daily.length
+   || !Number.isSafeInteger(p.episode_id) || !Number.isFinite(p.shares) || p.shares <= 0
+   || !Number.isFinite(p.entry_cost) || p.entry_cost <= 0 || p.last_mark <= 0
+   || p.candidate_date >= p.entry_date || calendar.indexOf(p.candidate_date) < first
+   || result.orders.filter(o => o.symbol === symbol && o.status === 'FILLED' && o.order_date === p.entry_date
+     && o.candidate_date === p.candidate_date && o.episode_id === p.episode_id && o.entry_cost === p.entry_cost).length !== 1
+   || result.trades.some(t => t.symbol === symbol && !(t.exit_date < p.entry_date))) return unavailable;
+  const normal = p.entry_i + trial.exit_sessions - 1;
+  if (!matchesExitSchedule(symbol,p,normal,daily.length,rules,asOf,nextSession)) return unavailable;
+  if (p.exit_i === daily.length) symbols.push(symbol);
+ }
+ return symbols.length ? { next_session_exits: { session:nextSession, symbols:symbols.sort(), snapshot_sha256:snapshotSha } } : {};
+}
 async function prepareEntryPlan(bundle, asOf, nextSession, snapshotSha) {
  const manifest = validateManifest(JSON.parse(await fs.readFile(path.join(bundle, 'manifest.json'), 'utf8')));
  assert(manifest.as_of === asOf && manifest.daily_snapshot_sha256 === snapshotSha, 'Entry plan snapshot differs');
@@ -49,9 +108,10 @@ async function prepareEntryPlan(bundle, asOf, nextSession, snapshotSha) {
   restrictionExits: data.runtime.input.limits.restrictionExitActions ?? [],
  }, SHARED_TRIAL_DEFAULTS, options) : {available:false,rows:[]};
  return { ...plan, source_version: manifest.source_version, snapshot_sha256: snapshotSha,
-  portfolio_assets:portfolioAssets(portfolio?.result, asOf, snapshotSha) };
+  portfolio_assets:portfolioAssets(portfolio?.result, asOf, snapshotSha),
+  ...nextSessionExits(portfolio, data.runtime.input, asOf, nextSession, snapshotSha) };
 }
-module.exports = { prepareEntryPlan, portfolioAssets };
+module.exports = { prepareEntryPlan, portfolioAssets, nextSessionExits };
 if (require.main === module) prepareEntryPlan(...process.argv.slice(2))
  .then(value => process.stdout.write(JSON.stringify(value)))
  .catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -31,10 +31,10 @@ def _counts(rows):
     }
 
 
-def _attachment(date, chart_links, entries=None, openings=None):
+def _attachment(date, chart_links, entries=None, openings=None, exits=None):
     file = io.StringIO(newline="")
     writer = csv.writer(file)
-    if entries is None and openings is None:
+    if entries is None and openings is None and exits is None:
         writer.writerow(["検出日", "証券コード", "TradingView"])
         writer.writerows((date, symbol, url) for symbol, url in chart_links)
     else:
@@ -45,6 +45,9 @@ def _attachment(date, chart_links, entries=None, openings=None):
             plans = {row['symbol']: row for row in entries.get('entry_plan', {}).get('rows', [])}
             rows.extend((label + (' · ' + _plan_label(plans[symbol]) if symbol in plans else ''),
                          entries["session"], symbol, "") for symbol in entries["symbols"])
+        if exits is not None:
+            rows.extend(("仮想保有終了予定（始値）", exits["session"], symbol, "")
+                        for symbol in exits["symbols"])
         if openings is not None:
             writer.writerow([*columns, "日足始値（円）"])
             writer.writerows((*row, "") for row in rows)
@@ -181,8 +184,13 @@ def _summary_details(root, snapshot):
     openings = [event for event in same_observation if event["kind"] == "REFERENCE_OPEN"]
     state = snapshot.get("monitor_state", {})
     pending = [row for row in state.get("pending_references", []) if row.get("reference_entry_date") == date]
-    if not (candidates or openings or pending or eligible(snapshot)):
-        return {}
+    other_activity = bool(candidates or openings or pending or eligible(snapshot))
+    if not other_activity:
+        # A portfolio can be due to close even when no watch was added today.
+        # Older receipts without a daily bundle have no portfolio to inspect.
+        latest = root / "latest-run.json"
+        if not latest.is_file() or "bundle_directory" not in read(latest):
+            return {}
     observed = datetime.datetime.fromisoformat(snapshot["observed_at"])
     day = datetime.date.fromisoformat(date)
     close = datetime.datetime.combine(day, datetime.time(15, 30), tzinfo=JST)
@@ -220,9 +228,18 @@ def _summary_details(root, snapshot):
             if {row['symbol'] for row in plan['rows']} != {event['symbol'] for event in candidates}:
                 raise ValueError('entry plan candidates differ from the daily snapshot')
             details["next_session_entries"]["entry_plan"] = {
-                key: value for key, value in plan.items() if key != "portfolio_assets"
+                key: value for key, value in plan.items()
+                if key not in {"portfolio_assets", "next_session_exits", "next_session_exits_status"}
             }
-        if "portfolio_assets" in plan:
+        if "next_session_exits" in plan:
+            exits = plan["next_session_exits"]
+            _check_exits(exits, snapshot)
+            if (plan.get("available") is not True or "next_session_exits_status" in plan
+                    or exits["session"] != next_date or plan.get("next_session") != next_date
+                    or plan.get("as_of") != date):
+                raise ValueError("exit schedule differs from the verified next market session")
+            details["next_session_exits"] = exits
+        if "portfolio_assets" in plan and (other_activity or details):
             details["portfolio_assets"] = _verified_assets(plan["portfolio_assets"], snapshot)
     return details
 
@@ -359,6 +376,26 @@ def _company_names(root, run, snapshot):
     return {symbol: value[1] for symbol, value in names.items()}
 
 
+def _check_exits(exits, snapshot):
+    if (not isinstance(exits, dict) or set(exits) != {"session", "symbols", "snapshot_sha256"}
+            or exits["snapshot_sha256"] != snapshot["payload_sha256"]
+            or not isinstance(exits["session"], str)
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", exits["session"])
+            or datetime.date.fromisoformat(exits["session"]) <= datetime.date.fromisoformat(snapshot["as_of"])
+            or not isinstance(exits["symbols"], list) or not exits["symbols"]
+            or any(not isinstance(s, str) or not re.fullmatch(r"[0-9A-Z]{4}", s) for s in exits["symbols"])
+            or exits["symbols"] != sorted(set(exits["symbols"]))):
+        raise ValueError("invalid next-session virtual exit schedule")
+
+
+def _exit_field(exits, attached, names=None):
+    symbols = exits["symbols"]
+    lines = [_stock_link(symbol, names or {}) for symbol in (symbols[:3] if attached else symbols)]
+    if attached:
+        lines.append(f"全{len(symbols)}銘柄は添付CSV")
+    return {"name": f"🟧 仮想保有終了予定｜{exits['session']} 始値", "value": "\n".join(lines)}
+
+
 def _entry_field(entries, attached, names=None):
     symbols = entries["symbols"]
     plan = entries.get('entry_plan')
@@ -456,11 +493,17 @@ def _batch(snapshot, rows, report_url, company_names=None):
         asset = _asset_field(_verified_assets(assets, snapshot))
         description_sections.append(f"**{asset['name']}**\n{asset['value']}")
     entries = summary.get("next_session_entries")
+    exits = summary.get("next_session_exits")
+    if exits is not None:
+        _check_exits(exits, snapshot)
+        if entries is not None and entries["session"] != exits["session"]:
+            raise ValueError("entry and exit sessions differ")
     entry_field = lambda details, attached: _entry_field(details, attached, company_names)
+    exit_field = lambda details, attached: _exit_field(details, attached, company_names)
     opening_field = lambda details, attached: _opening_field(details, attached, company_names)
     openings = summary.get("closing_openings")
     attach_details = False
-    for details, field_builder in ((entries, entry_field), (openings, opening_field)):
+    for details, field_builder in ((entries, entry_field), (exits, exit_field), (openings, opening_field)):
         if details is not None:
             if delayed or details["snapshot_sha256"] != snapshot["payload_sha256"]:
                 raise ValueError("daily notification details differ from the verified live snapshot")
@@ -473,7 +516,7 @@ def _batch(snapshot, rows, report_url, company_names=None):
         conditions = _entry_conditions_field(entries)
         if conditions is not None:
             fields.append(conditions)
-    attachment = _attachment(date, chart_links, entries, openings) if attach_details else None
+    attachment = _attachment(date, chart_links, entries, openings, exits) if attach_details else None
     if chart_links:
         lines = [_stock_link(symbol, company_names or {}) for symbol, _ in chart_links]
         heading = "🔎 **監視開始**\n"
@@ -482,14 +525,14 @@ def _batch(snapshot, rows, report_url, company_names=None):
             len(field["name"]) + len(field["value"]) for field in fields
         )
         if len(description) > min(4096, 6000 - other_chars):
-            attachment = attachment or _attachment(date, chart_links, entries, openings)
+            attachment = attachment or _attachment(date, chart_links, entries, openings, exits)
             description = "\n\n".join([*description_sections,
                 heading + "全銘柄のチャートリンクは添付CSVをご覧ください。\n" + " ・ ".join(lines[:8])])
         embed["description"] = description
     elif description_sections:
         embed["description"] = "\n\n".join(description_sections)
     payload = {"content": "", "embeds": [embed], "allowed_mentions": {"parse": []}}
-    if symbols or entries or openings is not None:
+    if symbols or entries or exits or openings is not None:
         payload["components"] = [{"type": 1, "components": [{
             "type": 2, "style": 5, "label": "Cloudダッシュボードで試算を確認", "url": embed["url"],
         }]}]
@@ -699,7 +742,7 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
         staged = []
         if not reconcile_only:
             # Only a fresh session can add the optional evening summary; a
-            # verified day without signals or entry candidates stays silent.
+            # verified day without activity or scheduled exits stays silent.
             staged = outbox.stage(snapshot, publication, existing_notifications_enabled=True, summary=summary,
                                   build_summary_details=build_summary_details)
         rows = outbox.day_rows(date)

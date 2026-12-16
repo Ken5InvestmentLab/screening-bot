@@ -1,23 +1,28 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "b60f0ba12ef11b34ac19ffd62e51944dccb5a77f",
-  "source_branch": "codex/issuer-eir-disclosure-20261215",
+  "source_commit": "c23afafa9182eab5d6db3647ab5f1230c29ffc27",
+  "source_branch": "codex/issuer-fujicco-evidence-20261216",
   "reviewed_premium": {
     "branch": "experiment/fundamental-scoring-test",
-    "commit": "0b91d07a183459ea48070f3feb8fb3367b9763ea",
+    "commit": "dc25894392f5be658fd52b20dda1b11873d66c7c",
     "files": {
       "worker.mjs": "58ecbc2b033fe5b42834ccfe9691ba2893a918e125dde81125f029cbf5c4f544",
-      "verified-untimed-disclosures.json": "67cb0c980ab1f69347044b50c9778b21832f364f3e7939475127bbcbe375dbca",
+      "verified-untimed-disclosures.json": "1143768e29310924f8f79e16edbd75ac2e658fd9ea8fed11effc9a918d74b110",
       "AUTOMATION_PROMPT.md": "f40621007415d33b7e5d8c67ed46d6ae9a4d9d72088c516c4eb36eac86b5f0f3"
     },
-    "inventory_rows": 89,
     "reviewed_worktree": {
       "worker.mjs": "58ecbc2b033fe5b42834ccfe9691ba2893a918e125dde81125f029cbf5c4f544",
-      "verified-untimed-disclosures.json": "3d59e3a810de84297ccebedafa626c99b4a5a6ea4627dce3e48c4f335239ffe4",
+      "verified-untimed-disclosures.json": "3e623118485267be26e5e87571f1421dc185745a62456ef6feea46f4ad6c0867",
       "AUTOMATION_PROMPT.md": "24641b894d7d2fa5dbedde8c6c46a71c6f81b41044a4885bc7e909314125d624"
     },
-    "reviewed_selection_sha256": "57584b29ce3762e8c1f697989e32c40b09f78d21b76c8c50e507062d691b0476"
+    "reviewed_selection_sha256": "57584b29ce3762e8c1f697989e32c40b09f78d21b76c8c50e507062d691b0476",
+    "selected_baseline": {
+      "commit": "0b91d07a183459ea48070f3feb8fb3367b9763ea",
+      "inventory_sha256": "67cb0c980ab1f69347044b50c9778b21832f364f3e7939475127bbcbe375dbca",
+      "rows": 89
+    },
+    "inventory_rows": 91
   },
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
@@ -42,7 +47,7 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "fdc63587300ef6f3a32a3c895b501ba733ff654cf1e4b5b09e34f7122d0568f9"
+      "sha256": "7c330dacb7e6591c6a9181e8aab6f64b1ef2be69b56bc33bc1143933fc59b657"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",

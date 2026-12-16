@@ -26,6 +26,7 @@ from .member_release_source_review import (
     DISCLOSURE_REPAIR_REVIEW_SCHEMA,
     CHRISTMAS_BETA_REVIEW_SCHEMA,
     CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA,
+    FUJICCO_EVIDENCE_REVIEW_SCHEMA,
     CLOUD_OWNER_REFERENCE_REVIEW_SCHEMA, CLOUD_UI_POLISH_REVIEW_SCHEMA, CLOUD_UI_REVIEW_SCHEMA,
     COMPLETED_TIMING_REVIEW_SCHEMA,
     FUNDAMENTAL_IMPACT_REVIEW_SCHEMA, FUNDAMENTAL_INLINE_LINKS_REVIEW_SCHEMA,
@@ -98,6 +99,7 @@ MEMBER_SUCCESSORS = {
     PREMIUM_FORMAT_REVIEW_SCHEMA: DISCLOSURE_REPAIR_REVIEW_SCHEMA,
     DISCLOSURE_REPAIR_REVIEW_SCHEMA: CHRISTMAS_BETA_REVIEW_SCHEMA,
     CHRISTMAS_BETA_REVIEW_SCHEMA: CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA,
+    CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA: FUJICCO_EVIDENCE_REVIEW_SCHEMA,
 }
 VERSION_BOUND_HANDOVERS = frozenset({
     JOURNAL_REVIEW_SCHEMA, FUNDAMENTAL_POPUP_REVIEW_SCHEMA, FUNDAMENTAL_IMPACT_REVIEW_SCHEMA, CLOUD_UI_REVIEW_SCHEMA,
@@ -268,7 +270,8 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
                                                                  FUNDAMENTAL_RELIABILITY_REVIEW_SCHEMA, FUNDAMENTAL_COVERAGE_COMPATIBILITY_REVIEW_SCHEMA,
                                                                   VERIFIED_FUNDAMENTAL_ORIGINALS_REVIEW_SCHEMA,
                                                                   ISSUER_DATE_AND_CACHE_NAMES_REVIEW_SCHEMA, CHILD_LOG_REVIEW_SCHEMA,
-                                                                  PREMIUM_FORMAT_REVIEW_SCHEMA, DISCLOSURE_REPAIR_REVIEW_SCHEMA})
+                                                                  PREMIUM_FORMAT_REVIEW_SCHEMA, DISCLOSURE_REPAIR_REVIEW_SCHEMA,
+                                                                  FUJICCO_EVIDENCE_REVIEW_SCHEMA})
                and oldest_observation <= observed <= changed_at,
                "successor deployment or incumbent observation differs")
     row = policy["policy"]

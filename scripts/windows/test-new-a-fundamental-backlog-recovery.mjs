@@ -85,6 +85,38 @@ test('retained claim uses full research validation then exact finish without rep
   assert(!fs.existsSync(path.join(f.runtime, 'daily.lock')));
 });
 
+test('retained finish uses only the exact final pass and preserves failed repair output', async t => {
+  for (const mode of ['repaired', 'missing', 'empty', 'wrong-alert']) {
+    const f = fixture(t), runResearch = f.options.runResearch;
+    let prior, final;
+    f.options.runResearch = async options => {
+      const sha = await runResearch(options);
+      prior = path.join(options.runDir, 'fundamental-validation/legacy-0-full.stdout');
+      final = path.join(options.runDir, 'fundamental-validation/legacy-1-full.stdout');
+      const receipt = read(prior);
+      if (mode === 'repaired') fs.writeFileSync(prior, '');
+      if (mode === 'wrong-alert') receipt.results[0].alertId = 'different';
+      if (mode === 'empty') fs.writeFileSync(final, '');
+      else if (mode !== 'missing') write(final, receipt);
+      write(path.join(path.dirname(options.claimPath), 'validation-targets.json'),
+        {claimId:f.claim.claimId, pass:1, repairTargets:[]});
+      return sha;
+    };
+    if (mode === 'repaired') {
+      const result = await recoverRetainedFundamentals(f.options);
+      assert.equal(result.ok, true);
+      assert.equal(f.state.finishCalls, 1);
+      assert.equal(fs.statSync(prior).size, 0);
+      assert.equal(read(path.join(f.state.work, 'research-result.json')).full_validation_stdout_sha256,
+        hash(fs.readFileSync(final)));
+    } else {
+      await assert.rejects(recoverRetainedFundamentals(f.options));
+      assert.equal(f.state.finishCalls, 0);
+      assert.equal(read(prior).ok, true);
+    }
+  }
+});
+
 test('existing daily/research/arbitration owners prevent a second recovery and are preserved', async t => {
   for (const name of ['daily.lock', 'fundamental-recovery.lock', 'fundamental-correction.lock', 'task-entry.lock']) {
     const f = fixture(t), file = path.join(f.runtime, name); fs.writeFileSync(file, 'OTHER-UNKNOWN');

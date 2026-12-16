@@ -255,6 +255,37 @@ class RetainedBacklogTests(unittest.TestCase):
         self.assertFalse((self.runtime / "fundamental-recovery.lock").exists())
         self.assertTrue((self.runtime / "task-entry.lock").exists())
 
+    def test_finish_keeps_failed_empty_stdout_and_registers_exact_repaired_pass(self):
+        prepared = self.begin()
+        file = self.validated_reports(prepared)
+        directory = Path(prepared["work"]) / "fundamental-validation"
+        first = directory / "legacy-0-full.stdout"
+        final = directory / "legacy-1-full.stdout"
+        final.write_bytes(first.read_bytes())
+        first.write_bytes(b"")
+        atomic_write(file.parent / "validation-targets.json",
+                     {"claimId": self.claim["claimId"], "pass": 1, "repairTargets": []})
+        result = backlog.finish(self.repo, self.runtime, prepared["leaseSha256"], file_sha(file))
+        self.assertEqual(result["status"], "VERIFIED_NOT_PUBLISHED")
+        self.assertEqual(first.read_bytes(), b"")
+        self.assertEqual(result["posted"], 0)
+
+    def test_finish_rejects_missing_empty_or_changed_final_even_with_prior_success(self):
+        prepared = self.begin()
+        file = self.validated_reports(prepared)
+        directory = Path(prepared["work"]) / "fundamental-validation"
+        prior = directory / "legacy-0-full.stdout"
+        final = directory / "legacy-1-full.stdout"
+        atomic_write(file.parent / "validation-targets.json",
+                     {"claimId": self.claim["claimId"], "pass": 1, "repairTargets": []})
+        for raw in (None, b"", prior.read_bytes() + b" "):
+            with self.subTest(raw=raw):
+                if raw is not None:
+                    final.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    backlog.finish(self.repo, self.runtime, prepared["leaseSha256"], file_sha(file))
+                self.assertFalse((self.root / "fundamentals/verified" / (self.f.day + ".json")).exists())
+
     def test_finish_requires_full_pass_and_never_registers_pending_text(self):
         prepared = self.begin(); file = self.validated_reports(prepared)
         result_file = Path(prepared["work"]) / "research-result.json"

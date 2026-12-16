@@ -68,6 +68,7 @@ PREMIUM_FORMAT_REVIEW_SCHEMA = "NEW_A_MEMBER_PREMIUM_FORMAT_SUCCESSOR_SOURCE_REV
 DISCLOSURE_REPAIR_REVIEW_SCHEMA = "NEW_A_MEMBER_DISCLOSURE_REPAIR_SUCCESSOR_SOURCE_REVIEW_V1"
 CHRISTMAS_BETA_REVIEW_SCHEMA = "NEW_A_MEMBER_CHRISTMAS_BETA_SUCCESSOR_SOURCE_REVIEW_V1"
 CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA = "NEW_A_MEMBER_CHRISTMAS_BETA_EXTENSION_SUCCESSOR_SOURCE_REVIEW_V1"
+FUJICCO_EVIDENCE_REVIEW_SCHEMA = "NEW_A_MEMBER_FUJICCO_EVIDENCE_SUCCESSOR_SOURCE_REVIEW_V1"
 CHILD_LOG_REVIEW_SCHEMA = "NEW_A_MEMBER_CHILD_LOG_SUCCESSOR_SOURCE_REVIEW_V1"
 PURCHASE_REVIEW_SCHEMA = "NEW_A_MEMBER_PURCHASE_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -96,6 +97,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     DISCLOSURE_REPAIR_REVIEW_SCHEMA,
     CHRISTMAS_BETA_REVIEW_SCHEMA,
     CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA,
+    FUJICCO_EVIDENCE_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -1142,8 +1144,35 @@ _CHRISTMAS_BETA_EXTENSION_PRODUCT_PATHS = frozenset({
 _CHRISTMAS_BETA_EXTENSION_PRODUCT_SHA256 = "4b06bb528bbd24e9d806543f1361054aaffe8b634c5d5d9a72b011b840936041"
 
 
+_FUJICCO_EVIDENCE_BASELINE = "0f60fb2dd89372b020e7526af48ff8cdb20f6b33"
+_FUJICCO_EVIDENCE_PRODUCT_PATHS = frozenset({
+    "scripts/windows/cloud-premium-references/AGENTS.md",
+    "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+    "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+    "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+    "scripts/windows/new-a-fundamental-backlog-recovery.mjs",
+    "scripts/windows/new-a-fundamental-stage.mjs",
+    "scripts/windows/test-new-a-fundamental-backlog-recovery.mjs",
+    "scripts/windows/test-new-a-fundamental-stage.mjs",
+    "tests/test_new_a_fundamental_backlog.py",
+    "tests/test_new_a_fundamental_publication_origin.py",
+    "weak_early_beta/new_a/fundamental_backlog.py",
+})
+_FUJICCO_EVIDENCE_PRODUCT_SHA256 = "2ec0c6f78487258ad6250d228ce78011700326762aa5a45587c4e5765738525c"
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _CHRISTMAS_BETA_EXTENSION_BASELINE:
+    if baseline == _FUJICCO_EVIDENCE_BASELINE:
+        if (not _FUJICCO_EVIDENCE_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _FUJICCO_EVIDENCE_PRODUCT_SHA256 or "")):
+            raise ValueError("Fujicco evidence reviewed product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _FUJICCO_EVIDENCE_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Fujicco evidence successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _FUJICCO_EVIDENCE_PRODUCT_PATHS) != _FUJICCO_EVIDENCE_PRODUCT_SHA256:
+            raise ValueError("Fujicco evidence successor differs from the reviewed bytes")
+        schema = FUJICCO_EVIDENCE_REVIEW_SCHEMA
+    elif baseline == _CHRISTMAS_BETA_EXTENSION_BASELINE:
         if (not _CHRISTMAS_BETA_EXTENSION_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _CHRISTMAS_BETA_EXTENSION_PRODUCT_SHA256 or "")):
             raise ValueError("Christmas beta extension reviewed product bytes are not pinned")
@@ -1659,6 +1688,7 @@ def review_member_release_source(repo, baseline, candidate):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
         if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
+                         _FUJICCO_EVIDENCE_BASELINE,
                          _CHILD_LOG_BASELINE, _PURCHASE_BASELINE, _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
                          _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE, _HISTORY_DISPLAY_BASELINE, _STATIC_STOCK_LAYOUT_BASELINE, _COMPACT_WATCH_CARDS_BASELINE, _LABEL_CONTRAST_BASELINE, _VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE, _HOLDING_CARDS_BASELINE, _LOADING_PERFORMANCE_BASELINE, _ISSUER_DATE_AND_CACHE_NAMES_BASELINE}

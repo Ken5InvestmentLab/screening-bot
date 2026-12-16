@@ -1,7 +1,7 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `b60f0ba12ef11b34ac19ffd62e51944dccb5a77f`. Worker SHA-256:
+Premium worker from `c23afafa9182eab5d6db3647ab5f1230c29ffc27`. Worker SHA-256:
 `56fca33ed7820263a74a4de6fbb6743c474649bb805e499dd4bd686dde8ca23a`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
@@ -146,7 +146,7 @@ reviewed metadata and original cutoff. Acceptance is specific to the
 freshly verified document. The fallback cannot authorize an index page.
 
 Compare this selected research branch against the reviewed live Premium
-baseline in COPY_MANIFEST.json. The selected inventory preserves all 89 entries of the committed
+baseline in COPY_MANIFEST.json. The selected inventory preserves all 89 entries of the previously selected
 Premium inventory, including the corrected annual filing title. It also
 contains 14 separately reviewed public originals. The baseline and the
 additional rows are pinned separately. Check both the live validation
@@ -156,3 +156,18 @@ older date-only label. Both retry a transient connection error or 5xx GET
 once, retain all disclosure links and bound exchange listing lookups.
 Keep the Cloud-specific issuer resolver, no-send boundary and HTML format.
 Premium resume, posting and scheduling instructions stay with Premium.
+
+## Static issuer archive review
+
+For 2908 the annual archive lists each company notice under both All
+and Company. Both rows must agree with the dated article. The dated IR
+PDF rows have a linked profile with the formal name in a two-cell row.
+The shared resolver checks those structures and the refreshed original
+hashes before allowing date-only labels for days before the cutoff.
+It does not change the report audit status or the WordPress contract.
+
+The selected inventory keeps the pinned 89-row baseline and its 14
+reviewed additions. The separate Premium branch now contains two extra
+rows (4664 and 7908). The working copy has 117 rows, including a malformed
+63-character digest for 646A. These differences were observed only.
+No new inventory row or changed working copy was adopted.

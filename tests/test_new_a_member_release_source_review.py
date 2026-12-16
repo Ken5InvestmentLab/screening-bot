@@ -2603,6 +2603,31 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.assertEqual(review._DISCLOSURE_REPAIR_ADDITIONS, additions)
         self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_PATHS, product_paths)
         self.assertEqual(review._DISCLOSURE_REPAIR_PRODUCT_SHA256, "1de21e228f94514f1ed3875ac980bc71c60cb57b8da8cb080e7ec0027ef24c0a")
+        self._check_disclosure_source("_DISCLOSURE_REPAIR", review.DISCLOSURE_REPAIR_REVIEW_SCHEMA,
+                                      product_paths, "scripts/windows/test-issuer-date-evidence.mjs", additions)
+
+    def test_fujicco_evidence_requires_exact_predecessor_scope_bytes_and_authorization(self):
+        product_paths = frozenset({
+            "scripts/windows/cloud-premium-references/AGENTS.md",
+            "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+            "scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md",
+            "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+            "scripts/windows/new-a-fundamental-backlog-recovery.mjs",
+            "scripts/windows/new-a-fundamental-stage.mjs",
+            "scripts/windows/test-new-a-fundamental-backlog-recovery.mjs",
+            "scripts/windows/test-new-a-fundamental-stage.mjs",
+            "tests/test_new_a_fundamental_backlog.py",
+            "tests/test_new_a_fundamental_publication_origin.py",
+            "weak_early_beta/new_a/fundamental_backlog.py",
+        })
+        self.assertEqual(review.FUJICCO_EVIDENCE_REVIEW_SCHEMA, "NEW_A_MEMBER_FUJICCO_EVIDENCE_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._FUJICCO_EVIDENCE_BASELINE, "0f60fb2dd89372b020e7526af48ff8cdb20f6b33")
+        self.assertEqual(review._FUJICCO_EVIDENCE_PRODUCT_PATHS, product_paths)
+        self.assertEqual(review._FUJICCO_EVIDENCE_PRODUCT_SHA256, "2ec0c6f78487258ad6250d228ce78011700326762aa5a45587c4e5765738525c")
+        self._check_disclosure_source("_FUJICCO_EVIDENCE", review.FUJICCO_EVIDENCE_REVIEW_SCHEMA,
+                                      product_paths, "scripts/windows/test-new-a-fundamental-stage.mjs")
+
+    def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset()):
         config = copy.deepcopy(self.config)
         config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"
         self.write(review.CONFIG, json.dumps(config).encode())
@@ -2610,7 +2635,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.write(other, b"unchanged runner")
         for name in sorted((product_paths - additions) | review._SUCCESSOR_REVIEW_PATHS):
             self.write(name, b"prior " + name.encode())
-        baseline = self.commit("Accepted Premium formatting predecessor")
+        baseline = self.commit("Accepted disclosure predecessor")
         for name in sorted(product_paths):
             self.write(name, b"reviewed product " + name.encode())
         product_only = self.commit("Disclosure repair without review metadata")
@@ -2618,11 +2643,11 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.write(name, b"reviewed " + name.encode())
         candidate = self.commit("Disclosure repair and four review files")
         product_sha = review._product_digest(self.repo, product_only, product_paths)
-        with (patch.object(review, "_DISCLOSURE_REPAIR_BASELINE", baseline),
-              patch.object(review, "_DISCLOSURE_REPAIR_PRODUCT_SHA256", product_sha)):
-            for attribute, unpinned in (("_DISCLOSURE_REPAIR_PRODUCT_SHA256", None),
-                                        ("_DISCLOSURE_REPAIR_PRODUCT_SHA256", "not-a-hash"),
-                                        ("_DISCLOSURE_REPAIR_PRODUCT_PATHS", frozenset())):
+        with (patch.object(review, prefix + "_BASELINE", baseline),
+              patch.object(review, prefix + "_PRODUCT_SHA256", product_sha)):
+            for attribute, unpinned in ((prefix + "_PRODUCT_SHA256", None),
+                                        (prefix + "_PRODUCT_SHA256", "not-a-hash"),
+                                        (prefix + "_PRODUCT_PATHS", frozenset())):
                 with (self.subTest(unpinned=attribute), patch.object(review, attribute, unpinned),
                       patch.object(review, "_successor_paths", side_effect=AssertionError("unpinned scope reached Git"))):
                     with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
@@ -2630,7 +2655,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
                 review.review_member_release_source(self.repo, baseline, product_only)
             result = review.review_member_release_source(self.repo, baseline, candidate)
-            self.assertEqual(result["schema"], review.DISCLOSURE_REPAIR_REVIEW_SCHEMA)
+            self.assertEqual(result["schema"], schema)
             self.assertEqual(result["accepted_owner_source"], baseline)
             self.assertEqual(result["candidate_source"], candidate)
             self.assertEqual(result["member_audience"], "tiered")
@@ -2644,7 +2669,6 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     self.write(name, b"unreviewed change")
                     with self.assertRaisesRegex(ValueError, "reviewed bytes"):
                         review._member_successor(self.repo, baseline, self.commit("Altered product"))
-            issuer_test = "scripts/windows/test-issuer-date-evidence.mjs"
             for name, data, error in (
                 (issuer_test, b"prior " + issuer_test.encode(), "exact reviewed source scope"),
                 (other, b"unreviewed runner", "exact reviewed source scope"),

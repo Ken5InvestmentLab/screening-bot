@@ -57,3 +57,9 @@ When an additional public original is independently reverified, keep
 the committed baseline intact and pin the new rows separately. Exclude
 replaced documents, ambiguous dates and known release clocks from
 the untimed supplement.
+
+For Fujicco (2908), the official static article and dated IR PDFs use
+the dedicated issuer adapter. Require the prior-day archive row, exact
+link, title, issuer and original content hash at validation time. Check
+the dated article itself or the linked company profile for the PDF.
+Do not infer a publication clock. Keep WordPress checks for WordPress.

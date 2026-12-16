@@ -420,6 +420,16 @@ class DispatchTests(unittest.TestCase):
                 'check(_primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config) == lease["primary"],\n'
                 '      "current owner/member primary changed")')
 
+        # Reconstruct the original final-name check only if it was moved before reading the file.
+        logs, = (node for node in functions['finish'].body if isinstance(node, ast.For)
+                 and ast.dump(node.iter) == ast.dump(expression('legacy_logs')))
+        guard, reader, accepted = logs.body
+        expected = expression('file.name != f\'legacy-{targets["pass"]}-full.stdout\'')
+        self.assertEqual(ast.dump(guard.test), ast.dump(expected))
+        self.assertEqual(ast.dump(guard), ast.dump(ast.If(test=expected, body=[ast.Continue()], orelse=[])))
+        logs.body = [reader, accepted]
+        accepted.test.values.insert(0, expression('file.name == f\'legacy-{targets["pass"]}-full.stdout\''))
+
         self.assertEqual(fingerprint(candidate), 'c5916263f67dc9783eea8752caa0346d18a9e3c50e3fbb48138a71232e56afd2')
 
 if __name__=='__main__':unittest.main(verbosity=2)

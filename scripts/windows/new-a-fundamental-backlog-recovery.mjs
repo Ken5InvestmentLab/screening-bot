@@ -132,23 +132,24 @@ export async function recoverUnderArbitration({repo, claimPath, origin=null, ori
     verifyOwner();
     check(/^[a-f0-9]{64}$/.test(reportHash || '') && hash(fs.readFileSync(prepared.reportPath)) === reportHash,
       'Full research did not retain its exact final report bytes');
-    const logs = fs.readdirSync(path.join(work, 'fundamental-validation')).filter(name => /^legacy-\d+-full\.stdout$/.test(name));
     const targets = read(path.join(claimDir, 'validation-targets.json'));
     check(targets.claimId === originalClaim.claimId && Number.isSafeInteger(targets.pass) && targets.pass >= 0
       && Array.isArray(targets.repairTargets) && targets.repairTargets.length === 0,
       'The final full research batch still has repair targets');
-    const full = logs.map(name => path.join(work, 'fundamental-validation', name)).filter(file => {
-      const value = read(file);
-      return path.basename(file) === `legacy-${targets.pass}-full.stdout`
-        && value.ok === true && value.posted === 0 && Array.isArray(value.results)
-        && value.results.length === originalClaim.claimedCount
-        && originalClaim.alerts.every(alert => value.results.some(row => row.alertId === alert.alertId && row.dryRun === true && !row.skipped));
-    });
-    check(full.length > 0, 'The full shared HTML-only dry-run did not pass the retained claim');
+    // Failed passes can leave stderr only. Preserve them and pin exactly the final validated bytes.
+    const full = path.join(work, 'fundamental-validation', `legacy-${targets.pass}-full.stdout`);
+    check(fs.realpathSync(full) === full && fs.lstatSync(full).isFile(), 'Final full validation log escaped its owner');
+    const raw = fs.readFileSync(full);
+    const value = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
+    check(value.ok === true && value.posted === 0 && Array.isArray(value.results)
+      && value.results.length === originalClaim.claimedCount
+      && originalClaim.alerts.every(alert => value.results.some(row =>
+        row.alertId === alert.alertId && row.dryRun === true && !row.skipped)),
+      'The full shared HTML-only dry-run did not pass the retained claim');
     const researchResult = {schema:'NEW_A_BACKLOG_FULL_RESEARCH_RESULT_V1', ok:true,
       claim_sha256:lease.claim_sha256, reports_sha256:reportHash, lease_sha256:leaseHash,
       stage_sha256:hash(fs.readFileSync(path.join(repo, 'scripts/windows/new-a-fundamental-stage.mjs'))),
-      full_validation_stdout_sha256:hash(fs.readFileSync(full.at(-1))), posted:0};
+      full_validation_stdout_sha256:hash(raw), posted:0};
     fs.writeFileSync(path.join(work, 'research-result.json'), JSON.stringify(researchResult) + '\n', {flag:'wx'});
     finishAttempted = true;
     const finished = JSON.parse((await guardedStep(config.pythonPath, [...baseArgs, 'finish', '--runtime', runtime,

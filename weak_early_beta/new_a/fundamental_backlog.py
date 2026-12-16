@@ -649,9 +649,11 @@ def finish(repo, runtime, lease_sha256, reports_sha256):
           "the final full batch still has repair targets")
     matching = []
     for file in legacy_logs:
+        # Earlier unsuccessful passes may have only stderr. Never parse or reuse their stdout.
+        if file.name != f'legacy-{targets["pass"]}-full.stdout':
+            continue
         value = owned(file)
-        if (file.name == f'legacy-{targets["pass"]}-full.stdout'
-            and value.get("ok") is True and value.get("posted") == 0
+        if (value.get("ok") is True and value.get("posted") == 0
             and isinstance(value.get("results"), list)
             and len(value["results"]) == ctx["claim"]["claimedCount"]
             and {r.get("alertId") for r in value["results"]} == {a["alertId"] for a in ctx["claim"]["alerts"]}

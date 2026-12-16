@@ -52,7 +52,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, 'b60f0ba12ef11b34ac19ffd62e51944dccb5a77f');
+  assert.equal(manifest.source_commit, 'c23afafa9182eab5d6db3647ab5f1230c29ffc27');
   const peer = manifest.reviewed_premium;
   assert.match(peer.commit, /^[a-f0-9]{40}$/);
   assert.equal(peer.branch, 'experiment/fundamental-scoring-test');
@@ -65,9 +65,13 @@ test('selected Premium copy manifest matches every executed reference without co
   // the entire committed baseline and verify both inventories separately.
   const digestRows = items => createHash('sha256')
     .update(JSON.stringify(items, null, 2) + '\n').digest('hex');
-  assert.equal(peer.inventory_rows, 89);
-  assert.equal(digestRows(rows.slice(0, peer.inventory_rows)), peer.files[index]);
-  const extra = rows.slice(peer.inventory_rows);
+  assert.equal(peer.inventory_rows, 91);
+  const baseline = peer.selected_baseline;
+  assert.equal(baseline.rows, 89);
+  assert.equal(baseline.commit, '0b91d07a183459ea48070f3feb8fb3367b9763ea');
+  assert.equal(baseline.inventory_sha256, '67cb0c980ab1f69347044b50c9778b21832f364f3e7939475127bbcbe375dbca');
+  assert.equal(digestRows(rows.slice(0, baseline.rows)), baseline.inventory_sha256);
+  const extra = rows.slice(baseline.rows);
   assert.equal(extra.length, manifest.reviewed_supplement.independent_rows);
   assert.equal(digestRows(extra), manifest.reviewed_supplement.sha256);
   assert(extra.length > 0);
@@ -86,6 +90,11 @@ test('selected Premium copy manifest matches every executed reference without co
     const git = (...args) => execFileSync('git', ['--no-optional-locks', '--no-lazy-fetch', ...args], {
       cwd: process.env.CLOUD_PREMIUM_REVIEW_REPO, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
     const head = git('rev-parse', '--verify', 'refs/heads/' + peer.branch).toString().trim();
+    assert.equal(head, peer.commit);
+    const committed = JSON.parse(git('show', head + ':premium_worker/' + index));
+    assert.equal(committed.length, peer.inventory_rows);
+    assert.deepEqual(committed.slice(0, baseline.rows), rows.slice(0, baseline.rows));
+    assert.deepEqual(committed.slice(baseline.rows).map(row => row.symbolCode).sort(), ['4664', '7908']);
     for (const name of ['worker.mjs', index, 'AUTOMATION_PROMPT.md']) {
       const digest = createHash('sha256').update(git('show', head + ':premium_worker/' + name)).digest('hex');
       assert.equal(digest, peer.files[name], 'Review changed Premium source before release: ' + name);

@@ -11,8 +11,8 @@ import {
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': 'e0fee2f0614542e8a6684b356b4b98620fcc306fb7b91d32747b287411356bfe',
-  'verified-untimed-disclosures.json': '57584b29ce3762e8c1f697989e32c40b09f78d21b76c8c50e507062d691b0476',
+  'COPY_MANIFEST.json': '1f8ff75298d268a33ee3e39ea17363869fe8da117588bd2482759d9d2f0feb56',
+  'verified-untimed-disclosures.json': '0be9a0a6195fc8febaa0ce021fb8aeff701a357c64d8fb575c08f2201662348e',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
@@ -311,7 +311,7 @@ export async function filingRepairLeads(targets, reports, fetchImpl = globalThis
 }
 
 export async function runPremiumResearch({ claim, claimPath, reportPath, config, repo, runDir, env, runStep,
-  invokeAnalysis, checkDirectUrls, browserSourceReadback = null, issuerDateEvidence = null }) {
+  invokeAnalysis, checkDirectUrls, browserSourceReadback = null, issuerDateEvidence = null, retainedOnlySha256 = null }) {
   if (!config.fundamentalConfigPath) throw new Error('Configured Cloud fundamental runtime is required');
   const fundamentalConfigPath = fs.realpathSync(path.resolve(config.fundamentalConfigPath));
   if (!fundamentalConfigPath.startsWith(fs.realpathSync(repo) + path.sep)) {
@@ -339,28 +339,31 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const reviewedUntimed = readJson(references.find(file => file.endsWith('verified-untimed-disclosures.json')));
   const normalizeLabel = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   const childEnv = safeChildEnvironment(fundamentalConfig);
-  const invocation = codexInvocation(fundamentalConfig, [
-    '--search', '-a', 'never', 'exec',
-    '--cd', claimDir, '--skip-git-repo-check',
-    '-m', FUNDAMENTAL_MODEL, '-c', `model_reasoning_effort="${FUNDAMENTAL_REASONING_EFFORT}"`,
-    '-c', 'forced_login_method="chatgpt"', '--json', '-',
-  ]);
-  // Keep the installed user's normal permission policy, including Windows
-  // sandbox initialization. Never silently substitute a different runtime.
-  // Confirm actual file I/O before passing any claim or research instructions.
-  const probeInput = path.join(claimDir, 'runtime-probe-input-' + attempt + '.txt');
-  const probeOutput = path.join(claimDir, 'runtime-probe-output-' + attempt + '.json');
-  const probeValue = randomUUID();
-  fs.writeFileSync(probeInput, probeValue, { flag: 'wx', mode: 0o600 });
-  const probeExit = await invokeAnalysis(invocation.exe, invocation.args, {
-    cwd: claimDir, env: childEnv,
-    input: `実行環境の読み書き確認だけを行います。分析・Web検索・外部送信はしません。${probeInput} を読み、その全文を値とする {"probe":"読んだ文字列"} を ${probeOutput} に保存してください。他のファイルは読み書きしないでください。`,
-    log: path.join(runDir, 'new-a-fundamental-runtime-probe'), timeoutMs: 120_000,
-  });
-  assertClaim();
-  if (probeExit !== 0 || !fs.existsSync(probeOutput)
-      || readModelFile(probeOutput, env).probe !== probeValue) {
-    throw new Error('Configured Premium runtime cannot read/write its workspace; retain the claim without research');
+  let invocation = null;
+  if (retainedOnlySha256 === null) {
+    invocation = codexInvocation(fundamentalConfig, [
+      '--search', '-a', 'never', 'exec',
+      '--cd', claimDir, '--skip-git-repo-check',
+      '-m', FUNDAMENTAL_MODEL, '-c', `model_reasoning_effort="${FUNDAMENTAL_REASONING_EFFORT}"`,
+      '-c', 'forced_login_method="chatgpt"', '--json', '-',
+    ]);
+    // Keep the installed user's normal permission policy, including Windows
+    // sandbox initialization. Never silently substitute a different runtime.
+    // Confirm actual file I/O before passing any claim or research instructions.
+    const probeInput = path.join(claimDir, 'runtime-probe-input-' + attempt + '.txt');
+    const probeOutput = path.join(claimDir, 'runtime-probe-output-' + attempt + '.json');
+    const probeValue = randomUUID();
+    fs.writeFileSync(probeInput, probeValue, { flag: 'wx', mode: 0o600 });
+    const probeExit = await invokeAnalysis(invocation.exe, invocation.args, {
+      cwd: claimDir, env: childEnv,
+      input: `実行環境の読み書き確認だけを行います。分析・Web検索・外部送信はしません。${probeInput} を読み、その全文を値とする {"probe":"読んだ文字列"} を ${probeOutput} に保存してください。他のファイルは読み書きしないでください。`,
+      log: path.join(runDir, 'new-a-fundamental-runtime-probe'), timeoutMs: 120_000,
+    });
+    assertClaim();
+    if (probeExit !== 0 || !fs.existsSync(probeOutput)
+        || readModelFile(probeOutput, env).probe !== probeValue) {
+      throw new Error('Configured Premium runtime cannot read/write its workspace; retain the claim without research');
+    }
   }
   const prompt = [
     profileInstructions[0][1],
@@ -389,6 +392,10 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const validationDir = path.join(runDir, 'fundamental-validation');
   fs.mkdirSync(validationDir, { recursive: true });
   const pendingFile = path.join(claimDir, 'pending-reports.json');
+  if (retainedOnlySha256 !== null && (!/^[a-f0-9]{64}$/.test(retainedOnlySha256) ||
+      !fs.existsSync(pendingFile) || sha256(readOwnedBytes(pendingFile)) !== retainedOnlySha256)) {
+    throw new Error("Retained-only validation requires the immutable reviewed input");
+  }
   const prior = fs.existsSync(pendingFile) ? pendingFile : reportPath;
   const reports = fs.existsSync(prior) ? indexedRows(readModelFile(prior, env), 'reports', claim.alerts, 'alertId') : new Map();
   const draftContract = [
@@ -418,6 +425,9 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     saveBatch(claim, reports, pendingFile);
   };
   const missing = claim.alerts.filter(alert => !reports.has(alert.alertId));
+  if (missing.length && retainedOnlySha256 !== null) {
+    throw new Error('Reviewed retained input must cover every owned alert');
+  }
   if (missing.length) await draft('initial-drafts', missing);
 
   const validHtmlReports = new Set();
@@ -569,6 +579,12 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     return failures;
   };
   let failures = await validateBatch(0);
+  if (retainedOnlySha256 !== null && failures.length) {
+    const error = new Error("Retained-only full validation rejected the reviewed input; no model was invoked");
+    error.code = "CLOUD_RETAINED_ONLY_VALIDATION_HELD";
+    error.repairTargets = failures;
+    throw error;
+  }
   const observe = trackRepairProgress(claim);
   observe(0, failures, reports);
   // Follow the shared Premium guide until the full batch passes. A retry count

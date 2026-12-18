@@ -14,7 +14,8 @@ const hash = raw => createHash('sha256').update(raw).digest('hex');
 const check = (ok, why) => { if (!ok) throw Error(why); };
 
 export async function recoverUnpublishedDay({repo, entryInvocation=null, runStep,
-  recover= recoverUnderArbitration, loadEnvironment=loadFundamentalEnvironment}) {
+  recover= recoverUnderArbitration, loadEnvironment=loadFundamentalEnvironment,
+  researchInput=null, researchInputSha256=null}) {
   repo = fs.realpathSync(repo);
   const config = read(path.join(repo, '.cache/weak_early_beta/daily-runner.config.json'));
   const runtime = fs.realpathSync(config.runtimeDir), root = path.join(repo, '.cache/weak_early_beta/new-a-private');
@@ -56,7 +57,10 @@ export async function recoverUnpublishedDay({repo, entryInvocation=null, runStep
     let admission;
     const positive = path.join(root, 'fundamentals/verified', daily.date + '.json');
     if (!fs.existsSync(positive)) {
-      const researched = await recover({repo, claimPath, origin, originSha256, runStep:step, loadEnvironment}, arbitration);
+      const researched = await recover({repo, claimPath, origin, originSha256, runStep:step, loadEnvironment,
+        ...(researchInput === null && researchInputSha256 === null ? {} : {
+          researchInput, researchInputSha256, verifyRetainedOnly:true,
+        })}, arbitration);
       check(researched.ok === true && researched.productionPublished === false && researched.notificationsSent === 0
         && researched.unpublishedAdmission, 'Retained research did not confirm unpublished admission');
       admission = researched.unpublishedAdmission;
@@ -100,8 +104,10 @@ export async function recoverUnpublishedDay({repo, entryInvocation=null, runStep
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const {values} = parseArgs({options:{'entry-invocation':{type:'string'}}});
-  recoverUnpublishedDay({repo:path.resolve(import.meta.dirname,'../..'),entryInvocation:values['entry-invocation'] ?? null})
+  const {values} = parseArgs({options:{'entry-invocation':{type:'string'},
+    'research-input':{type:'string'}, 'research-input-sha256':{type:'string'}}});
+  recoverUnpublishedDay({repo:path.resolve(import.meta.dirname,'../..'),entryInvocation:values['entry-invocation'] ?? null,
+    researchInput:values['research-input'] ?? null, researchInputSha256:values['research-input-sha256'] ?? null})
     .then(value => console.log(JSON.stringify(value)))
     .catch(error => {console.error(error.message);process.exitCode=1;});
 }

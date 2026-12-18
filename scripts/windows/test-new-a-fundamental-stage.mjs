@@ -840,3 +840,51 @@ test('proxy and other stale-document titles never enter the integrated-report HO
     });
   }
 });
+
+test('exact retained-only input runs every validation without any model, never imports rejected or changed bytes', async t => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'new-a-retained-only-')));
+  t.after(() => fs.rmSync(repo, { recursive:true, force:true }));
+  const claimPath = path.join(repo, 'claim.json'), reportPath = path.join(repo, 'reports.json');
+  const pending = path.join(repo, 'pending-reports.json'), cfg = path.join(repo, 'fundamental.json');
+  const alert = {alertId:'exact-alert', symbolCode:'2371', symbolName:'issuer', signalDate:'2026-12-18', analysisCutoff:'2026-12-18T08:51:11Z'};
+  const claim = {claimId:'a'.repeat(64), alerts:[alert], claimedCount:1};
+  const report = {...alert, fields:[], auditStatus:'pass'};
+  const bytes = JSON.stringify({claimId:claim.claimId,reports:[report]});
+  fs.writeFileSync(claimPath, JSON.stringify(claim));
+  fs.writeFileSync(pending, bytes);
+  fs.writeFileSync(cfg, JSON.stringify({repoPath:repo, nodePath:process.execPath, codexHome:repo}));
+  const pin = createHash('sha256').update(bytes).digest('hex');
+  let checks = [], reject = false;
+  const runDir = path.join(repo,'owned');
+  const args = {repo, claim, claimPath, reportPath, runDir, env:{},
+    config:{fundamentalConfigPath:cfg, nodePath:process.execPath, pythonPath:'synthetic-python'},
+    retainedOnlySha256:pin,
+    async invokeAnalysis() { assert.fail('retained-only must not invoke a model'); },
+    async runStep(_exe, cmd, {log}) {
+      if (cmd.includes('-c')) { checks.push('python'); return {stdout:'{}'}; }
+      if (cmd.includes('--save-only')) {
+        checks.push('html');
+        return {stdout:JSON.stringify({ok:true,dryRun:true,alertId:alert.alertId,analysisCutoff:alert.analysisCutoff})};
+      }
+      assert(cmd.includes('--dry-run') && cmd.includes('--html-only')); checks.push('full');
+      if (reject) {
+        fs.writeFileSync(log + '.stderr', JSON.stringify({ok:false,repairTargets:[{alertId:alert.alertId,issues:[{rule:'directUrls',message:'changed original'}]}]}));
+        throw Error('synthetic expected rejection');
+      }
+      return {stdout:JSON.stringify({ok:true,posted:0,htmlOnly:true,localOnly:false,results:[{alertId:alert.alertId,dryRun:true,payload:formattedPayload({})}]})};
+    }
+  };
+  assert.match(await runPremiumResearch(args), /^[0-9a-f]{64}$/);
+  assert.deepEqual(checks, ['python','html','full']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(reportPath)).reports, [report]);
+  fs.writeFileSync(pending, bytes);
+  reject = true; checks = [];
+  const rejectedPath=path.join(repo,'must-not-save.json');
+  await assert.rejects(runPremiumResearch({...args, reportPath:rejectedPath}), {code:'CLOUD_RETAINED_ONLY_VALIDATION_HELD'});
+  assert.deepEqual(checks, ['python','html','full']);
+  assert.equal(fs.existsSync(rejectedPath),false);
+  fs.writeFileSync(pending, bytes+' ');
+  checks = [];
+  await assert.rejects(runPremiumResearch(args), /immutable reviewed input/);
+  assert.deepEqual(checks, []);
+});

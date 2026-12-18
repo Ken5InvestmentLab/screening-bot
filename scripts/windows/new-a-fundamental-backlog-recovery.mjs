@@ -50,7 +50,7 @@ export function seedRetainedResearch({input, sha256, claim, destination}) {
 export async function recoverUnderArbitration({repo, claimPath, origin=null, originSha256=null,
   issuerDateEvidence=null, browserSourceReadback=null, runStep, runResearch=runPremiumResearch,
   invokeAnalysis=command, loadEnvironment=loadFundamentalEnvironment, researchInput=null,
-  researchInputSha256=null}, arbitration) {
+  researchInputSha256=null, verifyRetainedOnly=false}, arbitration) {
   repo = fs.realpathSync(repo);
   const config = read(path.join(repo, '.cache/weak_early_beta/daily-runner.config.json'));
   check(fs.realpathSync(config.repoPath) === repo && typeof claimPath === 'string' && path.isAbsolute(claimPath),
@@ -58,6 +58,8 @@ export async function recoverUnderArbitration({repo, claimPath, origin=null, ori
   claimPath = fs.realpathSync(claimPath);
   const runtime = fs.realpathSync(config.runtimeDir);
   check(runtime.startsWith(repo + path.sep), 'Recovery runtime escaped its selected checkout');
+  check(!verifyRetainedOnly || (researchInput !== null && researchInputSha256 !== null),
+    "Verify-retained-only requires an explicit reviewed research seed and SHA256");
   const originalClaimRaw = fs.readFileSync(claimPath), originalClaim = JSON.parse(originalClaimRaw);
   const fundamentalConfig = read(config.fundamentalConfigPath), env = loadEnvironment(fundamentalConfig);
   const step = runStep ?? (async (exe, args, options) => {
@@ -128,7 +130,8 @@ export async function recoverUnderArbitration({repo, claimPath, origin=null, ori
     const guardedAnalysis = async (...values) => { verifyOwner(); return invokeAnalysis(...values); };
     const reportHash = await runResearch({claim:originalClaim, claimPath:prepared.claimPath,
       reportPath:prepared.reportPath, config:transient, repo, runDir:work, env,
-      runStep:guardedStep, invokeAnalysis:guardedAnalysis, issuerDateEvidence, browserSourceReadback});
+      runStep:guardedStep, invokeAnalysis:guardedAnalysis, issuerDateEvidence, browserSourceReadback,
+      retainedOnlySha256:verifyRetainedOnly ? researchInputSha256 : null});
     verifyOwner();
     check(/^[a-f0-9]{64}$/.test(reportHash || '') && hash(fs.readFileSync(prepared.reportPath)) === reportHash,
       'Full research did not retain its exact final report bytes');
@@ -195,11 +198,12 @@ export async function recoverRetainedFundamentals(options) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const {values} = parseArgs({options:{claim:{type:'string'}, origin:{type:'string'}, 'origin-sha256':{type:'string'},
     'issuer-date-evidence':{type:'string'}, 'issuer-date-evidence-sha256':{type:'string'},
-    'research-input':{type:'string'}, 'research-input-sha256':{type:'string'},
+    'research-input':{type:'string'}, 'research-input-sha256':{type:'string'}, 'verify-retained-only':{type:'boolean'},
     'browser-source-readback':{type:'string'}, 'browser-source-readback-sha256':{type:'string'}}});
   const options = {repo:path.resolve(import.meta.dirname, '../..'), claimPath:values.claim,
     origin:values.origin ?? null, originSha256:values['origin-sha256'] ?? null,
-    researchInput:values['research-input'] ?? null, researchInputSha256:values['research-input-sha256'] ?? null};
+    researchInput:values['research-input'] ?? null, researchInputSha256:values['research-input-sha256'] ?? null,
+    verifyRetainedOnly:values['verify-retained-only'] === true};
   for (const [flag, key] of [['issuer-date-evidence', 'issuerDateEvidence'], ['browser-source-readback', 'browserSourceReadback']]) {
     if (values[flag] !== undefined || values[flag + '-sha256'] !== undefined) {
       check(typeof values[flag] === 'string' && typeof values[flag + '-sha256'] === 'string', 'Both host evidence arguments are required');

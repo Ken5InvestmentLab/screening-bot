@@ -1141,5 +1141,16 @@
     "verificationNote": "ダイトウボウ（3202）の2026-11-04付資料。公式ニュースの掲載日と第207期（2027年3月期）半期報告書の直リンクを確認。公式資料一覧の表題とPDF 4頁の提出者、期別と提出日を照合。発行体または取引所の掲載情報と原本に公表時刻の記載なし。提出時刻は公表時刻に転用していない。",
     "contentSha256": "218825e40f4847246354c15c520ab74a83975dc3061f7597a1bff308b91a236a",
     "reviewedOn": "2026-12-15"
+  },
+  {
+    "symbolCode": "2371",
+    "label": "2026-12-10 当社サービスの開発・検証環境への不正アクセスによる情報漏えいに関するお詫びとお知らせ(時刻記載なし)",
+    "url": "https://corporate.kakaku.com/news/20261210",
+    "kind": "issuer-detail",
+    "publicationDateVerified": true,
+    "sourceUrl": "https://corporate.kakaku.com/news/20261210",
+    "verificationNote": "Official Kakaku issuer detail read in browser and independent source reader with visible publication date 2026-12-10. Direct canonical original returned HTTP 200 and matched reviewed bytes. Time of publication not asserted.",
+    "contentSha256": "ee476eec3d6b3dc52a4948fded1e3be22bcc447455fb0aa95f55f24d822311ec",
+    "reviewedOn": "2026-12-18"
   }
 ]

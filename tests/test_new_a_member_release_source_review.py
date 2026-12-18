@@ -2642,6 +2642,22 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_NEXT_SESSION_EXITS", review.NEXT_SESSION_EXITS_REVIEW_SCHEMA,
                                       product_paths, producer, additions)
 
+    def test_kakaku_official_html_requires_exact_reviewed_scope_and_bytes(self):
+        product_paths = frozenset({
+            'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
+            'scripts/windows/cloud-premium-references/verified-untimed-disclosures.json',
+            'scripts/windows/new-a-fundamental-backlog-recovery.mjs',
+            'scripts/windows/new-a-fundamental-stage.mjs',
+            'scripts/windows/new-a-unpublished-fundamental-recovery.mjs',
+            'scripts/windows/test-new-a-fundamental-stage.mjs',
+        })
+        self.assertEqual(review.KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA, "NEW_A_MEMBER_KAKAKU_OFFICIAL_HTML_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._KAKAKU_OFFICIAL_HTML_BASELINE, "9a497eae8330c553d9540974f2dfc82c03b2969c")
+        self.assertEqual(review._KAKAKU_OFFICIAL_HTML_PRODUCT_PATHS, product_paths)
+        self.assertEqual(review._KAKAKU_OFFICIAL_HTML_PRODUCT_SHA256, "3c1e44495161d66a09ee5e289d28ed157a9c688f1631082f6ee90805e1f68bc5")
+        self._check_disclosure_source("_KAKAKU_OFFICIAL_HTML", review.KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA,
+                                      product_paths, "scripts/windows/test-new-a-fundamental-stage.mjs")
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset()):
         config = copy.deepcopy(self.config)
         config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"

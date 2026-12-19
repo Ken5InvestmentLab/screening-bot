@@ -71,6 +71,7 @@ CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA = "NEW_A_MEMBER_CHRISTMAS_BETA_EXTENSION_
 FUJICCO_EVIDENCE_REVIEW_SCHEMA = "NEW_A_MEMBER_FUJICCO_EVIDENCE_SUCCESSOR_SOURCE_REVIEW_V1"
 NEXT_SESSION_EXITS_REVIEW_SCHEMA = "NEW_A_MEMBER_NEXT_SESSION_EXITS_SUCCESSOR_SOURCE_REVIEW_V1"
 KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA = "NEW_A_MEMBER_KAKAKU_OFFICIAL_HTML_SUCCESSOR_SOURCE_REVIEW_V1"
+LATE_NOTIFICATIONS_REVIEW_SCHEMA = "NEW_A_MEMBER_LATE_NOTIFICATIONS_SUCCESSOR_SOURCE_REVIEW_V1"
 CHILD_LOG_REVIEW_SCHEMA = "NEW_A_MEMBER_CHILD_LOG_SUCCESSOR_SOURCE_REVIEW_V1"
 PURCHASE_REVIEW_SCHEMA = "NEW_A_MEMBER_PURCHASE_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -102,6 +103,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     FUJICCO_EVIDENCE_REVIEW_SCHEMA,
     NEXT_SESSION_EXITS_REVIEW_SCHEMA,
     KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA,
+    LATE_NOTIFICATIONS_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -1189,8 +1191,43 @@ _KAKAKU_OFFICIAL_HTML_PRODUCT_PATHS = frozenset({
 _KAKAKU_OFFICIAL_HTML_PRODUCT_SHA256 = "3c1e44495161d66a09ee5e289d28ed157a9c688f1631082f6ee90805e1f68bc5"
 
 
+_LATE_NOTIFICATIONS_BASELINE = "290b5669a5b475ff1380c6870f051bbd12f3c7ec"
+_LATE_NOTIFICATIONS_ADDITIONS = frozenset({
+    "weak_early_beta/new_a/late_notifications.py",
+    "scripts/windows/new-a-late-notification-recovery.mjs",
+    "scripts/windows/test-new-a-late-notification-recovery.mjs",
+    "tests/test_new_a_late_notifications.py",
+    "tests/test_new_a_late_delivery.py",
+})
+_LATE_NOTIFICATIONS_PRODUCT_PATHS = _LATE_NOTIFICATIONS_ADDITIONS | frozenset({
+    ".github/workflows/weak-early-beta-reliability.yml",
+    "tests/test_new_a_unpublished_delivery.py",
+    "weak_early_beta/new_a/cli.py",
+    "weak_early_beta/new_a/notifications.py",
+    "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
+    "weak_early_beta/new_a/AGENTS.md",
+    "scripts/windows/new-a-task-route.cjs",
+    "scripts/windows/task-entry-arbitration.mjs",
+    "scripts/windows/weak-early-beta-task-entry.mjs",
+    "scripts/windows/weak-early-beta-daily-runner.mjs",
+    "scripts/windows/AGENTS.md",
+})
+# Exact reviewed product bytes; review modules are outside this digest.
+_LATE_NOTIFICATIONS_PRODUCT_SHA256 = "fb99d91ef358b575af620b8ddb746046d536d9ebc411eaaed4909da28c2c9cd2"
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _KAKAKU_OFFICIAL_HTML_BASELINE:
+    if baseline == _LATE_NOTIFICATIONS_BASELINE:
+        if (not _LATE_NOTIFICATIONS_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _LATE_NOTIFICATIONS_PRODUCT_SHA256 or "")):
+            raise ValueError("Late notifications product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_LATE_NOTIFICATIONS_ADDITIONS)
+        if paths != _LATE_NOTIFICATIONS_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Late notifications successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _LATE_NOTIFICATIONS_PRODUCT_PATHS) != _LATE_NOTIFICATIONS_PRODUCT_SHA256:
+            raise ValueError("Late notifications successor differs from the reviewed bytes")
+        schema = LATE_NOTIFICATIONS_REVIEW_SCHEMA
+    elif baseline == _KAKAKU_OFFICIAL_HTML_BASELINE:
         if (not _KAKAKU_OFFICIAL_HTML_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _KAKAKU_OFFICIAL_HTML_PRODUCT_SHA256 or "")):
             raise ValueError("Kakaku official HTML product bytes are not pinned")

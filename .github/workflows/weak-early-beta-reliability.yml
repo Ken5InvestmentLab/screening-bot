@@ -19,6 +19,8 @@ on:
       - 'scripts/windows/cloud-premium-references/**'
       - 'scripts/windows/test-issuer-date-evidence.mjs'
       - 'scripts/windows/*unpublished-fundamental-recovery.mjs'
+      - 'scripts/windows/*late-notification-recovery.mjs'
+      - 'scripts/windows/task-entry-arbitration.mjs'
       - 'scripts/windows/*fundamental-backlog-recovery.mjs'
       - 'weak-early-beta-gate/**'
       - 'scripts/windows/native-admission-continuation.mjs'
@@ -70,6 +72,7 @@ jobs:
           scripts/windows/test-new-a-fundamental-stage.mjs
           scripts/windows/test-new-a-fundamental-backlog-recovery.mjs
           scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs
+          scripts/windows/test-new-a-late-notification-recovery.mjs
       - name: Verify retained-response replay and corporate-action gates
         run: >-
           python -B -m unittest tests.test_weak_early_beta_acquisition
@@ -92,3 +95,5 @@ jobs:
           tests.test_new_a_fundamental_backlog tests.test_new_a_fundamental_unpublished_origin
           tests.test_new_a_cloud_worker_release_readback
           tests.test_new_a_unpublished_delivery tests.test_new_a_wrangler_response tests.test_new_a_member_publisher
+          tests.test_new_a_late_notifications tests.test_new_a_late_delivery
+          tests.test_new_a_member_release_source_review tests.test_new_a_member_ordinary_acceptance

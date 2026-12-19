@@ -976,7 +976,7 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
     saveProgress('notification');
     const delivery = await reconcileNotifications({ date: today,
       preview: async phase => {
-        const attempt = await requireOk(python, ['-m', 'weak_early_beta.new_a.cli', 'notify', '--date', today, '--dry-run'],
+        const attempt = await requireOk(python, ['-m', 'weak_early_beta.new_a.cli', 'notify', '--date', today, ...(!delayedPlan?['--allow-late']:[]), '--dry-run'],
           { cwd: repo, env, log: path.join(runDir, `notify-${phase}`), capture: true });
         return JSON.parse(attempt.stdout.trim());
       },
@@ -984,7 +984,7 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
         if (approvedRelease !== null) {
           await checkApprovedWorker(approvedRelease, headSha, 'approved-release-before-notification');
         }
-        const attempt = await requireOk(python, ['-m', 'weak_early_beta.new_a.cli', 'notify', '--date', today],
+        const attempt = await requireOk(python, ['-m', 'weak_early_beta.new_a.cli', 'notify', '--date', today, ...(!delayedPlan?['--allow-late']:[])],
           { cwd: repo, env, log: path.join(runDir, 'notify'), capture: true });
         return JSON.parse(attempt.stdout.trim());
       },

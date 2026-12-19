@@ -207,7 +207,7 @@ class UnpublishedDeliveryTests(unittest.TestCase):
             self.deliver()
         self.assertEqual(self.calls, [])
 
-    def test_past_day_only_gets_prior_outcome_and_records_real_notice_hold(self):
+    def test_past_day_uses_the_verified_notification_path_without_research(self):
         self.complete()
         with patch("weak_early_beta.new_a.fundamental_unpublished_delivery.guard"), patch(
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_primaries", return_value=self.ready), patch(
@@ -215,11 +215,11 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", return_value=False):
             result = continue_delivery(self.value, object(), object(), notify=self.notify,
                                        publish_owner=self.owner, publish_member=self.member)
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile"])
-        self.assertEqual(result["status"], "PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD")
-        self.assertFalse(result["ok"])
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview"])
+        self.assertEqual(result["status"], "COMPLETE")
+        self.assertTrue(result["ok"])
         self.assertTrue(result["productionPublished"])
-        self.assertTrue(result["notificationDeferred"])
+        self.assertEqual(result['notificationsSent'], 1)
         self.assertEqual(self.origin.read_bytes(), self.original)
 
     def test_direct_delivery_requires_exact_saved_full_validation_and_finish(self):
@@ -254,7 +254,7 @@ class UnpublishedDeliveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "validation is incomplete"):
             verified_research(f.repo, f.root, work, lease, lease_sha, ctx)
 
-    def test_midnight_crossing_after_preview_does_not_post(self):
+    def test_midnight_crossing_after_preview_uses_one_verified_send(self):
         self.complete()
         with patch("weak_early_beta.new_a.fundamental_unpublished_delivery.guard"), patch(
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_primaries", return_value=self.ready), patch(
@@ -262,9 +262,9 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", side_effect=[True, False]):
             result = continue_delivery(self.value, object(), object(), notify=self.notify,
                                        publish_owner=self.owner, publish_member=self.member)
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview"])
-        self.assertEqual(result["status"], "PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD")
-        self.assertFalse(result["ok"])
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview"])
+        self.assertEqual(result["status"], "COMPLETE")
+        self.assertTrue(result["ok"])
 
 
 if __name__ == "__main__":

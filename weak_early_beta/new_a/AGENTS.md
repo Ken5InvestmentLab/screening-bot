@@ -81,6 +81,14 @@
 
 ## Notifications
 
+- A late delivery keeps the original LIVE snapshot, cutoff, event IDs and frozen
+  next-session entry/exit summary. Use `notify --late` only for the still-current
+  published ordinary day with accepted activation, actual Worker and both primary
+  readiness proofs. Keep the November 16 delayed-observation contract unchanged.
+  Unknown attempts require exact GET matching; preserve SENT rows and never send
+  a substitute completion notice. Notification-only task recovery never detects,
+  analyses or republishes data.
+
 - HELD research may allow data publication, but new notification staging,
   sending and owner notices require every target-day claim to be verified and
   PUBLISHED with identical seven fields/cutoff in both owner/member primaries.

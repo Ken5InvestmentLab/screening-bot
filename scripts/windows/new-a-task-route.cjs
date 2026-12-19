@@ -4,6 +4,12 @@ const ENTRY='new-a-verified-daily-v1';
 function newATaskPlan(task,date,prior,existingRecoveryPlan){
  if(task==='cloud-5')return {action:'separate-reminder',entry:null};
  if(!['cloud-2','cloud-3'].includes(task))throw Error('unexpected_daily_task');
+ if(prior?.date<date&&prior.identity==='NEW_A_UNPUBLISHED_FUNDAMENTAL_DELIVERY_V1'
+  &&prior.status==='PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD'&&prior.ok===false
+  &&prior.analysisComplete===true&&prior.productionPublished===true&&prior.notificationsSent===0
+  &&prior.new_a?.entry===ENTRY&&prior.new_a.owner_publication_verified===true
+  &&/^[a-f0-9]{64}$/.test(prior.origin_sha256||'')&&/^[a-f0-9]{64}$/.test(prior.new_a.snapshot_sha256||''))
+  return{action:'recover-late-notifications',entry:ENTRY,notificationOnly:true};
  if(prior?.date===date&&prior.ok===true&&prior.businessDay===false&&prior.skipped==='bank_holiday')return{action:'complete',entry:ENTRY,marketClosed:true};
  if(prior?.date===date||prior?.date<date&&prior?.status==='WAITING_FOR_FUNDAMENTALS'&&prior?.publicationBlocked===true){
   if(prior.new_a?.entry!==ENTRY||prior.new_a?.strategy!=='A_BASE')return {action:'reconcile',entry:ENTRY,reason:'Existing same-day legacy or unknown receipt is not proof of New A completion'};

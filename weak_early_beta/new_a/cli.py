@@ -46,7 +46,7 @@ def publish(root,db,*,owner_verified=False,operational_verified=False,expected_r
  if receipt['snapshot_sha256']!=run['snapshot_sha256'] or receipt['source_version']!=run['source_version']:raise ValueError('publication source mismatch')
  atomic_write(Path(root)/'latest-publication.json',receipt);return receipt
 def main(argv=None):
- p=argparse.ArgumentParser();sub=p.add_subparsers(dest='command',required=True);pub=sub.add_parser('publish');pub.add_argument('--remote',action='store_true');pub.add_argument('--local',action='store_true');n=sub.add_parser('notify');n.add_argument('--date',required=True);mode=n.add_mutually_exclusive_group();mode.add_argument('--dry-run',action='store_true');mode.add_argument('--reconcile-only',action='store_true');n.add_argument('--report-url',default='')
+ p=argparse.ArgumentParser();sub=p.add_subparsers(dest='command',required=True);pub=sub.add_parser('publish');pub.add_argument('--remote',action='store_true');pub.add_argument('--local',action='store_true');n=sub.add_parser('notify');n.add_argument('--date',required=True);mode=n.add_mutually_exclusive_group();mode.add_argument('--dry-run',action='store_true');mode.add_argument('--reconcile-only',action='store_true');n.add_argument('--report-url',default='');delivery=n.add_mutually_exclusive_group();delivery.add_argument('--late',action='store_true');delivery.add_argument('--allow-late',action='store_true')
  member=sub.add_parser('publish-member')
  member.add_argument('--remote',action='store_true',required=True)
  sub.add_parser('publication-readiness')
@@ -123,7 +123,9 @@ def main(argv=None):
    db=remote_database(root)
    try:delayed.assert_published_pointer(context,pointer(db),publication)
    finally:db.close()
-  elif not args.dry_run and args.date!=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat():raise ValueError('same actual JST day required')
-  receipt=notify_day(root,date=args.date,dry_run=args.dry_run,reconcile_only=args.reconcile_only,report_url=args.report_url or os.environ.get('WEAK_EARLY_BETA_REPORT_URL',''))
+  elif not args.dry_run and not args.reconcile_only:
+   actual=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
+   if args.date!=actual and not (args.late or args.allow_late and args.date<actual):raise ValueError('same actual JST day required')
+  receipt=notify_day(root,date=args.date,dry_run=args.dry_run,reconcile_only=args.reconcile_only,report_url=args.report_url or os.environ.get('WEAK_EARLY_BETA_REPORT_URL',''),**({'late':True} if args.late else {'allow_late':True} if args.allow_late else {}))
  print(json.dumps(receipt,ensure_ascii=False));return receipt
 if __name__=='__main__':main()

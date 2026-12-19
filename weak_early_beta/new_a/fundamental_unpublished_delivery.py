@@ -182,7 +182,8 @@ def continue_delivery(value, owner, member, *, notify=None, publish_owner=None, 
     publish_member = publish_member or (lambda: publish_current_member_view(
         value["repo"], owner, member, node=value["config"]["nodePath"]))
     notify = notify or (lambda **options: notify_day(value["root"], date=value["ctx"]["day"],
-        report_url=os.environ.get("WEAK_EARLY_BETA_REPORT_URL", ""), **options))
+        report_url=os.environ.get("WEAK_EARLY_BETA_REPORT_URL", ""),
+        **({'allow_late':True} if not options.get('reconcile_only') else {}), **options))
     root, ctx = value["root"], value["ctx"]
     result = {"identity": SCHEMA, "date": ctx["day"], "ok": False, "detectionExecuted": False,
               "origin_file": value["lease"]["origin_file"], "origin_sha256": value["lease"]["origin_sha256"],
@@ -255,11 +256,6 @@ def continue_delivery(value, owner, member, *, notify=None, publish_owner=None, 
         # Unknown ATTEMPTED outcomes get the existing GET reconciliation first.
         # No catch retries a POST; the normal outbox owns all deduplication.
         result["priorNotificationReconciliation"] = notify(dry_run=False, reconcile_only=True)
-        if not notification_date_current(ctx["day"]):
-            # Preserve the ordinary CLI's actual-JST-day rule. A late recovery
-            # may publish verified data and GET existing outcomes, never create
-            # new stale alerts. Today's separate daily can proceed afterwards.
-            return defer_notification()
         preview = notify(dry_run=True)
         check(preview.get("status") != "WAITING_FOR_FUNDAMENTALS"
               and type(preview.get("pending_discord_messages")) is int
@@ -269,8 +265,6 @@ def continue_delivery(value, owner, member, *, notify=None, publish_owner=None, 
             still_owned()
             verify_primaries(value, owner, member, require_current=True)
             verify_live_worker(value, owner)
-            if not notification_date_current(ctx["day"]):
-                return defer_notification()
             result["notifications"] = notify(dry_run=False)
             result["notificationsSent"] = result["notifications"].get("external_sends", 0)
         final = notify(dry_run=True)

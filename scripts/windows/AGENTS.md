@@ -1,5 +1,12 @@
 # Windows Premium runner
 
+- For a New A published `PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD` terminal,
+  task-entry selects `new-a-late-notification-recovery.mjs` before a new daily.
+  This entry retains the original archive, owns arbitration and invokes only the
+  approved notification CLI: GET reconciliation, preview, at most one send and
+  final zero-pending readback. Never reanalyse, redetect or republish that day.
+  Test `test-new-a-late-notification-recovery.mjs` and the Python late suites.
+
 - Run `node --test scripts/windows/test-premium-runner.mjs`, `node --check scripts/windows/premium-runner.mjs`, and `powershell.exe -NoProfile -File scripts/windows/test-powershell.ps1` (Windows PowerShell 5.1) after changes.
 - Keep the existing Premium model, reasoning effort, skill, field contract, freshness validation and authoritative posted/claim state. Do not replace research with templates or bypass dry-run failures.
 - For new and unfinished Cloud analysis, check Premium's formatted field and total lengths after full HTML-only validation. Split disclosure links only for measuring complete lines, preserve primary evidence and repair only the named reports. Keep Sources at 2–4 distinct reference pages. Never truncate a URL, send a Discord message or rewrite previously accepted reports to fit the budget.

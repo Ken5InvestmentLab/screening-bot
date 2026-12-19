@@ -467,7 +467,7 @@ def _delivery_sha(batch):
     })
 
 
-def _batch(snapshot, rows, report_url, company_names=None):
+def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None):
     from ..notify import chart_components
 
     date = snapshot["as_of"]
@@ -477,11 +477,16 @@ def _batch(snapshot, rows, report_url, company_names=None):
     chart_links = [(symbol, chart_components(symbol)[0]["components"][0]["url"]) for symbol in symbols]
     delayed = snapshot["observation_kind"] == DELAYED
     fields = []
+    if late_delivery is not None:
+        if delayed or late_delivery['target_date'] != date or late_delivery['snapshot_sha256'] != snapshot['payload_sha256']:
+            raise ValueError('late notification context differs')
+        actual = datetime.datetime.fromisoformat(late_delivery['delivery_started_at']).astimezone(JST)
+        fields.append({'name': '遅延配信', 'value': f'{date}分の検証・公開完了後のお知らせです。\n配信開始 {actual:%Y-%m-%d %H:%M:%S} JST'})
     if delayed:
         observed = datetime.datetime.fromisoformat(snapshot["observed_at"]).astimezone(JST)
         fields.append({"name": "実際の観測日時（日本時間）", "value": observed.strftime("%Y-%m-%d %H:%M:%S")})
     embed = {
-        "title": f"天底極致 Cloud 2.0｜{date}" + ("（遅延実行）" if delayed else ""),
+        "title": f"天底極致 Cloud 2.0｜{date}" + ("（遅延実行）" if delayed else "（遅延配信）" if late_delivery else ""),
         "url": urljoin(report_url, "weak_early_beta_latest.html"),
         "fields": fields,
         "color": 0x5B8DEF,
@@ -508,6 +513,8 @@ def _batch(snapshot, rows, report_url, company_names=None):
             if delayed or details["snapshot_sha256"] != snapshot["payload_sha256"]:
                 raise ValueError("daily notification details differ from the verified live snapshot")
             field = field_builder(details, attached=False)
+            if late_delivery is not None and details is openings:
+                field['name'] = '対象日の始値（取引終了後に確認）'
             if len(field["value"]) > 1024:
                 field = field_builder(details, attached=True)
                 attach_details = True
@@ -663,13 +670,22 @@ def _lookup_discord(batch):
     raise ValueError("notification outcome unconfirmed; expected one exact Discord message")
 
 
-def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_only=False):
+def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_only=False, late=False, allow_late=False):
     if dry_run and reconcile_only:
         raise ValueError("choose either dry run or Discord reconciliation")
     root = Path(root).resolve()
     run = read(root / "latest-run.json")
     snapshot = read(run["snapshot_file"])
     publication = read(root / "latest-publication.json")
+    def verify_late():
+        actual = datetime.datetime.now(JST).date().isoformat()
+        if allow_late and date > actual:
+            raise ValueError('future notification prohibited')
+        if late or allow_late and date < actual:
+            from .late_notifications import late_context, verify_late_release
+            verify_late_release(root)
+            return late_context(root, date=date, run=run, snapshot=snapshot, publication=publication)
+    late_delivery = verify_late()
     from .operational_admission import action_context, publication_gate_verified
 
     def verify_finite_admission():
@@ -771,8 +787,9 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
             readiness = notification_readiness(root, date=date, run=run, snapshot=snapshot, publication=publication)
             if readiness["ready"] is not True:
                 return waiting_receipt(readiness, staged=bool(staged), checked=True, pending=int(any(counts.values())))
+            late_delivery = verify_late()
             batch = outbox.claim_batch(date, lambda current: _batch(snapshot, current, report_url,
-                _company_names(root, run, snapshot)))
+                _company_names(root, run, snapshot), late_delivery=late_delivery))
             if batch is not None:
                 receipt = send(batch)
                 if (not isinstance(receipt, dict) or receipt.get("confirmed") is not True

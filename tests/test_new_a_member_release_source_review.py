@@ -2658,11 +2658,41 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_KAKAKU_OFFICIAL_HTML", review.KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA,
                                       product_paths, "scripts/windows/test-new-a-fundamental-stage.mjs")
 
-    def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset()):
+    def test_late_notifications_requires_exact_reviewed_scope_bytes_and_authorization(self):
+        additions = frozenset({
+            "weak_early_beta/new_a/late_notifications.py",
+            "scripts/windows/new-a-late-notification-recovery.mjs",
+            "scripts/windows/test-new-a-late-notification-recovery.mjs",
+            "tests/test_new_a_late_notifications.py",
+            "tests/test_new_a_late_delivery.py",
+        })
+        product_paths = additions | frozenset({
+            ".github/workflows/weak-early-beta-reliability.yml",
+            "tests/test_new_a_unpublished_delivery.py",
+            "weak_early_beta/new_a/cli.py",
+            "weak_early_beta/new_a/notifications.py",
+            "weak_early_beta/new_a/fundamental_unpublished_delivery.py",
+            "weak_early_beta/new_a/AGENTS.md",
+            "scripts/windows/new-a-task-route.cjs",
+            "scripts/windows/task-entry-arbitration.mjs",
+            "scripts/windows/weak-early-beta-task-entry.mjs",
+            "scripts/windows/weak-early-beta-daily-runner.mjs",
+            "scripts/windows/AGENTS.md",
+        })
+        self.assertEqual(review.LATE_NOTIFICATIONS_REVIEW_SCHEMA, "NEW_A_MEMBER_LATE_NOTIFICATIONS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._LATE_NOTIFICATIONS_BASELINE, "290b5669a5b475ff1380c6870f051bbd12f3c7ec")
+        self.assertEqual(review._LATE_NOTIFICATIONS_ADDITIONS, additions)
+        self.assertEqual(review._LATE_NOTIFICATIONS_PRODUCT_PATHS, product_paths)
+        self.assertRegex(review._LATE_NOTIFICATIONS_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_LATE_NOTIFICATIONS", review.LATE_NOTIFICATIONS_REVIEW_SCHEMA,
+                                      product_paths, "weak_early_beta/new_a/notifications.py", additions,
+                                      other="scripts/windows/weak-early-beta-exit-reminder-runner.mjs")
+
+    def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
+                                 *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)
         config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"
         self.write(review.CONFIG, json.dumps(config).encode())
-        other = "scripts/windows/weak-early-beta-daily-runner.mjs"
         self.write(other, b"unchanged runner")
         for name in sorted((product_paths - additions) | review._SUCCESSOR_REVIEW_PATHS):
             self.write(name, b"prior " + name.encode())

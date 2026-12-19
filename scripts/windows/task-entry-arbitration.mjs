@@ -9,7 +9,7 @@ export function acquireTaskEntryArbitration(runtime, owner) {
     schema:'CLOUD_TASK_ENTRY_ARBITRATION_V1', owner_kind:owner.kind,
     pid:process.pid, nonce:randomUUID(), started_at:new Date().toISOString(),
   };
-  if (typeof owner !== 'string' && owner.kind !== 'RETAINED_FUNDAMENTAL_RECOVERY') throw Error('Unknown task arbitration owner');
+  if (typeof owner !== 'string' && !['RETAINED_FUNDAMENTAL_RECOVERY','RETAINED_LATE_NOTIFICATION'].includes(owner.kind)) throw Error('Unknown task arbitration owner');
   const bytes = Buffer.from(typeof record === 'string' ? record : JSON.stringify(record) + '\n');
   const fd = fs.openSync(file, 'wx');
   try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); }

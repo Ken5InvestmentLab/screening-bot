@@ -1483,6 +1483,11 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(schema, "NEW_A_MEMBER_KAKAKU_OFFICIAL_HTML_SUCCESSOR_SOURCE_REVIEW_V1")
         self._assert_same_build_handover(member.NEXT_SESSION_EXITS_REVIEW_SCHEMA, schema)
 
+    def test_late_notifications_preserves_policy_and_requires_same_build_new_deployment(self):
+        schema = member.LATE_NOTIFICATIONS_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_LATE_NOTIFICATIONS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._assert_same_build_handover(member.KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA, schema)
+
     def _assert_same_build_handover(self, prior_schema, schema):
         self.assertEqual(member.MEMBER_SUCCESSORS[prior_schema], schema)
         self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)

@@ -396,7 +396,7 @@ test('free dashboard shares the Premium section order with data-free locked rows
  const rowsWithUpgrade=Array.from(html.matchAll(/<div class="member-locked-row">([\s\S]*?)<\/div>/g));
  a.equal(rowsWithUpgrade.length,3);
  for(const [,body] of rowsWithUpgrade){
-  a.equal(body,'<span class="member-locked-message">銘柄・詳細はPremium限定</span>'
+  a.equal(body,'<span class="member-locked-message">銘柄・詳細は<wbr>プレミアム会員限定</span>'
    +'<a class="member-purchase" href="/purchase">Premiumアクセス権を購入する</a>');
  }
  a.doesNotMatch(html,/<details class="member-locked-row"|member-locked-action|member-locked-upgrade/);

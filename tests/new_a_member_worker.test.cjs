@@ -307,6 +307,35 @@ test('Cloud open beta grants only shared views under the full production release
   assert.equal((await f.call(sessionPath, denied, guest)).status, 403);
   f.setPolicy('enabled');
   clock.now = Date.parse('2027-01-20T00:00:00+09:00');
+  for (const path of ['/', documentPath, '/weak_early_beta_analytics.html', '/weak_early_beta_settings.html']) {
+    const blocked = await f.call(path, denied, guest);
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.headers.has('x-cloud-member-session'), false);
+    assert.equal(blocked.headers.has('x-cloud-member-access'), false);
+    assert.match(blocked.headers.get('cache-control'), /no-store/);
+    const guide = (await blocked.text()).replaceAll('<wbr>', '');
+    assert.match(guide, /オープンβテストは終了しました/);
+    assert.match(guide, /天底極致サーバーの参加者が無料で見られるのは過去の成績と決済済みの取引履歴のみ/);
+    assert.match(guide, /仮想保有はプレミアム会員限定/);
+    assert.match(guide, /参加済みの方は再読み込み/);
+    assert.match(guide, /<details><summary>購入済みの方へ<\/summary>/);
+    assert.match(guide, /href="https:\/\/whop\.com\/scoring-bot\/exp_OLR9SbHutHXoVd\/app\/"/);
+    assert.match(guide, /Cloudと同じDiscordアカウント.*Claim Access.*Add Account/);
+    assert.doesNotMatch(guide, /Discordに無料で参加|参加後にCloudを開く|Premium限定|プレミアム限定/);
+    assert.match(guide, /href="https:\/\/discord\.gg\/PX3cCQTxAz"/);
+    assert.match(guide, /href="\/purchase"/);
+    assert.doesNotMatch(guide, /member-loader|<script|AUDITED_REPORT_FIXTURE/);
+  }
+  const session = await f.call(sessionPath, denied, guest);
+  assert.equal(session.status, 503);
+  assert.equal(session.headers.get('x-cloud-campaign-ended'), 'true');
+  assert.equal(session.headers.has('x-cloud-member-session'), false);
+  for (const status of [401, 403, 429, 503]) {
+    const error = await f.call(documentPath, denied, missingRole(status));
+    assert.equal(error.status, 503);
+    assert.doesNotMatch(await error.text(), /discord\.gg|purchase/);
+  }
+  assert.equal((await f.call(history, denied, guest)).status, 503);
   assert.equal((await f.call(dashboard, denied, tiered)).status, 403);
   assert.equal((await f.call(dashboard, denied, guest)).status, 503);
   assert.equal((await f.call(dashboard, allowed, tiered)).status, 200);

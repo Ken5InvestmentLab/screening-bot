@@ -77,6 +77,33 @@
   const status = document.getElementById('member-state');
   const retry = document.getElementById('member-retry');
   const out = document.getElementById('member-content');
+  const invite = document.getElementById('member-invite');
+  const finalWeekMs = 7 * 24 * 60 * 60 * 1000;
+  function showInvite(phase = '') {
+    if (!invite || invite.dataset.phase === phase) return;
+    invite.dataset.phase = phase;
+    invite.hidden = !phase;
+    if (!phase) return invite.replaceChildren();
+    const ended = phase === 'ended';
+    const free = phase === 'free';
+    const title = free ? '無料会員の閲覧範囲' : ended ? 'オープンβテストは終了しました'
+      : 'オープンβテストは<wbr>1月19日 23:59まで';
+    const scope = free || ended ? '無料で見られるのは' : 'テスト終了後に無料で見られるのは';
+    const notice = phase === 'guest' || ended ? '<wbr>（天底極致サーバーへの<wbr>参加が必要です）' : '';
+    const discord = free ? '' : phase === 'member'
+      ? '<a href="https://discord.com/channels/1479418833352785944/1495976453869670430" target="_blank" rel="noopener noreferrer">Discordで使い方を見る</a>'
+      : '<a href="https://discord.gg/PX3cCQTxAz" target="_blank" rel="noopener noreferrer">'
+        + (ended ? '天底極致サーバーに参加' : 'Discordで最新情報をチェック') + '</a>';
+    const purchase = free ? '' : '<a class="member-purchase" href="/purchase" target="_blank" rel="noopener noreferrer">Premiumの内容を見る</a>';
+    invite.innerHTML = '<div class="member-scope"><strong>' + title + '</strong>'
+      + '<span>' + scope + '<wbr>過去の成績と<wbr>決済済みの取引履歴のみです' + notice + '</span>'
+      + '<span>監視銘柄や仮想保有は<wbr>プレミアム会員限定' + (ended || free ? 'です' : 'になります') + '</span></div>'
+      + purchase + '<div class="member-links">' + discord
+      + '<details><summary>購入済みの方へ</summary>'
+      + '<ol><li><a href="https://whop.com/scoring-bot/exp_OLR9SbHutHXoVd/app/" target="_blank" rel="noopener noreferrer">WhopのDiscord連携画面を開く</a></li>'
+      + '<li>Cloudと同じDiscordアカウントを選び「Claim Access」を押す<br>一覧にない場合は「Add Account」で追加できます</li>'
+      + '<li>Cloudに戻ってページを再読み込みする</li></ol></details></div>';
+  }
   let selected = defaultPreset;
   let presetStorageKey = null;
   let page = 1;
@@ -125,7 +152,8 @@
     const elapsed = Math.max(0, clock() - requestedAt);
     const remaining = active ? Number(end) - Number(now) - elapsed : Number(start) - Number(now);
     if (remaining <= 0) throw Error(unavailable);
-    return { active, viewOnly: guest === 'true', remaining, latency: active ? elapsed : 0 };
+    const finalWeek = active && Number(end) - Number(now) <= finalWeekMs;
+    return { active, finalWeek, viewOnly: guest === 'true', remaining, latency: active ? elapsed : 0 };
   }
 
   function clock() {
@@ -543,7 +571,8 @@
     if (sizeChanged) updateHistorySize?.();
   }
 
-  function clearDisplay(message, reauthenticate = false) {
+  function clearDisplay(message, reauthenticate = false, guide = '') {
+    showInvite(guide);
     watchCampaign(null);
     pendingBoundary = null;
     accessController?.abort();
@@ -602,7 +631,10 @@
         const session = response.headers.get('x-cloud-member-session');
         let access = response.headers.get('x-cloud-member-access');
         if (response.status !== 204 || !isToken(session) || (access !== 'premium' && access !== 'free')) {
-          clearDisplay(denied(response) ? accessDenied : unavailable, requiresLogin(response));
+          if (response.status === 503 && response.headers.get('x-cloud-campaign-ended') === 'true') {
+            // Preserve an open disclosure during the next access recheck.
+            clearDisplay('参加や連携がお済みの方は「再試行」を押してください。', false, 'ended');
+          } else clearDisplay(denied(response) ? accessDenied : unavailable, requiresLogin(response));
           return false;
         }
         const nextCampaign = campaignWindow(response.headers, access, requestedAt);
@@ -610,7 +642,7 @@
         const settingsOnly = document.body.dataset.page === 'settings' && !nextCampaign?.viewOnly;
         if (settingsOnly && nextCampaign) access = 'free';
         if ((pendingBoundary && pendingBoundary.session !== session) || (memberSession && memberSession !== session)) {
-          clearDisplay(accessDenied);
+          clearDisplay('アクセス権が変わりました。「再試行」で表示を更新してください。');
           return false;
         }
         // Never loop on a stale session response at the boundary, or silently
@@ -642,6 +674,11 @@
           pendingSearch = null;
         }
         if (controller.signal.aborted || memberSession !== session) return false;
+        // Use the existing session recheck, including returns from a sleeping tab.
+        // The reminder is cosmetic and never grants or extends campaign access.
+        if (attempt && campaign?.active) {
+          showInvite(campaign.finalWeek ? (campaign.viewOnly ? 'guest' : 'member') : '');
+        }
         return true;
       } catch {
         if (!controller.signal.aborted) clearDisplay(unavailable);
@@ -1140,11 +1177,13 @@
     const signal = controller.signal;
     out.replaceChildren();
     retry.hidden = true;
+    showInvite();
     status.textContent = '読込中';
     if (!await verifyAccess() || !active()) return;
 
     const mode = document.body.dataset.page;
     const free = memberAccess === 'free';
+    if (free && !campaign && mode !== 'settings') showInvite('free');
     const analytics = mode === 'analytics';
     const freeHome = free && mode === 'home';
     try {

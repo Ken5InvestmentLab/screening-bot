@@ -2758,6 +2758,24 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_DEFENSIVE_LIMITS", review.DEFENSIVE_LIMITS_REVIEW_SCHEMA,
                                       paths, "weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs")
 
+    def test_member_links_requires_exact_reviewed_scope_bytes_and_authorization(self):
+        paths = frozenset({
+            "tests/new_a_member_consistency.test.cjs",
+            "tests/new_a_member_worker.test.cjs",
+            "tests/new_a_role_presentation_candidate.test.cjs",
+            "weak-early-beta-gate/scripts/build-new-a-member-frame.mjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
+            "weak-early-beta-gate/src/new-a-role-facade.ts",
+            "weak-early-beta-gate/src/new-a-role-integration.ts",
+        })
+        self.assertEqual(review.MEMBER_LINKS_REVIEW_SCHEMA, "NEW_A_MEMBER_CAMPAIGN_LINKS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._MEMBER_LINKS_BASELINE, "65389f05a6cad9a1a4f4516d39fc20014d2fb452")
+        self.assertEqual(review._MEMBER_LINKS_PRODUCT_PATHS, paths)
+        self.assertRegex(review._MEMBER_LINKS_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_MEMBER_LINKS", review.MEMBER_LINKS_REVIEW_SCHEMA,
+                                      paths, "weak-early-beta-gate/src/new-a-role-facade.ts")
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
                                  *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)

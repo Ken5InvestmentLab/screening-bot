@@ -298,7 +298,7 @@ function heading(mode, asOf) {
 }
 function lockedPage(mode) {
   return heading(mode) + '<section class="panel member-locked"><p>' + titleFor(mode)
-    + 'はPremium会員限定です。</p>' + purchase + '</section>';
+    + 'はプレミアム会員限定です。</p>' + purchase + '</section>';
 }
 const movementTone = {
   WATCH_STARTED: 'watch-start', WATCH_TERMINAL: 'watch-end', HOLD_STARTED: 'hold-start', HOLD_ENDED: 'hold-end',
@@ -423,9 +423,9 @@ function lockedStockPanels(selected, entryRule) {
   return sections.map(([key, label]) => {
     const id = 'member-locked-' + key;
     return '<section class="panel" aria-labelledby="' + id + '"><div class="cloud-section-head"><h2 id="' + id
-      + '">' + label + '</h2></div>' + (key === 'activity' ? entryRulesMarkup(selected, entryRule) : '')
-      + '<div class="member-locked-row"><span class="member-locked-message">銘柄・詳細はPremium限定</span>'
-      + purchase + '</div></section>';
+      + '">' + label + '</h2></div>'
+      + '<div class="member-locked-row"><span class="member-locked-message">銘柄・詳細は<wbr>プレミアム会員限定</span>'
+      + purchase + '</div>' + (key === 'activity' ? entryRulesMarkup(selected, entryRule) : '') + '</section>';
   }).join('');
 }
 function freeHistoryRows(rows) {

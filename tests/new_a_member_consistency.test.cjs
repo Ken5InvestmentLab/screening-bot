@@ -303,6 +303,7 @@ function browser(options = {}) {
     close(force) { assert.equal(force,true); this.open=false; },
   };
   const nodes = Object.fromEntries(['state', 'retry', 'content', 'preset'].map(key => ['member-' + key, element()]));
+  nodes['member-invite'] = { ...element('aside'), dataset:{}, hidden:true };
   const historyPanel = element('section');
   const historyRegion = element('div');
   const containsMain = nodes['member-content'].contains.bind(nodes['member-content']);
@@ -479,14 +480,57 @@ function campaignTab(at, options = {}) {
   return { ...view, state, clock, response, timers, fire, out: view.nodes['member-content'] };
 }
 
+function assertMemberGuide(markup) {
+  markup = markup.replaceAll('<wbr>', '');
+  assert.match(markup, /無料で見られるのは過去の成績と決済済みの取引履歴のみ/);
+  assert.match(markup, /監視銘柄や仮想保有はプレミアム会員限定/);
+  assert.match(markup, /<details><summary>購入済みの方へ<\/summary>/);
+  assert.match(markup, /href="https:\/\/whop\.com\/scoring-bot\/exp_OLR9SbHutHXoVd\/app\/" target="_blank" rel="noopener noreferrer"/);
+  assert.match(markup, /Cloudと同じDiscordアカウント.*Claim Access.*Add Account.*再読み込み/);
+  assert.doesNotMatch(markup, /Discordに無料で参加|Discordに参加すると|Premium限定|プレミアム限定/);
+}
+
+test('only the final seven days show a reminder to preview users, based on server time', async () => {
+  const notice = Date.parse('2027-01-13T00:00:00+09:00');
+  for (const guest of [false, true]) {
+    const tab = campaignTab(notice - 1, {guest});
+    await flush();
+    const invite = tab.nodes['member-invite'];
+    assert.equal(invite.hidden, true);
+    assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+    const count = tab.requests.length;
+    tab.state.at = notice;
+    tab.poll();
+    await flush();
+    // The usual session request and the existing publication HEAD probe only.
+    assert.deepEqual(tab.requests.slice(count).map(r => r.name), ['session', 'history.json']);
+    assert.equal(tab.requests.at(-1).init.method, 'HEAD');
+    assert.equal(tab.requests.at(-1).init.headers['x-cloud-publication'], 'check');
+    assert.equal(invite.hidden, false);
+    assertMemberGuide(invite.innerHTML);
+    assert.match(invite.innerHTML, /1月19日 23:59まで/);
+    assert.equal(invite.innerHTML.includes('Discordで最新情報をチェック'), guest);
+    assert.equal(invite.innerHTML.includes('天底極致サーバーへの'), guest);
+    assert.equal(invite.innerHTML.includes('Discordで使い方を見る'), !guest);
+    assert.equal(invite.innerHTML.includes('discord.gg/'), guest);
+    assert.match(invite.innerHTML, /href="\/purchase"/);
+    if (!guest) assert.match(invite.innerHTML, /discord\.com\/channels\/1479418833352785944\/1495976453869670430/);
+    assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+    assert.equal(tab.timers.size, 1);
+  }
+});
+
 test('a free tab opens and closes its view on server boundaries without additional polling', async () => {
   const tab = campaignTab(betaStart - 120);
   await flush();
+  const invite = tab.nodes['member-invite'];
+  assert.equal(invite.hidden, true);
   assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
   tab.fire(120);
   assert.equal(tab.out.innerHTML, '');
   await flush();
   assert.equal(tab.out.innerHTML, 'synthetic-private-content');
+  assert.equal(invite.hidden, true);
   const count = tab.requests.length;
   tab.fire(0x7fffffff);
   assert.equal(tab.requests.length, count);
@@ -503,9 +547,12 @@ test('a free tab opens and closes its view on server boundaries without addition
   tab.fire(betaEnd - betaStart - 0x7fffffff);
   assert.equal(tab.out.innerHTML, '');
   assert.equal(tab.settingsDialog.open, false);
+  assert.equal(invite.hidden, true);
   assert.equal(pending.init.signal.aborted, true);
   await flush();
   assert.equal(tab.out.innerHTML, 'synthetic-closed-history');
+  assertMemberGuide(invite.innerHTML);
+  assert.doesNotMatch(invite.innerHTML, /discord\.gg|オープンβテスト|\/purchase/);
   delayed.resolve(stale);
   await flush();
   assert.equal(tab.timers.size, 0);
@@ -644,6 +691,40 @@ test('an expired preferences request also clears an already visible campaign vie
   assert.equal(tab.out.innerHTML, '');
   assert.equal(tab.timers.size, 0);
   assert.match(tab.nodes['member-state'].textContent, /アクセス権/);
+});
+
+test('only a confirmed guest sees the exit guide, even in a tab left open over expiry', async () => {
+  const tab = campaignTab(betaEnd - 100, {guest:true});
+  await flush();
+  const invite = tab.nodes['member-invite'];
+  assert.equal(invite.hidden, false);
+  assertMemberGuide(invite.innerHTML);
+  assert.match(invite.innerHTML, /テスト終了後に無料で見られるのは/);
+  assert.match(invite.innerHTML, /Discordで最新情報をチェック/);
+  assert.doesNotMatch(invite.innerHTML, /class="member-purchase[^"]*" href="https:\/\/discord/);
+  assert.match(invite.innerHTML, /discord\.gg\/PX3cCQTxAz/);
+  assert.match(invite.innerHTML, /href="\/purchase"/);
+  assert.match(invite.innerHTML, /1月19日 23:59/);
+  tab.state.override = () => new Response(null, {status:503, headers:{'x-cloud-campaign-ended':'true'}});
+  tab.fire(100);
+  await flush();
+  assert.equal(tab.out.innerHTML, '');
+  assert.match(invite.innerHTML, /オープンβテストは終了しました/);
+  assertMemberGuide(invite.innerHTML);
+  assert.match(invite.innerHTML, /discord\.gg\/PX3cCQTxAz/);
+  assert.match(invite.innerHTML, /href="\/purchase"/);
+  tab.state.override = () => new Response(null, {status:503});
+  tab.nodes['member-retry'].events.click();
+  await flush();
+  assert.equal(invite.hidden, true);
+  assert.equal(tab.out.innerHTML, '');
+});
+
+test('a confirmed Premium session never shows the campaign or purchase guide', async () => {
+  const tab = browser({historyOffscreen:true});
+  await flush();
+  assert.equal(tab.nodes['member-content'].innerHTML, 'synthetic-private-content');
+  assert.equal(tab.nodes['member-invite'].hidden, true);
 });
 
 test('temporary view-only accounts never read or save preferences', async () => {

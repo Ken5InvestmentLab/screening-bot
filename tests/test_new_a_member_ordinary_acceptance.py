@@ -1576,6 +1576,11 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(schema, "NEW_A_MEMBER_DEFENSIVE_LIMITS_SUCCESSOR_SOURCE_REVIEW_V1")
         self._check_changed_build_handover(member.SHARED_ORDER_CAP_REVIEW_SCHEMA, schema)
 
+    def test_member_links_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
+        schema = member.MEMBER_LINKS_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_CAMPAIGN_LINKS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._check_changed_build_handover(member.DEFENSIVE_LIMITS_REVIEW_SCHEMA, schema)
+
     def _check_changed_build_handover(self, predecessor_schema, schema):
         self.assertEqual(member.MEMBER_SUCCESSORS[predecessor_schema], schema)
         self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)

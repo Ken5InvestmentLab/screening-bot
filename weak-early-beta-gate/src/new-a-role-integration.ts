@@ -1,4 +1,4 @@
-import { campaignActive, hasMemberRoleConfiguration, isMemberViewPath, memberAudience, memberOrigin, roleFacade, type RoleEnv } from './new-a-role-facade';
+import { campaignActive, campaignExitPath, hasMemberRoleConfiguration, isMemberViewPath, memberAudience, memberOrigin, roleFacade, type RoleEnv } from './new-a-role-facade';
 import { memberServices, type MemberAdapters } from './new-a-member-services';
 import { reportIdentity, reportSessionIdentity, reportVerifiedSessionSubject } from './shared-report-gate';
 import { cloudReportRole } from './cloud-role-authority';
@@ -101,8 +101,8 @@ function routeMemberView(
       }, true);
       // A missing guild membership is not a Free role. Require a valid Discord
       // session independently, and allow only the time-limited public view.
-      if (scope === 'production' && audience === 'tiered' && campaignActive()
-        && identity.reason === 'discord_role_lookup_404') {
+      if (scope === 'production' && audience === 'tiered' && identity.reason === 'discord_role_lookup_404'
+        && (campaignActive() || campaignExitPath(url.pathname))) {
         const session = await reportSessionIdentity(memberRequest, env);
         if (session.subject && !session.reason) return { ...session, campaignViewerOnly: true as const };
       }

@@ -61,6 +61,10 @@ export function campaignActive(now = Date.now()): boolean {
   return now >= campaignStart && now < campaignEnd;
 }
 
+export function campaignExitPath(path: string): boolean {
+  return Date.now() >= campaignEnd && (documents.has(path) || path === sessionPath);
+}
+
 const assets = new Set([
   '/new-a-assets/member-loader.js',
   '/new-a-assets/member-presentation.js',
@@ -92,15 +96,31 @@ function reject(request: Request, status: number, error: string): Response {
   });
 }
 
-function roleRequiredPage(request: Request): Response {
+function roleRequiredPage(request: Request, invite = false): Response {
+  const heading = invite ? 'オープンβテストは終了しました' : 'プレミアム会員限定';
+  const invitation = invite
+    ? '<section><p>天底極致サーバーの参加者が<wbr>無料で見られるのは<wbr>過去の成績と<wbr>決済済みの取引履歴のみです</p>'
+      + '<a href="https://discord.gg/PX3cCQTxAz" target="_blank" rel="noopener noreferrer">天底極致サーバーに参加</a>'
+      + '<a href="/">参加済みの方は再読み込み</a></section>' : '';
   const document = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Premiumアクセス権 | 天底極致 Cloud 2.0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>天底極致 Cloud 2.0 | ${heading}</title>
 <style>
 :root{color-scheme:dark;background:#121b2d;color:#edf1fa;font:16px system-ui,sans-serif}
-main{max-width:480px;margin:clamp(24px,10vh,96px) auto;padding:24px}
-a{display:inline-block;padding:12px 16px;border:1px solid #7a93d4;border-radius:12px;background:#284779;color:#fff;text-decoration:none;font-weight:700}
-</style></head><body><main><h1>Premium会員限定</h1><p>当日の動きや監視銘柄は、Premiumアクセス権の取得後に閲覧できます。</p>
-<a href="/purchase">Premiumアクセス権を購入する</a></main></body></html>`;
+main{max-width:480px;margin:clamp(20px,8vh,80px) auto;padding:clamp(14px,5vw,24px);line-height:1.65}
+h1{font-size:clamp(19px,5.7vw,28px);text-wrap:balance;margin:6px 0 16px}
+strong{color:#9bb9ff}p{word-break:keep-all;text-wrap:balance;overflow-wrap:anywhere}li{word-break:auto-phrase;overflow-wrap:anywhere}section{padding-bottom:12px;border-bottom:1px solid #374864}
+a,summary{display:block;padding:10px 0;color:#b6ccff;text-underline-offset:4px;text-align:center;cursor:pointer}
+section a+a,summary{font-size:14px;color:#c3cfe4;padding:11px 0}
+main>a{padding:12px 14px;border:1px solid #7a93d4;border-radius:10px;background:#284779;color:#fff;text-decoration:none;font-weight:700}
+details{margin-top:6px;font-size:15px}summary{display:list-item;list-style-position:inside}
+ol{margin:0;padding-left:1.5em}li a{text-align:left}li+li{margin-top:4px}
+</style></head><body><main><strong>天底極致 Cloud 2.0</strong><h1>${heading}</h1>${invitation}<p>対象日の動きや監視銘柄、<wbr>仮想保有は<wbr>プレミアム会員限定です</p>
+<a href="/purchase">Premiumアクセス権を購入する</a>
+<details><summary>購入済みの方へ</summary><ol>
+<li><a href="https://whop.com/scoring-bot/exp_OLR9SbHutHXoVd/app/" target="_blank" rel="noopener noreferrer">WhopのDiscord連携画面を開く</a></li>
+<li>Cloudと同じDiscordアカウントを選び「Claim Access」を押す<br>一覧にない場合は「Add Account」で追加できます</li>
+<li>Cloudに戻ってページを再読み込みする</li>
+</ol></details></main></body></html>`;
   return new Response(request.method === 'HEAD' ? null : document, {
     status: 403,
     headers: { ...privateHeaders, 'content-type': 'text/html; charset=utf-8',
@@ -205,7 +225,15 @@ export async function roleFacade(
     const guest = identity.campaignViewerOnly === true;
     const preview = eligible && campaignActive();
     const access = preview ? 'premium' : tier;
-    if (guest && !preview) return reject(request, 503, 'authentication_unavailable');
+    if (guest && !preview) {
+      // Keep all data denied. Only the document and an already-open tab need
+      // navigation guidance after expiry, never a member session or a tier.
+      const guide = eligible && campaignExitPath(pathname);
+      if (guide && document) return roleRequiredPage(request, true);
+      const denial = reject(request, 503, 'authentication_unavailable');
+      if (guide && session) denial.headers.set('x-cloud-campaign-ended', 'true');
+      return denial;
+    }
     if (guest && preferences) return reject(request, 403, 'campaign_view_only');
     const freeAggregate = pathname === historyPath || (pathname === referencePath
       && isMemberFreeReference(url.searchParams.get('item') ?? ''));

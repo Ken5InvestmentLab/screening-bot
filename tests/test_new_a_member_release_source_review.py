@@ -2728,6 +2728,36 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_SHARED_ORDER_CAP", review.SHARED_ORDER_CAP_REVIEW_SCHEMA,
                                       paths, "weak-early-beta-gate/src/new-a-preferences.ts")
 
+    def test_defensive_limits_requires_exact_reviewed_scope_bytes_and_authorization(self):
+        paths = frozenset({
+            "tests/cloud_bundle_sync.test.cjs",
+            "tests/new_a_analytics_presets.test.cjs",
+            "tests/new_a_member_consistency.test.cjs",
+            "tests/new_a_member_worker.test.cjs",
+            "tests/new_a_role_presentation_candidate.test.cjs",
+            "tests/test_new_a_member_publisher.py",
+            "tests/test_new_a_settlement_recovery.py",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/finite-controller.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/owner-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/engine/dataset-runtime.cjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html",
+            "weak-early-beta-gate/scripts/prepare-new-a-member-projection.cjs",
+            "weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs",
+            "weak-early-beta-gate/src/new-a-member-reference.ts",
+            "weak-early-beta-gate/src/new-a-member-services.ts",
+            "weak_early_beta/new_a/member_reference_publication.py",
+            "weak_early_beta/new_a/settlement_recovery.py",
+        })
+        self.assertEqual(review.DEFENSIVE_LIMITS_REVIEW_SCHEMA, "NEW_A_MEMBER_DEFENSIVE_LIMITS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._DEFENSIVE_LIMITS_BASELINE, "baca34b17e9c023052aab16f79372a84bc8d6271")
+        self.assertEqual(review._DEFENSIVE_LIMITS_PRODUCT_PATHS, paths)
+        self.assertRegex(review._DEFENSIVE_LIMITS_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_DEFENSIVE_LIMITS", review.DEFENSIVE_LIMITS_REVIEW_SCHEMA,
+                                      paths, "weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs")
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
                                  *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)

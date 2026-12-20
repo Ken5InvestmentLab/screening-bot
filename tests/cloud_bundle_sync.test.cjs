@@ -32,11 +32,13 @@ function checkHelp(html){
  ]) assert.ok(labels.includes(explanation), explanation);
  assert.match(popup,/<section class="cloud-help-section" aria-labelledby="cloud-help-levels-title">\s*<h3 id="cloud-help-levels-title">運用レベルの違い<\/h3>/);
  assert.deepEqual(Array.from(levels.matchAll(/<dt>([^<]+)<\/dt><dd><strong>([^<]+)<\/strong>で終了。新規開始は<strong>([^<]+)<\/strong>/g), match=>match.slice(1)),[
-  ['守り','5取引日目の始値','1日3銘柄まで'],
+  ['守り','6取引日目の始値','1日3銘柄まで'],
   ['中間','5取引日目の始値','1日の件数上限なし'],
   ['利益優先','8取引日目の始値','1日3銘柄まで'],
  ]);
- assert.match(popup,/全レベル共通で、元手は100万円、同時に保有できるのは最大10銘柄/);
+ assert.match(popup,/元手は全レベル共通で100万円.*中間と利益優先は同時に最大10銘柄/);
+ assert.match(popup,/守り<\/dt>.*同時に保有できるのは<strong>最大4銘柄/);
+ assert.match(popup,/前日から3銘柄を保有.*最大1銘柄/);
  assert.match(popup,/100株で34万円まで/);
  assert.match(popup,/始値が3,400円以下.*残資金が100株分に足りない場合や保有枠に空きがない場合は見送り/);
  assert.doesNotMatch(popup,/50万円|5,000円/);

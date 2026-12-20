@@ -147,9 +147,17 @@ test('Premium Analytics fetches the daily table on open, can retry, and pages wi
 test('preset day counts include purchase day and skip the holiday; model remains grandfathered',()=>{
  const runtime=dataset.createDatasetRuntime(input(),{get:quote}),model=runtime.simulate(prefs,{exitPolicy:policy});
  assert.equal(model.trades[0].exit_date,'2026-11-24');
- for(const [preset,days,date] of [['defensive',5,'2026-11-24'],['balanced',5,'2026-11-24'],['profit',8,'2026-11-27']]){
+ for(const [preset,days,date] of [['defensive',6,'2026-11-25'],['balanced',5,'2026-11-24'],['profit',8,'2026-11-27']]){
   const trial=runtime.simulate(prefs,{exitPolicy:policy,trialPreset:preset});assert(trial.trades.every(t=>t.exit_date===date&&t.exit_i-t.entry_i===days-1&&t.actual_exit_timing==='OPEN'));assert.equal(trial.metrics.fills,preset==='balanced'?5:3);
  }
+ const legacy=runtime.simulate(prefs,{exitPolicy:policy,trialPreset:'defensive',legacyProjection:true});
+ assert.equal(legacy.trial_policy.exit_sessions,5);
+ assert.equal(legacy.orders.at(-1).status,'DAILY_FILLED_CAP');
+ assert.equal(legacy.trades[0].exit_date,'2026-11-24');
+ const current=runtime.simulate(prefs,{exitPolicy:policy,trialPreset:'defensive'});
+ assert.equal(current.trial_policy.max_positions,4);
+ assert.equal(current.trades[0].exit_date,'2026-11-25');
+ assert.equal(current.counts.CAPACITY,1);
  assert.deepEqual(runtime.simulate(prefs,{exitPolicy:policy}),model);
  const oldIntent={...intents(1)[0],candidate_date:'2026-11-13',trigger_date:'2026-11-13'};
  const old=engine.replay({calendar,intents:[oldIntent],quotes:{get:quote}},prefs,{exitPolicy:policy});assert.equal(old.trades[0].exit_i-old.trades[0].entry_i,5);
@@ -158,10 +166,36 @@ test('preset day counts include purchase day and skip the holiday; model remains
 test('three-fill cap counts successful new fills, retaining lot and portfolio constraints',()=>{
  const q=(s,d)=>s==='1100'?{...quote(s,d),open:100,high:100,low:100,close:100,actual_close:100}:quote(s,d);
  const r=engine.replay({calendar,intents:intents(),quotes:{get:q}},prefs,{trialPreset:'defensive'});
- assert.equal(r.counts.UNFILLED_UNCERTAIN_ONE_PRICE,1);assert.equal(r.counts.FILLED,3);assert.equal(r.counts.DAILY_FILLED_CAP,1);assert(r.trades.every(t=>t.shares===100));
+ assert.equal(r.counts.UNFILLED_UNCERTAIN_ONE_PRICE,1);assert.equal(r.counts.FILLED,3);assert.equal(r.counts.CAPACITY,1);assert(r.trades.every(t=>t.shares===100));
+ const four=engine.replay({calendar,intents:intents(4),quotes:{get:quote}},prefs,{trialPreset:'defensive'});
+ assert.equal(four.counts.FILLED,3);assert.equal(four.counts.DAILY_FILLED_CAP,1);
  const expensive=()=>({...quote(),open:6000,high:6100,low:5900,close:6000,actual_close:6000});
  const cap=engine.replay({calendar,intents:intents(1),quotes:{get:expensive}},prefs,{trialPreset:'balanced'});assert.equal(cap.counts.LOT_EXCEEDS_ALLOCATION,1);
  const held=engine.replay({calendar,intents:intents(),quotes:{get:quote}},{...prefs,max_positions:2},{trialPreset:'balanced'});assert.equal(held.counts.FILLED,2);assert.equal(held.counts.CAPACITY,3);
+});
+
+test('defensive plan and replay reserve four slots before same-open exits without changing other modes',()=>{
+ const wave=(trigger_date,start,count)=>intents(count).map((e,i)=>({...e,candidate_date:trigger_date,trigger_date,symbol:String(start+i)}));
+ const all=[...intents(3),...wave('2026-11-17',1200,2),...wave('2026-11-24',1300,1),...wave('2026-11-25',1400,2)];
+ const config={...prefs,initial_cash_yen:1e6,max_positions:10,per_order_cap_yen:340000};
+ const quotes={get:quote},defense={trialPreset:'defensive'};
+ const simulate=(preferences=config,opts=defense)=>engine.replay({calendar,intents:all,quotes},preferences,opts);
+ const current=simulate();
+ assert.equal(current.orders.find(o=>o.symbol==='1201').status,'CAPACITY');
+ assert.equal(current.orders.find(o=>o.symbol==='1300').status,'CAPACITY');
+ assert.equal(current.orders.find(o=>o.symbol==='1400').status,'FILLED');
+ assert.equal(Math.max(...current.daily.map(day=>day.positions)),4);
+ assert.equal(Math.max(...simulate({...config,max_positions:2}).daily.map(day=>day.positions)),2);
+ for(const trialPreset of ['profit','balanced'])assert.ok(simulate(config,{trialPreset}).daily.some(day=>day.positions>4));
+ for(const [asOf,nextSession,slots] of [['2026-11-17','2026-11-18',1],['2026-11-24','2026-11-25',0],['2026-11-25','2026-11-26',3]]){
+  const past=calendar.filter(day=>day<=asOf),known=all.filter(e=>e.trigger_date<=asOf);
+  const result=engine.replay({calendar:past,intents:known,quotes},config,defense);
+  result.period=[past[0],asOf];
+  const plan=engine.planNextEntries({asOf,nextSession,intents:known,result,quotes:{get(){throw Error('future price read')}}},config,defense);
+  assert.equal(plan.open_slots,slots);
+  for(const item of plan.rows)assert.equal(item.status==='CAPACITY'?'CAPACITY':'FILLED',current.orders.find(o=>o.symbol===item.symbol).status);
+ }
+ assert.equal(config.max_positions,10);
 });
 
 test('invalid presets fail closed and missing preset exit prices do not delay settlement',()=>{
@@ -179,7 +213,7 @@ test('unresolved trial stops its account timeline without querying beyond prepar
 test('late trial settlements use the original fifth or eighth session open and preserve intervening orders',()=>{
  const days=[...calendar,'2026-12-01','2026-12-02','2026-12-03'];
  for(const [preset,due,observed] of [
-  ['defensive','2026-11-24','2026-11-26'],
+  ['defensive','2026-11-25','2026-11-27'],
   ['balanced','2026-11-24','2026-11-26'],
   ['profit','2026-11-27','2026-12-02'],
  ]){

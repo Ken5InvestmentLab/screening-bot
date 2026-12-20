@@ -286,7 +286,12 @@
   });
   const allCards=[...referenceRows,...eventCards];
   const primaryCards=allCards.filter(card=>card.primary),otherCards=allCards.filter(card=>!card.primary);
-  const referenceCards='<div class="cloud-reference-events" data-base-shares="'+shares+'" data-order-cap-yen="'+orderCap+'"><h3>仮想保有開始候補・終了銘柄</h3>'
+  const trial=model?.trial_policy;
+  const defensive=trial?.id==='defensive'&&trial.max_positions!==undefined;
+  if(defensive&&(!Number.isSafeInteger(trial.max_positions)||trial.max_positions<=0
+   ||!Number.isSafeInteger(trial.exit_sessions)||trial.exit_sessions<=0))throw Error('entry_rule_invalid');
+  const limits=defensive?' data-max-positions="'+trial.max_positions+'" data-exit-sessions="'+trial.exit_sessions+'"':'';
+  const referenceCards='<div class="cloud-reference-events" data-base-shares="'+shares+'" data-order-cap-yen="'+orderCap+'"'+limits+'><h3>仮想保有開始候補・終了銘柄</h3>'
    +'<div class="cloud-card-sort" role="group" aria-label="記録の並び順">'
    +[['kind','候補を先に'],['symbol','コード順'],['name','銘柄名順']].map(([value,label])=>'<button type="button" data-reference-sort="'+value+'" aria-pressed="'+(value==='kind')+'">'+label+'</button>').join('')
    +'</div><div class="cloud-stock-grid" data-reference-cards>'+(primaryCards.map(card=>card.markup).join('')

@@ -378,7 +378,9 @@ async function prepareNewAMemberProjection({ bundle, readyProof, readyProofSha25
   const fullModel = runtime.simulate(sharedPreferences, options);
   const currentModel = runtime.currentPortfolio(sharedPreferences, source.as_of,
     { ...options, fullResult: fullModel })?.result;
-  const scenarios = presets.map(([, trialPreset]) => runtime.simulate(sharedPreferences, { ...options, trialPreset }));
+  // V2/V3 keeps the originally published settlement evidence. Current operating
+  // levels are calculated in the versioned, independently verified reference.
+  const scenarios = presets.map(([, trialPreset]) => runtime.simulate(sharedPreferences, { ...options, trialPreset, legacyProjection: true }));
   const settlements = settlementEvidence(currentModel && currentModel !== fullModel ? [fullModel, currentModel] : [fullModel],
     scenarios, marketDays, source.as_of);
   const completed = completedHistory(episodes, settlements, current, marketDays, source.as_of);

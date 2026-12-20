@@ -1035,16 +1035,18 @@ function fixture(t) {
     ['defensive', 'medium', 'return_priority'].map(preset => page + '.' + preset));
   keys.push('data.dashboard', 'data.analytics', ...[
     'defensive', 'medium', 'return_priority'].map(preset => 'data.chart.' + preset),
-    completed, 'history.closed.return_priority.index');
-  function add(schema, label, ready = true, alter = () => {}) {
+    completed, 'history.closed.return_priority.index', 'history.closed.defensive.1', 'history.closed.defensive.index');
+  function add(schema, label, ready = true, alter = () => {}, display = (_item, text) => text) {
     const identity = sourceIdentity + '\n' + schema;
     const chunks = [];
     const variants = keys.map((item, index) => {
-      const markup = item.startsWith('data.') ? (item === 'data.analytics' ? '[{},{},{}]' : '[]')
+      const markup = display(item, item.startsWith('data.') ? (item === 'data.analytics' ? '[{},{},{}]' : '[]')
+        : item === 'history.closed.defensive.1' ? JSON.stringify({page:1,rows:[{date:'2026-11-02',symbol:'1234',label,
+          levels:[['FILLED',true,['2026-11-04',1000,100,100000],['2026-11-11',1020,2000,0.02]],null,null]}]})
         : item === completed ? JSON.stringify({ page: 1, rows: [{ date: '2026-11-02', symbol: '1234', label,
           levels: [null, null, ['HOLD_ENDED', true, ['2026-11-04', 1000, 100, 0], ['2026-11-13', 1020, 2000, 2]]] }] })
         : item.endsWith('.index') ? '{"names":[],"rows":[["2026-11-02","1234",null]]}'
-        : '<section>' + label + ':' + item + '</section>';
+        : '<section>' + label + ':' + item + '</section>');
       const json = JSON.stringify({ markup });
       chunks.push(json);
       return { item, bytes: Buffer.byteLength(markup), sha256: digest(markup),
@@ -1137,7 +1139,38 @@ test('same owner keeps V4 during V5 staging then selects V5 without changing pri
   assert.deepEqual(f.db.prepare('SELECT * FROM private_projection_ready').get(), ownerMarker);
 });
 
-test('corrupt READY V5 and V6 displays never fall back to earlier data', async t => {
+test('V7 changes only the selected defensive schedule and presents one consistent rule on both tiers',async t=>{
+  const {memberServices}=modules().load('new-a-member-services');
+  const f=fixture(t);
+  const sample=(item,text)=>item.startsWith('dashboard.')
+    ? '<table class="scenario-table" data-finite-table="holdings"><tbody><tr><td data-label="仮想買付日">2026-12-01</td><td data-label="仮想決済予定日">未確認</td></tr></tbody></table>' : text;
+  const v6=f.add('NEW_A_MEMBER_REFERENCE_V6','v6',true,undefined,sample);
+  const original=f.rows(v6.identity);
+  const v7=f.add('NEW_A_MEMBER_REFERENCE_V7','v7',false,undefined,sample);
+  const history=(tier,reader=f.reader)=>memberServices({current:async()=>source,reference:reader},'local-secret')
+    .aggregate(new Request('https://example.test/api/cloud/new-a-view/history.json?preset=defensive'),'user',tier);
+  const amount={base_shares:100,per_order_cap_yen:340000};
+  assert.match(await f.reader(source,'dashboard.defensive'),/2026-12-07/);
+  assert.deepEqual((await (await history('free')).json()).entry_rule,amount);
+  assert.equal((await (await history('premium')).json()).entry_rule,undefined);
+  let index;
+  const mixed=await history('premium',async (source,item,seen)=>{
+    if(item.endsWith('.index'))return index=f.reader(source,item,seen);
+    await index;v7.activate();return f.reader(source,item,seen);
+  });
+  assert.equal(mixed.status,409);
+  for(const tier of ['free','premium']){
+    const body=await (await history(tier)).json();
+    assert.deepEqual(body.entry_rule,{...amount,exit_sessions:6,max_positions:4});
+    assert.deepEqual(body.rows,[{date:'2026-11-02',symbol:'1234',state:'HOLD_ENDED'}]);
+  }
+  assert.match(await f.reader(source,'dashboard.defensive'),/2026-12-08/);
+  assert.match(await f.reader(source,'dashboard.medium'),/2026-12-07/);
+  assert.match(await f.reader(source,'dashboard.return_priority'),/2026-12-10/);
+  assert.deepEqual(f.rows(v6.identity),original);
+});
+
+test('corrupt READY V5, V6 and V7 displays never fall back to earlier data', async t => {
   const changes = {
     'wrong marker': (f, current) => f.db.prepare(
       'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
@@ -1155,12 +1188,13 @@ test('corrupt READY V5 and V6 displays never fall back to earlier data', async t
       'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
       .run(JSON.stringify({ digest: current.hash, padding: 'x'.repeat(128) }), current.identity),
   };
-  for (const version of [5, 6]) {
+  for (const version of [5, 6, 7]) {
     for (const [name, corrupt] of Object.entries(changes)) await t.test('V' + version + ' ' + name, async t => {
       const f = fixture(t);
       f.add('NEW_A_MEMBER_REFERENCE_V3', 'valid-v3');
       f.add('NEW_A_MEMBER_REFERENCE_V4', 'valid-v4');
-      if (version === 6) f.add('NEW_A_MEMBER_REFERENCE_V5', 'valid-v5');
+      if (version >= 6) f.add('NEW_A_MEMBER_REFERENCE_V5', 'valid-v5');
+      if (version === 7) f.add('NEW_A_MEMBER_REFERENCE_V6', 'valid-v6');
       const current = f.add('NEW_A_MEMBER_REFERENCE_V' + version, 'current');
       corrupt(f, current);
       await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
@@ -1168,7 +1202,7 @@ test('corrupt READY V5 and V6 displays never fall back to earlier data', async t
   }
 });
 
-for (const version of [5, 6]) {
+for (const version of [5, 6, 7]) {
   test('V' + version + ' requires its exact owner generation and requested variant', async t => {
     const current = 'NEW_A_MEMBER_REFERENCE_V' + version;
     const previous = 'NEW_A_MEMBER_REFERENCE_V' + (version - 1);

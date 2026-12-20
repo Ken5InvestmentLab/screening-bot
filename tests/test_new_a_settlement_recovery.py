@@ -76,14 +76,39 @@ class ScheduledExitRecovery(unittest.TestCase):
         self.gaps.clear()
         self.assertEqual(self.recover(), {})
 
-    def test_eighth_session_is_the_only_other_supported_due_date(self):
-        self.gaps = {(SYMBOL, CALENDAR[9])}
-        self.observed = {(SYMBOL, CALENDAR[8]): bar(close=200)}
+    def test_only_fifth_sixth_and_eighth_session_opens_are_eligible(self):
+        # The trigger is at index 1. Entry at index 2 counts as session 1.
+        for session in (4, 5, 6, 7, 8):
+            with self.subTest(session=session):
+                anchor, due = CALENDAR[session:session + 2]
+                self.gaps = {(SYMBOL, due)}
+                self.observed = {(SYMBOL, anchor): bar(close=200)}
+                frame = pd.DataFrame([
+                    dict(symbol=SYMBOL, date=pd.Timestamp(anchor), **self.anchor),
+                    dict(symbol=SYMBOL, date=pd.Timestamp(due), **self.due),
+                ])
+                expected = {(SYMBOL, due)} if session in (5, 6, 8) else set()
+                self.assertEqual(set(self.recover(frame)), expected)
+
+    def test_sixth_session_open_is_only_visible_after_later_observation(self):
+        anchor, due, later = CALENDAR[6:9]
+        self.gaps = {(SYMBOL, due)}
+        self.observed = {(SYMBOL, anchor): bar(close=200)}
         frame = pd.DataFrame([
-            dict(symbol=SYMBOL, date=pd.Timestamp(CALENDAR[8]), **self.anchor),
-            dict(symbol=SYMBOL, date=pd.Timestamp(CALENDAR[9]), **self.due),
+            dict(symbol=SYMBOL, date=pd.Timestamp(anchor), **self.anchor),
+            dict(symbol=SYMBOL, date=pd.Timestamp(due), **self.due),
+            dict(symbol=SYMBOL, date=pd.Timestamp(later), **bar(actual_open=199)),
         ])
-        self.assertEqual(set(self.recover(frame)), {(SYMBOL, CALENDAR[9])})
+        # Even a caller supplying future trading dates cannot settle early.
+        for as_of in (anchor, due):
+            self.assertEqual(recover_scheduled_exits(
+                self.pipeline, frame, CALENDAR, [INTENT], self.quote, frozen_end=CALENDAR[1],
+                as_of=as_of, restrictions={}, identity_unverified_before={}, source_hash="a" * 64), {})
+        self.assertEqual(self.recover(frame.drop(index=1), as_of=later), {})
+        receipt = self.recover(frame, as_of=later)
+        self.assertEqual(receipt[(SYMBOL, due)]["price"], {"open": 95, "factor": 2, "observed_after": later})
+        self.assertEqual(self.recover(frame, as_of=due), {})
+        self.assertEqual(self.recover(frame), receipt)
 
     def test_bundle_keeps_recovery_out_of_the_ordinary_quote_slots(self):
         with tempfile.TemporaryDirectory() as folder:

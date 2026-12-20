@@ -43,12 +43,14 @@ def recover_scheduled_exits(pipeline, source, calendar, intents, quote, *, froze
     for intent in intents:
         symbol = intent["symbol"]
         entry = index[intent["trigger_date"]] + 1
-        for offset in (4, 7):
-            if entry + offset >= len(calendar) - 1:
+        # The entry session counts as day one for all three shared presets.
+        for sessions in (5, 6, 8):
+            due_index = entry + sessions - 1
+            if due_index >= len(calendar) - 1:
                 continue
-            due = calendar[entry + offset]
+            due = calendar[due_index]
             key = (symbol, due)
-            if (due > frozen_end and key in gaps
+            if (frozen_end < due < as_of and key in gaps
                     and intent["candidate_date"] >= identity_unverified_before.get(symbol, "")
                     and not _restricted(restrictions.get(symbol, ()), calendar[entry], due)
                     and quote(symbol, due) is None):

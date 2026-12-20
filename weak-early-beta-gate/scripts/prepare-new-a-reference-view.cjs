@@ -13,7 +13,7 @@ const {
   readBounded, safeHistory, sharedAnalytics, sharedChart,
 } = require('./prepare-new-a-member-projection.cjs');
 const { identityHold } = require('./new-a-ui-source/presentation-adapter.cjs');
-const { planNextEntries } = require('./new-a-ui-source/engine/finite-engine.cjs');
+const { planNextEntries, trialPreferences, trialTerms } = require('./new-a-ui-source/engine/finite-engine.cjs');
 function browserExport(name) {
   const filename = path.join(__dirname, 'new-a-ui-source/assets', name);
   const module = { exports: {} };
@@ -26,7 +26,6 @@ const finitePresentation = browserExport('finite-controller.js');
 
 const proofLimit = 1024 * 1024;
 const historyIndexLimit = 512 * 1024;
-const preferences = Object.freeze({ ...SHARED_TRIAL_DEFAULTS });
 const watchSection = '<section class="panel" aria-labelledby="new-a-watch-heading">';
 
 function dashboardAdapter(history) {
@@ -48,7 +47,7 @@ function dashboardAdapter(history) {
   };
 }
 
-function dashboardReferenceMarkup({ current, presentations, calendar, dashboardCloses, runtime, result, portfolio, adapter, entryPlan }) {
+function dashboardReferenceMarkup({ current, presentations, calendar, dashboardCloses, runtime, result, portfolio, adapter, entryPlan, preferences }) {
   assert(current && dashboardCloses?.date === current.as_of, 'Dashboard snapshot and quote date must match');
   const model = portfolio?.result ?? (result.period.at(-1) === current.as_of ? result : null);
   const dashboardYear = portfolio?.basis === 'LATEST_YEAR_STANDALONE' ? portfolio.result : null;
@@ -100,6 +99,7 @@ async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }
   const variants = {};
   const models = {};
   for (const [preset, trialPreset] of presets) {
+    const preferences = trialPreferences(SHARED_TRIAL_DEFAULTS, trialTerms(trialPreset));
     const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset };
     const result = data.runtime.simulate(preferences, options);
     models[preset] = result;

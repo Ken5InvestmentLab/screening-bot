@@ -12,7 +12,7 @@ from .member_publisher import (
 
 
 # Keep previously published projections intact when the shared order cap changes.
-SCHEMA = "NEW_A_MEMBER_REFERENCE_V6"
+SCHEMA = "NEW_A_MEMBER_REFERENCE_V7"
 READY_INDEX = 10_000
 MAX_VARIANT_BYTES = 512 * 1024
 MAX_INDEX_BYTES = 1024 * 1024

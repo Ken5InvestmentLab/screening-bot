@@ -182,7 +182,17 @@ test('one public entry-rule block explains the selected level without account am
     assert.doesNotMatch(markup, /details|summary|hidden|data-symbol|cash_yen|現在の現金|[0-9]{4}-[0-9]{2}-[0-9]{2}/);
     assert.doesNotMatch(markup, /見送られた場合に開始対象|繰り上げ|自動.*代入/);
     const shared = modules().load('new-a-preferences').SHARED_TRIAL_DEFAULTS;
-    assert.equal(markup, rules(preset, shared));
+    const limits = modules().load('new-a-member-reference').defensiveRule;
+    const active = preset === 'defensive' ? {...shared,...limits} : shared;
+    assert.equal(markup, rules(preset, active));
+    assert.doesNotMatch(rules(preset, shared), /最大4銘柄|6営業日目/);
+    if (preset === 'defensive') {
+      const policy = require('../weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs').trialTerms(preset);
+      assert.equal(policy.exit_sessions,limits.exit_sessions);
+      assert.equal(policy.max_positions,limits.max_positions);
+      assert.match(markup,/同時保有は最大4銘柄.*当日決済分を含む.*6営業日目の始値/);
+      assert.throws(() => rules(preset,{...active,exit_sessions:5}),/entry_rule_invalid/);
+    } else assert.doesNotMatch(markup, /最大4銘柄|6営業日目/);
     assert.match(rules(preset, null), /100株・1注文50万円まで（始値5,000円以下）/);
     assert.match(rules(preset, {...shared,base_shares:200}), /200株・1注文34万円まで（始値1,700円以下）/);
   }
@@ -198,6 +208,17 @@ const nextToken = 'b'.repeat(64);
 const initialSession = 'c'.repeat(64);
 const nextSession = 'd'.repeat(64);
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('defensive history and filtered history show the verified settlement day, including V6 fallback',()=>{
+  const settled=['FILLED',true,['2026-11-17',1000,100,100000],['2026-11-25',1010,1000,0.01]];
+  const row={date:'2026-11-11',symbol:'1234',companyName:'試験',levels:[settled,settled,settled]};
+  const v6={base_shares:100,per_order_cap_yen:340000};
+  const v7={...v6,max_positions:4,exit_sessions:6};
+  for(const [preset,rule,day] of [['defensive',v7,6],['defensive',null,5],['defensive',v6,5],['medium',v6,5],['return_priority',v6,8]]){
+    for(const text of [referenceHistoryTable([row],preset,rule),historyContent([],1,[row],preset,rule)])
+      assert.match(text,new RegExp('<small>'+day+'営業日目</small>'));
+  }
+});
 
 test('older browser abort signals use a cleared timer and always reject with a usable error', async () => {
   const timers = new Map();

@@ -229,11 +229,20 @@ function history(rows, premiumPage) {
 const historyColumns = [
   '検出日','銘柄','試算条件','状況','試算開始日・始値','決済日・始値','試算損益',
 ];
-function referenceHistoryTable(rows, preset) {
+function currentEntryRule(preset) {
+  return {base_shares:100, per_order_cap_yen:340000,
+    ...(preset === 'defensive' ? {max_positions:4,exit_sessions:6} : {})};
+}
+function holdingRule(preset, rule) {
+  if (rule?.exit_sessions === undefined && (rule?.max_positions === undefined || rule.max_positions === 10)) return null;
+  if (preset !== 'defensive' || rule.max_positions !== 4 || rule.exit_sessions !== 6) throw Error('entry_rule_invalid');
+  return rule;
+}
+function referenceHistoryTable(rows, preset, entryRule = currentEntryRule(preset)) {
   rows=settledHistoryRows(rows,preset);
   if (rows.length === 0) return '<p class="note">該当する銘柄がありません。</p>';
   const level = Object.keys(names).indexOf(preset);
-  const sessions = preset === 'return_priority' ? 8 : 5;
+  const sessions = holdingRule(preset, entryRule)?.exit_sessions ?? (preset === 'return_priority' ? 8 : 5);
   const headers = historyColumns.map((label,index) => '<div' + (index === 6 ? ' class="number"' : '') + '>'
     + label + (index === 5 ? '<small>' + sessions + '営業日目</small>' : '') + '</div>').join('');
   const records = rows.map(row => {
@@ -307,7 +316,7 @@ function entryPlanMessage(status) {
   if (Object.hasOwn(reasons, status)) return { title: '見送り予定', reason: reasons[status] };
   return { title: '開始予定未確認', reason: '判定データ未確認' };
 }
-function entryRulesMarkup(selected = 'return_priority', entryRule = { base_shares:100, per_order_cap_yen:340000 }) {
+function entryRulesMarkup(selected = 'return_priority', entryRule = currentEntryRule(selected)) {
   if (!Object.hasOwn(names, selected)) throw Error('preset_unavailable');
   // A retained reference with no published rule predates V6 and its lower cap.
   const { base_shares: shares, per_order_cap_yen: amount } = entryRule ?? { base_shares:100, per_order_cap_yen:500000 };
@@ -315,10 +324,13 @@ function entryRulesMarkup(selected = 'return_priority', entryRule = { base_share
   const amountText = amount % 10000 === 0 ? number(amount / 10000) + '万円' : wholeYen(amount) + '円';
   const priceText = amount % shares === 0 ? '（始値' + wholeYen(amount / shares) + '円以下）' : '';
   const cap = selected === 'medium' ? '1日の開始件数に上限なし' : '1日最大3銘柄';
+  const rule = holdingRule(selected, entryRule);
+  const limits = rule ? '<li>同時保有は最大' + rule.max_positions + '銘柄（当日決済分を含む）</li>'
+    + '<li>買付日を含めて' + rule.exit_sessions + '営業日目の始値で決済</li>' : '';
   return '<div class="cloud-entry-rules" data-common-entry-rules><p class="cloud-entry-rules-heading">'
     + '<strong>仮想保有の開始条件</strong><span>' + names[selected] + ' · ' + cap + '</span></p>'
     + '<ul><li>次の営業日の始値で判定</li><li>' + number(shares) + '株・1注文' + amountText + 'まで' + priceText + '</li>'
-    + '<li>残資金・保有枠の範囲内／同じ銘柄の重複なし</li>'
+    + limits + '<li>残資金・保有枠の範囲内／同じ銘柄の重複なし</li>'
     + '<li>有効な日足・正の出来高・値幅を確認</li><li>監視開始が早い順（同日は優先度・コード順）</li></ul>'
     + '<p class="note">始値・出来高などの条件と残資金、他の候補の成立状況で予定が確定します。</p></div>';
 }
@@ -373,19 +385,19 @@ function premiumHeading(mode, asOf, selected) {
     + esc(asOf) + '">' + esc(asOf) + '</time></p><h1>' + titleFor(mode) + '</h1></div>'
     + operatingLevel(selected) + '</div>';
 }
-function historyContent(rows, historyPage, referenceRows, selected) {
+function historyContent(rows, historyPage, referenceRows, selected, entryRule) {
   return referenceRows
-    ? historyFilters() + '<div id="member-history-results">' + referenceHistoryTable(referenceRows, selected) + '</div>'
+    ? historyFilters() + '<div id="member-history-results">' + referenceHistoryTable(referenceRows, selected, entryRule) + '</div>'
     : history(rows, historyPage);
 }
-function historyPanel(rows, historyPage, referenceRows, selected, deferHistory) {
+function historyPanel(rows, historyPage, referenceRows, selected, deferHistory, entryRule) {
   return '<section class="panel" id="history" tabindex="-1" aria-labelledby="member-history-heading">'
     + '<h2 id="member-history-heading">検出履歴</h2>'
     + (deferHistory
       ? '<p id="member-history-state" role="status"></p>'
         + '<button type="button" class="settings-secondary" id="member-history-open">検出履歴を表示</button>'
         + '<div id="member-history-content"></div>'
-      : historyContent(rows, historyPage, referenceRows, selected)) + '</section>';
+      : historyContent(rows, historyPage, referenceRows, selected, entryRule)) + '</section>';
 }
 function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, referenceHistoryRows, deferHistory, entryRule}, current) {
   if (!Array.isArray(dashboard?.today) || !Array.isArray(dashboard?.watching)) throw Error('dashboard_unavailable');
@@ -402,7 +414,7 @@ function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, r
     + '<section class="panel" aria-labelledby="member-watching-heading"><div class="cloud-section-head">'
     + '<h2 id="member-watching-heading">現在の監視</h2><span class="badge">' + dashboard.watching.length + '銘柄</span></div>'
     + currentWatch(dashboard.watching) + '</section>'
-    + historyPanel(rows, historyPage, referenceHistoryRows, selected, deferHistory);
+    + historyPanel(rows, historyPage, referenceHistoryRows, selected, deferHistory, entryRule);
 }
 function lockedStockPanels(selected, entryRule) {
   const sections = [

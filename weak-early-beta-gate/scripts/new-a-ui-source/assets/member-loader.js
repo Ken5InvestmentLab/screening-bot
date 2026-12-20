@@ -443,9 +443,11 @@
       if (heading) heading.textContent = '銘柄一覧';
       group.querySelector(':scope > [data-common-entry-rules]')?.remove();
       // Read the rule from this exact dashboard. Before V6 both attributes are absent.
-      const { baseShares, orderCapYen } = group.dataset ?? {};
-      const entryRule = baseShares === undefined && orderCapYen === undefined ? null
-        : { base_shares: Number(baseShares), per_order_cap_yen: Number(orderCapYen) };
+      const { baseShares, orderCapYen, maxPositions, exitSessions } = group.dataset ?? {};
+      const entryRule = [baseShares,orderCapYen,maxPositions,exitSessions].every(value => value === undefined) ? null
+        : { base_shares: Number(baseShares), per_order_cap_yen: Number(orderCapYen),
+            ...(maxPositions !== undefined || exitSessions !== undefined
+              ? {max_positions:Number(maxPositions),exit_sessions:Number(exitSessions)} : {}) };
       group.insertAdjacentHTML('afterbegin', g.NewAMemberPresentation.entryRulesMarkup(selected, entryRule));
       const labelOrder = group.querySelector('[data-reference-sort="kind"]');
       if (labelOrder) labelOrder.textContent = 'ラベル順';
@@ -840,7 +842,7 @@
         if (!active() || !await verifyAccess() || !active()) return;
         const rows = result.rows;
         updateScope(rows);
-        target.innerHTML = ui.referenceHistoryTable(rows, selected);
+        target.innerHTML = ui.referenceHistoryTable(rows, selected, native.entryRule);
         notice.textContent = '損益確定済み ' + (result.total ?? resultPage * size).toLocaleString('ja-JP')
           + (result.hasMore ? '件以上' : '件');
         const nav = historyPagination(resultPage, resultPage + (result.hasMore ? 1 : 0), number => {
@@ -1036,7 +1038,7 @@
         }
       }
       scope.rows = rows;
-      region.innerHTML = ui.historyContent(basic, number, detailed, selected);
+      region.innerHTML = ui.historyContent(basic, number, detailed, selected, history.entry_rule ?? null);
       notice.textContent = detailed ? '' : '検出履歴の詳細を読み込めませんでした。';
       button.textContent = '再試行';
       button.hidden = !!detailed;
@@ -1046,7 +1048,7 @@
       const go = next => readHistory(Math.ceil(next / pagesPerPart), true, (next - 1) % pagesPerPart * size);
       const nav = historyPagination(current, total, go, pagesPerPart === 1 || knownPageCount !== undefined);
       if (nav && (!referenceRows || !document.getElementById('member-history-filters'))) (document.getElementById('member-history-results') ?? region).append(nav);
-      if (referenceRows) mountHistorySearch({ rows: referenceRows, page: number, pages: history.pages, visible: detailed, nav },
+      if (referenceRows) mountHistorySearch({ rows: referenceRows, page: number, pages: history.pages, visible: detailed, nav, entryRule: history.entry_rule ?? null },
         scope, dashboardItems, () => readHistory(1));
     }
 

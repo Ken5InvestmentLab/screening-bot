@@ -1,6 +1,6 @@
 import { completedHistoryRequest, completedFundamentalRequest, closedAtPreset } from './new-a-completed-history';
 import type { MemberTier, RoleIdentity, RoleServices } from './new-a-role-facade';
-import { currentReferenceSchema, memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
+import { currentReferenceSchema, defensiveRule, sharedCapSchema, memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
 import { SHARED_TRIAL_DEFAULTS } from './new-a-preferences';
 import { validateRows } from './new-a-member-projection';
 import { memberFrame } from './new-a-member-frame.generated';
@@ -160,10 +160,14 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
           || !page.rows.every((row:unknown)=>closedAtPreset(row,level!,source.as_of))) return json({error:'source_unavailable'},503);
         const pages=Math.max(1,Math.ceil(index.rows.length/100));
         if(Number(raw)>pages)return json({error:'page_not_found'},404);
-        // Free home only loads history. Older displays retain their original rule.
+        // A V6 fallback already uses 340,000 yen but still settles on day five.
+        // Both tiers need the rules of the exact settled-history snapshot.
         const { base_shares, per_order_cap_yen } = SHARED_TRIAL_DEFAULTS;
-        const entry_rule = tier === 'free' && verifiedSchemas.has(currentReferenceSchema)
-          ? { base_shares, per_order_cap_yen } : undefined;
+        const currentDisplay = verifiedSchemas.has(currentReferenceSchema);
+        const entry_rule = currentDisplay && level === 'defensive'
+          ? { base_shares, per_order_cap_yen, ...defensiveRule }
+          : tier === 'free' && (currentDisplay || verifiedSchemas.has(sharedCapSchema))
+            ? { base_shares, per_order_cap_yen } : undefined;
         return json({...capture,entry_rule,page:Number(raw),pages,rows:page.rows.map((row:Record<string,unknown>)=>({
           date:row.date,symbol:row.symbol,state:'HOLD_ENDED'}))});
         }

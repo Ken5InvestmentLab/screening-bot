@@ -518,17 +518,17 @@ test('holding total sums displayed amounts and keeps unknown prices unknown',()=
  for(const values of [['未確認'],['+500円','未確認'],['1,20円'],['+2%'],['NaN円']])a.equal(ui.holdingProfitTotal(values),null);
 });
 
-test('selected history shows 5 or 8 session actual settlements and colors only nonzero profit',()=>{
+test('selected history shows the 6, 5 or 8 session settlement and colors only nonzero profit',()=>{
  const entry=['2026-11-02',100,100,10000];
  const row={date:'2026-11-01',symbol:'234A',companyName:'合成',chartAllowed:true,signalClose:99,
   d5:['2026-11-06',99991,false],d6:['2026-11-09',99992,false],
-  levels:[['FILLED',true,entry,['2026-11-06',110,1000,.1]],
+  levels:[['FILLED',true,entry,['2026-11-10',110,1000,.1]],
    ['FILLED',true,entry,['2026-11-06',90,-1000,-.1]],
    ['FILLED',true,entry,['2026-11-11',100,0,0]]]};
  const defensive=ui.referenceHistoryTable([row],'defensive'),medium=ui.referenceHistoryTable([row],'medium'),profit=ui.referenceHistoryTable([row],'return_priority');
- a.match(defensive,/決済日・始値<small>5営業日目/);a.match(medium,/決済日・始値<small>5営業日目/);
+ a.match(defensive,/決済日・始値<small>6営業日目/);a.match(medium,/決済日・始値<small>5営業日目/);
  a.match(profit,/決済日・始値<small>8営業日目/);
- a.match(defensive,/2026-11-06<small>寄付 110円/);a.match(medium,/2026-11-06<small>寄付 90円/);
+ a.match(defensive,/2026-11-10<small>寄付 110円/);a.match(medium,/2026-11-06<small>寄付 90円/);
  a.match(profit,/2026-11-11<small>寄付 100円/);
  a.match(defensive,/cloud-history-result positive"><strong>\+1,000円<\/strong><small>\+10%/);
  a.match(medium,/cloud-history-result negative"><strong>-1,000円<\/strong><small>-10%/);

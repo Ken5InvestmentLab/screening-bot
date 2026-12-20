@@ -40,14 +40,50 @@
     }
   }
 
+  // Read the terms published with this overview, including older order limits.
+  // Keep the original values if a retained layout cannot be split safely.
+  function showPriceLimits(summary) {
+    const fields = new Map(Array.from(summary.querySelectorAll('dt'), dt => [dt.textContent, dt]));
+    const watch = fields.get('株価上限');
+    const limits = fields.get('保有・注文上限');
+    if (watch) watch.textContent = '監視開始日の終値';
+    if (!watch || !limits) return;
+    const lot = fields.get('株数・手数料');
+    const shares = lot?.nextElementSibling?.textContent.match(/^([\d,]+)株・/);
+    const caps = limits.nextElementSibling?.textContent.match(/^([\d,]+銘柄)・([\d,]+)円$/);
+    if (!shares || !caps) return;
+    const quantity = Number(shares[1].replaceAll(',', ''));
+    const amount = Number(caps[2].replaceAll(',', ''));
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(amount)
+        || amount <= 0 || amount % quantity !== 0) return;
+
+    function field(label, value) {
+      const group = document.createElement('div');
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = label;
+      dd.textContent = value;
+      group.append(dt, dd);
+      return group;
+    }
+    limits.textContent = '同時保有上限';
+    limits.nextElementSibling.textContent = caps[1];
+    summary.prepend(
+      watch.parentElement, field('仮想買付日の始値', number(amount / quantity) + '円以下'),
+      lot.parentElement, field('1注文の上限', caps[2] + '円'),
+    );
+  }
+
   function mount(root, loadDaily) {
     root.querySelector('section[aria-labelledby="analytics-export"]')?.remove();
     // The retained overview predates display-only account settings. Update the
     // member presentation without changing the published simulation or Free view.
-    const conditions = root.querySelector('#cloud-applied-summary')?.closest('details');
+    const summary = root.querySelector('#cloud-applied-summary');
+    const conditions = summary?.closest('details');
     const heading = conditions?.querySelector('summary');
     if (heading) {
       heading.textContent = '成績の試算条件';
+      showPriceLimits(summary);
       conditions.querySelector('a[href="./weak_early_beta_settings.html"]')?.remove();
       const explanation = document.createElement('p');
       explanation.className = 'note';

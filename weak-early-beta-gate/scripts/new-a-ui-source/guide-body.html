@@ -4,7 +4,7 @@
 <section class="cloud-help-section" aria-labelledby="cloud-help-labels-title">
 <h3 id="cloud-help-labels-title">ラベルの見方</h3>
 <dl class="cloud-help-labels">
-<div><dt><span class="cloud-transition cloud-transition--watch-start">監視開始</span></dt><dd>株価がもみ合う中、直近5取引日の平均売買代金が、その前の20取引日の平均の<strong>1.3倍以上</strong>になると、監視入りを判定します。</dd></div>
+<div><dt><span class="cloud-transition cloud-transition--watch-start">監視開始</span></dt><dd>株価がもみ合う中、直近5取引日の平均売買代金が、その前の20取引日の平均の<strong>1.3倍以上</strong>になると、監視入りを判定します。<strong>監視開始日の終値に上限はありません。</strong></dd></div>
 <div><dt><span class="cloud-transition cloud-transition--watch-end">監視終了</span></dt><dd>終値が支持線を下回るか抵抗線を上回り、その差が<strong>2%超</strong>になると終了します。開始候補にならないまま<strong>20取引日後</strong>を迎えたときも終了します。</dd></div>
 <div><dt><span class="cloud-transition cloud-transition--entry-candidate">仮想保有開始候補</span></dt><dd>支持線付近で反発し、終値が支持線より<strong>3%以上</strong>高くなると候補に進みます。次の取引日の始値で仮想保有を始めるか判定します。</dd></div>
 <div><dt><span class="cloud-transition cloud-transition--hold-start">仮想保有開始</span></dt><dd>始値・残資金・保有枠などの条件を満たし、仮想保有を始めた銘柄です。</dd></div>
@@ -23,7 +23,12 @@
 </dl>
 <p>元手は全レベル共通で100万円です。中間と利益優先は同時に最大10銘柄まで保有できます。</p>
 <p>その日の始値で決済する銘柄も当日の保有枠に含めます。たとえば守りで前日から3銘柄を保有している場合、新たに始められるのは最大1銘柄です。</p>
-<p>1回の注文は<strong>100株で34万円まで</strong>です。次の取引日の<strong>始値が3,400円以下</strong>でも、残資金が100株分に足りない場合や保有枠に空きがない場合は見送ります。</p>
+</section>
+<section class="cloud-help-section" aria-labelledby="cloud-help-price-title">
+<h3 id="cloud-help-price-title">監視と仮想買付の株価条件</h3>
+<p>終値が3,400円を超える銘柄も監視の対象です。仮想保有開始候補になった<strong>次の取引日の始値</strong>で買付を判定します。</p>
+<p>1回の注文は<strong>100株で34万円まで</strong>です。たとえば監視開始日の終値が3,600円でも、仮想買付日の始値が3,300円なら100株で33万円となり、注文上限に収まります。</p>
+<p><strong>始値が3,400円以下</strong>でも、残資金が100株分に足りない場合や保有枠に空きがない場合は見送ります。</p>
 </section>
 <section class="cloud-help-section cloud-help-disclaimer" aria-labelledby="cloud-help-disclaimer-title">
 <h3 id="cloud-help-disclaimer-title">免責事項</h3>

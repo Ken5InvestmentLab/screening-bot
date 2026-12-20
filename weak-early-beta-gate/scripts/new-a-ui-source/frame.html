@@ -315,6 +315,8 @@ body[data-page="settings"] .topbar a[aria-disabled="true"]{opacity:.55;cursor:wa
 .actions .cloud-stock-action:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 @media(max-width:760px){.actions > :is(button,a).cloud-stock-action{inline-size:calc(4em + 22px);min-block-size:44px;font-size:14px;padding:8px 10px}}
 @media(max-width:350px){.cloud-stock-grid{grid-template-columns:1fr}}
+#cloud-applied-summary dt,#cloud-help-dialog .cloud-help-copy p{font-size:inherit}
+@media(max-width:360px){#cloud-applied-summary{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){[data-finite-table="holdings"] td[data-label="評価損益"]{grid-column:1/-1}}
 .cloud-settings-current .filter-field{margin:0}
 .cloud-settings-current [role="tabpanel"][hidden]{display:none}

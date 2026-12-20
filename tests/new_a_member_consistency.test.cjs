@@ -854,16 +854,49 @@ test('publication check respects access loss, stale responses, unchanged dates a
   }
 });
 
-test('retained Premium analytics presents common assumptions without a display-settings link',()=>{
+test('retained Premium analytics distinguishes watch close from order open without a display-settings link',()=>{
   const heading=element('summary');
   heading.after=node=>{heading.explanation=node;};
   const link=element('a');
   const panel={querySelector:selector=>selector==='summary'?heading:selector.startsWith('a[')?link:null};
-  const applied={closest:selector=>selector==='details'?panel:null};
   const context={NewAMemberPresentation:presenter.module.exports,document:{createElement:element}};
   vm.runInNewContext(fs.readFileSync(path.join(assets,'reference-analytics.js'),'utf8'),context);
-  context.NewAReferenceAnalytics.mount({querySelector:selector=>selector==='#cloud-applied-summary'?applied:null,
-    querySelectorAll:()=>[]});
+  function mount(positions,amount,shares='100株',price='上限なし') {
+    const applied=element('dl');
+    applied.closest=selector=>selector==='details'?panel:null;
+    applied.querySelectorAll=selector=>selector==='dt'?applied.children.map(row=>row.children[0]):[];
+    applied.prepend=(...rows)=>applied.replaceChildren(...rows,...applied.children.filter(row=>!rows.includes(row)));
+    for (const [label,value] of [
+      ['決済方法','運用レベル別'],['株価上限',price],
+      ['株数・手数料',shares+'・片道 0%'],['保有・注文上限',positions+'銘柄・'+amount+'円'],
+    ]) {
+      const row=element('div'),dt=element('dt'),dd=element('dd');
+      dt.textContent=label;
+      dd.textContent=value;
+      dt.parentElement=row;
+      dt.nextElementSibling=dd;
+      row.append(dt,dd);
+      applied.append(row);
+    }
+    context.NewAReferenceAnalytics.mount({querySelector:selector=>selector==='#cloud-applied-summary'?applied:null,
+      querySelectorAll:()=>[]});
+    return applied.children.map(row=>row.children.map(item=>item.textContent));
+  }
+  for (const positions of [4,10]) {
+    assert.deepEqual(mount(positions,'340,000'),[
+      ['監視開始日の終値','上限なし'],['仮想買付日の始値','3,400円以下'],
+      ['株数・手数料','100株・片道 0%'],['1注文の上限','340,000円'],
+      ['決済方法','運用レベル別'],['同時保有上限',positions+'銘柄'],
+    ]);
+  }
+  assert.deepEqual(mount(20,'500,000','200株','4,000円').slice(0,2),[
+    ['監視開始日の終値','4,000円'],['仮想買付日の始値','2,500円以下'],
+  ]);
+  for (const [amount,shares] of [['340,000','0株'],['340,001','100株'],['340,000','不明']]) {
+    const original=mount(10,amount,shares);
+    assert.equal(original.length,4);
+    assert.deepEqual(original.at(-1),['保有・注文上限','10銘柄・'+amount+'円']);
+  }
   assert.equal(heading.textContent,'成績の試算条件');
   assert.match(heading.explanation.textContent,/全会員共通/);
   assert.equal(link.isConnected,false);

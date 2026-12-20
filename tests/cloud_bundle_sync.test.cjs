@@ -39,6 +39,10 @@ function checkHelp(html){
  assert.match(popup,/元手は全レベル共通で100万円.*中間と利益優先は同時に最大10銘柄/);
  assert.match(popup,/守り<\/dt>.*同時に保有できるのは<strong>最大4銘柄/);
  assert.match(popup,/前日から3銘柄を保有.*最大1銘柄/);
+ assert.match(labels,/監視開始日の終値に上限はありません/);
+ assert.match(popup,/監視と仮想買付の株価条件/);
+ assert.match(popup,/終値が3,400円を超える銘柄も監視の対象です。仮想保有開始候補になった<strong>次の取引日の始値<\/strong>で買付を判定/);
+ assert.match(popup,/監視開始日の終値が3,600円でも、仮想買付日の始値が3,300円なら100株で33万円/);
  assert.match(popup,/100株で34万円まで/);
  assert.match(popup,/始値が3,400円以下.*残資金が100株分に足りない場合や保有枠に空きがない場合は見送り/);
  assert.doesNotMatch(popup,/50万円|5,000円/);

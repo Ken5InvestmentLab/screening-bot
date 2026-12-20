@@ -2776,6 +2776,21 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_MEMBER_LINKS", review.MEMBER_LINKS_REVIEW_SCHEMA,
                                       paths, "weak-early-beta-gate/src/new-a-role-facade.ts")
 
+    def test_price_labels_requires_exact_reviewed_scope_bytes_and_authorization(self):
+        paths = frozenset({
+            "tests/cloud_bundle_sync.test.cjs",
+            "tests/new_a_member_consistency.test.cjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/reference-analytics.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/frame.html",
+            "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html",
+        })
+        self.assertEqual(review.PRICE_LABELS_REVIEW_SCHEMA, "NEW_A_MEMBER_PRICE_LABELS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._PRICE_LABELS_BASELINE, "c5fb0b97fcd62f3800bdf81e5ece9e697cbf1c0c")
+        self.assertEqual(review._PRICE_LABELS_PRODUCT_PATHS, paths)
+        self.assertRegex(review._PRICE_LABELS_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_PRICE_LABELS", review.PRICE_LABELS_REVIEW_SCHEMA,
+                                      paths, "weak-early-beta-gate/scripts/new-a-ui-source/assets/reference-analytics.js")
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
                                  *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)

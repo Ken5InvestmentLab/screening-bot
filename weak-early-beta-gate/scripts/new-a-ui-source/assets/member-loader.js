@@ -442,7 +442,11 @@
       const heading = group.querySelector(':scope > h3');
       if (heading) heading.textContent = '銘柄一覧';
       group.querySelector(':scope > [data-common-entry-rules]')?.remove();
-      group.insertAdjacentHTML('afterbegin', g.NewAMemberPresentation.entryRulesMarkup(selected));
+      // Read the rule from this exact dashboard. Before V6 both attributes are absent.
+      const { baseShares, orderCapYen } = group.dataset ?? {};
+      const entryRule = baseShares === undefined && orderCapYen === undefined ? null
+        : { base_shares: Number(baseShares), per_order_cap_yen: Number(orderCapYen) };
+      group.insertAdjacentHTML('afterbegin', g.NewAMemberPresentation.entryRulesMarkup(selected, entryRule));
       const labelOrder = group.querySelector('[data-reference-sort="kind"]');
       if (labelOrder) labelOrder.textContent = 'ラベル順';
     }
@@ -1192,6 +1196,7 @@
         presets: summary?.presets,
         selected,
         rows: history?.rows ?? [],
+        entryRule: history?.entry_rule ?? null,
         deferHistory: !analytics,
         chartRows: chart?.rows,
         personal: personal?.metrics,

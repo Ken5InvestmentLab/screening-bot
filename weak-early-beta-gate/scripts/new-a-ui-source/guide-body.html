@@ -8,7 +8,7 @@
 <div><dt><span class="cloud-transition cloud-transition--watch-end">監視終了</span></dt><dd>終値が支持線を下回るか抵抗線を上回り、その差が<strong>2%超</strong>になると終了します。開始候補にならないまま<strong>20取引日後</strong>を迎えたときも終了します。</dd></div>
 <div><dt><span class="cloud-transition cloud-transition--entry-candidate">仮想保有開始候補</span></dt><dd>支持線付近で反発し、終値が支持線より<strong>3%以上</strong>高くなると候補に進みます。次の取引日の始値で仮想保有を始めるか判定します。</dd></div>
 <div><dt><span class="cloud-transition cloud-transition--hold-start">仮想保有開始</span></dt><dd>始値・残資金・保有枠などの条件を満たし、仮想保有を始めた銘柄です。</dd></div>
-<div><dt><span class="cloud-transition cloud-transition--entry-skipped">仮想保有開始見送り</span></dt><dd>開始候補でも、資金不足や保有枠不足などで仮想保有を始めなかった銘柄です。ラベルの隣に理由を表示します。</dd></div>
+<div><dt><span class="cloud-transition cloud-transition--entry-skipped">仮想保有開始見送り</span></dt><dd>注文上限を超えた場合や残資金・保有枠が足りない場合などに、仮想保有の開始を見送った銘柄です。ラベルの隣に理由を表示します。</dd></div>
 <div><dt><span class="cloud-transition cloud-transition--hold-end">仮想保有終了</span></dt><dd>運用レベルごとに決まった取引日の始値で終了します。</dd></div>
 <div><dt><span class="cloud-transition cloud-transition--forced-exit">強制決済</span></dt><dd>整理銘柄入り、または上場廃止決定の公表を確認した場合、次の取引日の始値で終了します。ラベルの隣に理由を表示します。監理銘柄への指定だけでは強制決済しません。</dd></div>
 </dl>
@@ -21,7 +21,8 @@
 <div><dt>中間</dt><dd><strong>5取引日目の始値</strong>で終了。新規開始は<strong>1日の件数上限なし</strong>。</dd></div>
 <div><dt>利益優先</dt><dd><strong>8取引日目の始値</strong>で終了。新規開始は<strong>1日3銘柄まで</strong>。</dd></div>
 </dl>
-<p>残資金や同時保有枠などの条件は、全レベルに適用します。</p>
+<p>全レベル共通で、元手は100万円、同時に保有できるのは最大10銘柄です。</p>
+<p>1回の注文は<strong>100株で34万円まで</strong>です。次の取引日の<strong>始値が3,400円以下</strong>でも、残資金が100株分に足りない場合や保有枠に空きがない場合は見送ります。</p>
 </section>
 <section class="cloud-help-section cloud-help-disclaimer" aria-labelledby="cloud-help-disclaimer-title">
 <h3 id="cloud-help-disclaimer-title">免責事項</h3>

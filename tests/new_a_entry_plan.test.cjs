@@ -2,12 +2,37 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { replay, planNextEntries } = require('../weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs');
+const { DEFAULTS, SHARED_TRIAL_DEFAULTS, OPEN_EXIT_POLICY } = require('../weak-early-beta-gate/src/new-a-preferences.ts');
 const prefs = {price_cap_yen:null,exit_endpoint:'d6_open',base_shares:100,cost_percent:0,year_scope:'all',allocation:'all',initial_cash_yen:1000000,max_positions:2,per_order_cap_yen:500000};
 const calendar=['2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-09','2026-11-10','2026-11-11','2026-11-12'];
 const intent=(symbol,candidate_date,trigger_date)=>({symbol,candidate_date,trigger_date,priority_score:1,episode_id:1});
 const intents=[intent('1111',calendar[0],calendar[0]),intent('2222',calendar[1],calendar[7]),intent('3333',calendar[2],calendar[7])];
 const quote={open:100,high:101,low:99,close:100,actual_close:100,volume:10,actual_volume:10,source_usable:true};
 const quotes={get:()=>quote};
+test('shared orders use the same 340,000 yen limit in every mode without changing personal defaults',()=>{
+ const shared=SHARED_TRIAL_DEFAULTS;
+ assert.deepEqual(shared,{...DEFAULTS,price_cap_yen:null,initial_cash_yen:1_000_000,max_positions:10,per_order_cap_yen:340_000});
+ assert.equal(DEFAULTS.per_order_cap_yen,500_000);
+ assert.equal(shared.base_shares,100);
+ const pending=[intent('1111',calendar[0],calendar[1])];
+ for(const trialPreset of ['defensive','balanced','profit']){
+  const options={trialPreset,exitPolicy:OPEN_EXIT_POLICY};
+  const result=replay({calendar:calendar.slice(0,2),intents:pending,quotes},shared,options);
+  result.period=calendar.slice(0,2);
+  for(const [cash,limit] of [[1_000_000,3400],[340_000,3400],[339_900,3399]]){
+   result.daily.at(-1).cash=cash;
+   const plan=planNextEntries({asOf:calendar[1],nextSession:calendar[2],intents:pending,result,
+    quotes:{get:(_,date)=>{assert.ok(date<=calendar[1]);return quote;}}},shared,options);
+   assert.deepEqual(plan.rows.map(r=>[r.status,r.max_opening_yen]),[['PLANNED_CONDITIONAL',limit]]);
+  }
+  for(const [open,status] of [[3399,'FILLED'],[3400,'FILLED'],[3401,'LOT_EXCEEDS_ALLOCATION']]){
+   const actual=replay({calendar:calendar.slice(0,3),intents:pending,quotes:{get:(_,day)=>day===calendar[2]
+    ? {...quote,open,high:open+1,low:open-1,close:open,actual_close:open}:quote}},shared,options);
+   assert.deepEqual(actual.orders.map(r=>r.status),[status]);
+   if(status==='FILLED')assert.equal(actual.orders[0].entry_cost,open*100);
+  }
+ }
+});
 function before(){const result=replay({calendar:calendar.slice(0,-1),intents,quotes},prefs,{trialPreset:'profit'});return {...result,period:[calendar[0],calendar[7]]};}
 test('evening plan and actual replay share the same slot priority including same-open exits',()=>{
  const result=before();assert.equal(Object.keys(result.open_positions).length,1);

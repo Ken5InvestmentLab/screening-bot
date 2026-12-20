@@ -55,7 +55,7 @@ function dashboardReferenceMarkup({ current, presentations, calendar, dashboardC
   const keys = ownerPresentation.dashboardIdentities(current, model, runtime.input.episodes);
   const rows = presentations.filter(row => keys.has(row.identity));
   const markup = ownerPresentation.currentMarkup([current], rows, {
-    adapter, model, dashboardYear, preparedCloses: dashboardCloses, watchSelection: result.watches, entryPlan,
+    adapter, model, dashboardYear, preparedCloses: dashboardCloses, watchSelection: result.watches, entryPlan, preferences,
   });
   const details = ownerPresentation.stockDetails(current, rows, adapter, model, dashboardCloses, dashboardYear);
   const performance = ownerPresentation.holdingPerformance(current, rows, adapter, dashboardCloses);

@@ -45,7 +45,26 @@ test('all candidate and reset records are cards, initially candidate first, with
   assert.doesNotMatch(section,/<table/);
   assert.equal((section.match(/data-reference-sort=/g)||[]).length,3);
   assert.ok(section.indexOf('data-reference-symbol="1001"')<section.indexOf('data-reference-symbol="1000"'));
-  assert.match(section,/次の営業日の始値で100株50万円以内/);
+  assert.match(section,/次の営業日の始値で100株34万円以内（始値3,400円以下）/);
+});
+
+test('candidate badges use the published lot and order cap, including the exact boundary', () => {
+  const { SHARED_TRIAL_DEFAULTS: shared } = require('../weak-early-beta-gate/src/new-a-preferences.ts');
+  const render = (price, preferences, events = [{...key,session:date,kind:'ENTRY_CANDIDATE'}]) =>
+    currentMarkup([{...snapshot,events,latest_closes:{1234:{date,price}}}], [row], {adapter,preferences});
+  assert.match(render(3400,shared,[]),/data-base-shares="100" data-order-cap-yen="340000"/);
+  for (const price of [3399,3400,3400.5,3401,5000]) {
+    const html = render(price,shared);
+    assert.match(html,/100株34万円以内（始値3,400円以下）/);
+    assert.equal(html.includes('現在の株価では注文上限超過'), price > 3400);
+    assert.doesNotMatch(html,/50万円|5,000円以下/);
+  }
+  const old = {...shared,per_order_cap_yen:500000};
+  assert.match(render(5000,old),/100株50万円以内（始値5,000円以下）/);
+  assert.doesNotMatch(render(5000,old),/現在の株価では注文上限超過/);
+  assert.match(render(5001,old),/現在の株価では注文上限超過/);
+  assert.match(render(1701,{...shared,base_shares:200}),/200株34万円以内（始値1,700円以下）.*現在の株価では注文上限超過/);
+  assert.throws(() => render(3401,{...shared,per_order_cap_yen:null}),/entry_rule_invalid/);
 });
 
 test('expensive candidate is a reference with the price condition, never a fabricated fill', () => {

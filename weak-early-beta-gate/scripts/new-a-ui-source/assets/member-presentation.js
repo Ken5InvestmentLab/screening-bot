@@ -307,12 +307,17 @@ function entryPlanMessage(status) {
   if (Object.hasOwn(reasons, status)) return { title: '見送り予定', reason: reasons[status] };
   return { title: '開始予定未確認', reason: '判定データ未確認' };
 }
-function entryRulesMarkup(selected = 'return_priority') {
+function entryRulesMarkup(selected = 'return_priority', entryRule = { base_shares:100, per_order_cap_yen:340000 }) {
   if (!Object.hasOwn(names, selected)) throw Error('preset_unavailable');
+  // A retained reference with no published rule predates V6 and its lower cap.
+  const { base_shares: shares, per_order_cap_yen: amount } = entryRule ?? { base_shares:100, per_order_cap_yen:500000 };
+  if (!Number.isSafeInteger(shares) || shares <= 0 || !Number.isSafeInteger(amount) || amount <= 0) throw Error('entry_rule_invalid');
+  const amountText = amount % 10000 === 0 ? number(amount / 10000) + '万円' : wholeYen(amount) + '円';
+  const priceText = amount % shares === 0 ? '（始値' + wholeYen(amount / shares) + '円以下）' : '';
   const cap = selected === 'medium' ? '1日の開始件数に上限なし' : '1日最大3銘柄';
   return '<div class="cloud-entry-rules" data-common-entry-rules><p class="cloud-entry-rules-heading">'
     + '<strong>仮想保有の開始条件</strong><span>' + names[selected] + ' · ' + cap + '</span></p>'
-    + '<ul><li>次の営業日の始値で判定</li><li>100株・1注文50万円まで</li>'
+    + '<ul><li>次の営業日の始値で判定</li><li>' + number(shares) + '株・1注文' + amountText + 'まで' + priceText + '</li>'
     + '<li>残資金・保有枠の範囲内／同じ銘柄の重複なし</li>'
     + '<li>有効な日足・正の出来高・値幅を確認</li><li>監視開始が早い順（同日は優先度・コード順）</li></ul>'
     + '<p class="note">始値・出来高などの条件と残資金、他の候補の成立状況で予定が確定します。</p></div>';
@@ -382,7 +387,7 @@ function historyPanel(rows, historyPage, referenceRows, selected, deferHistory) 
         + '<div id="member-history-content"></div>'
       : historyContent(rows, historyPage, referenceRows, selected)) + '</section>';
 }
-function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, referenceHistoryRows, deferHistory}, current) {
+function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, referenceHistoryRows, deferHistory, entryRule}, current) {
   if (!Array.isArray(dashboard?.today) || !Array.isArray(dashboard?.watching)) throw Error('dashboard_unavailable');
   const latest = chartRows?.at(-1);
   const holdingCount = current.resolved && latest?.date === asOf
@@ -391,7 +396,7 @@ function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, r
   return premiumHeading('home',asOf,selected)
     + '<section class="panel" id="new-a-current" aria-labelledby="member-activity-heading"><div class="cloud-section-head">'
     + '<h2 id="member-activity-heading">対象日の動き</h2></div>'
-    + movementSummary(dashboard.today) + entryRulesMarkup(selected) + movementCards(dashboard.today) + '</section>'
+    + movementSummary(dashboard.today) + entryRulesMarkup(selected, entryRule) + movementCards(dashboard.today) + '</section>'
     + '<section class="panel" aria-labelledby="member-holdings-heading"><div class="cloud-section-head">'
     + '<h2 id="member-holdings-heading">現在の仮想保有</h2><span class="badge">' + holdings + '</span></div></section>'
     + '<section class="panel" aria-labelledby="member-watching-heading"><div class="cloud-section-head">'
@@ -399,14 +404,14 @@ function premiumHome({asOf, selected, rows, chartRows, dashboard, historyPage, r
     + currentWatch(dashboard.watching) + '</section>'
     + historyPanel(rows, historyPage, referenceHistoryRows, selected, deferHistory);
 }
-function lockedStockPanels(selected) {
+function lockedStockPanels(selected, entryRule) {
   const sections = [
     ['activity', '対象日の動き'], ['holdings', '現在の仮想保有'], ['watching', '現在の監視'],
   ];
   return sections.map(([key, label]) => {
     const id = 'member-locked-' + key;
     return '<section class="panel" aria-labelledby="' + id + '"><div class="cloud-section-head"><h2 id="' + id
-      + '">' + label + '</h2></div>' + (key === 'activity' ? entryRulesMarkup(selected) : '')
+      + '">' + label + '</h2></div>' + (key === 'activity' ? entryRulesMarkup(selected, entryRule) : '')
       + '<div class="member-locked-row"><span class="member-locked-message">銘柄・詳細はPremium限定</span>'
       + purchase + '</div></section>';
   }).join('');
@@ -415,19 +420,19 @@ function freeHistoryRows(rows) {
   const closed = rows.filter(row => row.state === 'HOLD_ENDED');
   return closed.length ? history(closed) : '<p class="note">このページに仮想保有終了銘柄はありません。</p>';
 }
-function freeHome(rows = null, asOf = null, selected = 'return_priority') {
-  return (asOf ? premiumHeading('home',asOf,selected) : heading('home')) + lockedStockPanels(selected)
+function freeHome(rows = null, asOf = null, selected = 'return_priority', entryRule) {
+  return (asOf ? premiumHeading('home',asOf,selected) : heading('home')) + lockedStockPanels(selected, entryRule)
     + historyPanel(rows ?? [],null,null,selected,true);
 }
-function view({mode,access,asOf,presets,selected,rows,chartRows,personal,dashboard,historyPage,reference,referenceHistoryRows,deferHistory}){
+function view({mode,access,asOf,presets,selected,rows,chartRows,personal,dashboard,historyPage,reference,referenceHistoryRows,deferHistory,entryRule}){
  if(access==='free'){
-  if(mode==='home')return freeHome(rows,asOf,selected);
+  if(mode==='home')return freeHome(rows,asOf,selected,entryRule);
   if(mode!=='analytics'||reference!==true)return lockedPage(mode);
  }else if(access!=='premium')throw Error('access_unavailable');
  if(reference===true)return premiumHeading(mode,asOf,selected)+'<div id="member-reference-content"></div>'
   +(mode==='home'?historyPanel(rows,historyPage,referenceHistoryRows,selected,deferHistory):'');
  const current=presets.find(x=>x.preset===selected);if(!current)throw Error('preset_unavailable');
- if(mode==='home')return premiumHome({asOf,selected,rows,chartRows,dashboard,historyPage,referenceHistoryRows,deferHistory},current);
+ if(mode==='home')return premiumHome({asOf,selected,rows,chartRows,dashboard,historyPage,referenceHistoryRows,deferHistory,entryRule},current);
  return premiumHeading(mode,asOf,selected)+'<section class="panel">'+metrics(current.resolved?current.metrics:null,annualizedProfitPct(current,chartRows))
   +'</section><section class="panel"><h2>日次資金推移</h2>'+chart(chartRows)+'</section><section class="panel"><h2>あなたの保存条件による試算</h2>'
   +(personal?metrics(personal):'<p role="status">保存した条件による試算結果を準備中です。</p>')+'</section>';

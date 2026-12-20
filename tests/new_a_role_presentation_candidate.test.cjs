@@ -62,7 +62,7 @@ test('saved dashboard references merge candidate and other cards without droppin
  const normalize=vm.runInNewContext('('+source.slice(start,end).trim()+')',
   {g:{NewAMemberPresentation:ui},selected:'return_priority',document:{
    createElement(tag){a.ok(['p','div'].includes(tag),'Do not reconstruct an existing stock card');
-    return {localName:tag,dataset:{},classList:{add(){}},replaceChildren(...nodes){this.children=nodes;},
+    return {localName:tag,dataset:{},querySelector:()=>null,classList:{add(){}},replaceChildren(...nodes){this.children=nodes;},
       append(...nodes){this.children=[...(this.children??[]),...nodes];}};},
    createTextNode(text){return {textContent:text};},
   }});
@@ -76,7 +76,26 @@ test('saved dashboard references merge candidate and other cards without droppin
  a.equal(candidate.planState.children[0],candidate.note);
  a.equal((group.commonRules.match(/data-common-entry-rules/g)||[]).length,1);
  a.match(group.commonRules,/100株・1注文50万円/);
+ a.doesNotMatch(group.commonRules,/34万円/);
+ group.dataset={baseShares:'100',orderCapYen:'340000'};
+ normalize(fragment);
+ a.match(group.commonRules,/100株・1注文34万円まで（始値3,400円以下）/);
+ a.doesNotMatch(group.commonRules,/50万円/);
+ delete group.dataset.baseShares;
+ a.throws(()=>normalize(fragment),/entry_rule_invalid/);
  a.equal(watch.note,undefined);a.equal(ended.note,undefined);
+});
+test('free and partial dashboards display the published rule without exposing locked stock details',()=>{
+ for(const {preset:selected} of presets){
+  for(const access of ['free','premium']){
+   const render=entryRule=>ui.view({...premiumHome,access,selected,entryRule});
+   const updated=render({base_shares:100,per_order_cap_yen:340000});
+   a.match(updated,/100株・1注文34万円まで（始値3,400円以下）/);
+   a.doesNotMatch(updated,/50万円/);
+   a.match(render(null),/100株・1注文50万円まで（始値5,000円以下）/);
+   if(access==='free')a.doesNotMatch(updated,/234A|345A|456A|567A/);
+  }
+ }
 });
 test('shared dashboard follows the prior owner heading, daily cards, holdings, watch and history order',()=>{
  const html=ui.view({...premiumHome,chartRows:[{date:premiumHome.asOf,equity_yen:9500,holding_count:2}]});

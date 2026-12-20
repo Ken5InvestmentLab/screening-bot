@@ -73,6 +73,7 @@ NEXT_SESSION_EXITS_REVIEW_SCHEMA = "NEW_A_MEMBER_NEXT_SESSION_EXITS_SUCCESSOR_SO
 KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA = "NEW_A_MEMBER_KAKAKU_OFFICIAL_HTML_SUCCESSOR_SOURCE_REVIEW_V1"
 LATE_NOTIFICATIONS_REVIEW_SCHEMA = "NEW_A_MEMBER_LATE_NOTIFICATIONS_SUCCESSOR_SOURCE_REVIEW_V1"
 CARD_DETAILS_REVIEW_SCHEMA = "NEW_A_MEMBER_CARD_DETAILS_SUCCESSOR_SOURCE_REVIEW_V1"
+SHARED_ORDER_CAP_REVIEW_SCHEMA = "NEW_A_MEMBER_SHARED_ORDER_CAP_SUCCESSOR_SOURCE_REVIEW_V1"
 CHILD_LOG_REVIEW_SCHEMA = "NEW_A_MEMBER_CHILD_LOG_SUCCESSOR_SOURCE_REVIEW_V1"
 PURCHASE_REVIEW_SCHEMA = "NEW_A_MEMBER_PURCHASE_SUCCESSOR_SOURCE_REVIEW_V1"
 HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -106,6 +107,7 @@ TIERED_SUCCESSOR_SCHEMAS = frozenset({
     KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA,
     LATE_NOTIFICATIONS_REVIEW_SCHEMA,
     CARD_DETAILS_REVIEW_SCHEMA,
+    SHARED_ORDER_CAP_REVIEW_SCHEMA,
     HELP_LABEL_REVIEW_SCHEMA,
     PUBLICATION_FIRST_REVIEW_SCHEMA,
     FUNDAMENTAL_BATCH_REVIEW_SCHEMA,
@@ -1227,8 +1229,41 @@ _CARD_DETAILS_PRODUCT_PATHS = frozenset({
 _CARD_DETAILS_PRODUCT_SHA256 = "497fa318e9000d5893631ebc0b69e9b9748b8b24b4061dceff3f9582d453fe46"
 
 
+_SHARED_ORDER_CAP_BASELINE = "89365c4bf293389a9b489ad579da984b599b44ac"
+_SHARED_ORDER_CAP_PRODUCT_PATHS = frozenset({
+    "tests/cloud_bundle_sync.test.cjs",
+    "tests/new_a_dashboard_details.test.cjs",
+    "tests/new_a_entry_plan.test.cjs",
+    "tests/new_a_member_consistency.test.cjs",
+    "tests/new_a_member_worker.test.cjs",
+    "tests/new_a_role_presentation_candidate.test.cjs",
+    "tests/test_new_a_connection.py",
+    "tests/test_new_a_member_publisher.py",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/assets/owner-loader.js",
+    "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html",
+    "weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs",
+    "weak-early-beta-gate/src/new-a-member-reference.ts",
+    "weak-early-beta-gate/src/new-a-member-services.ts",
+    "weak-early-beta-gate/src/new-a-preferences.ts",
+    "weak_early_beta/new_a/member_reference_publication.py",
+})
+_SHARED_ORDER_CAP_PRODUCT_SHA256 = "a15898218b696e7c3bf4ca5e2037f2695321f62ab0571c9de57cc604143eaa7c"
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _CARD_DETAILS_BASELINE:
+    if baseline == _SHARED_ORDER_CAP_BASELINE:
+        if (not _SHARED_ORDER_CAP_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _SHARED_ORDER_CAP_PRODUCT_SHA256 or "")):
+            raise ValueError("Shared order cap product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _SHARED_ORDER_CAP_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Shared order cap successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _SHARED_ORDER_CAP_PRODUCT_PATHS) != _SHARED_ORDER_CAP_PRODUCT_SHA256:
+            raise ValueError("Shared order cap successor differs from the reviewed bytes")
+        schema = SHARED_ORDER_CAP_REVIEW_SCHEMA
+    elif baseline == _CARD_DETAILS_BASELINE:
         if (not _CARD_DETAILS_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _CARD_DETAILS_PRODUCT_SHA256 or "")):
             raise ValueError("Card details product bytes are not pinned")
@@ -1795,7 +1830,8 @@ def review_member_release_source(repo, baseline, candidate):
         if (baseline in {_SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
-                         _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE, _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
+                         _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,
+                         _HELP_INTRO_BASELINE, _PREMIUM_LEGACY_BASELINE,
                          _FUNDAMENTAL_RETENTION_BASELINE, _PREMIUM_RUNTIME_BASELINE, _CARD_DISPLAY_BASELINE,
                          _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE, _HISTORY_DISPLAY_BASELINE, _STATIC_STOCK_LAYOUT_BASELINE, _COMPACT_WATCH_CARDS_BASELINE, _LABEL_CONTRAST_BASELINE, _VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE, _HOLDING_CARDS_BASELINE, _LOADING_PERFORMANCE_BASELINE, _ISSUER_DATE_AND_CACHE_NAMES_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):

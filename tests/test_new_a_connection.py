@@ -343,7 +343,7 @@ class BatchedDiscord(unittest.TestCase):
         self.assertIn("[417A](https://jp.tradingview.com/chart/", next_open["value"])
         conditions = embed["fields"][-1]
         self.assertEqual(conditions["name"], "開始条件")
-        self.assertIn("100株・1注文50万円まで（始値5,000円以下）", conditions["value"])
+        self.assertIn("100株・1注文34万円まで（始値3,400円以下）", conditions["value"])
         self.assertIn("残資金内・保有枠（最大10銘柄）以内", conditions["value"])
         self.assertNotIn("手数料込み", conditions["value"])
         self.assertIn("同じ銘柄の重複なし", conditions["value"])
@@ -368,7 +368,7 @@ class BatchedDiscord(unittest.TestCase):
         from weak_early_beta.new_a import notifications
         self.prepare_next_session()
         plan = {'available': True, 'rows': [
-            {'symbol': '2345', 'status': 'PLANNED_CONDITIONAL', 'max_opening_yen': 5000},
+            {'symbol': '2345', 'status': 'PLANNED_CONDITIONAL', 'max_opening_yen': 3400},
             {'symbol': '417A', 'status': 'CAPACITY', 'max_opening_yen': None},
         ]}
         with patch.object(notifications, '_verified_entry_plan', return_value=plan) as reader:
@@ -379,10 +379,10 @@ class BatchedDiscord(unittest.TestCase):
         fields = self.posts[0][0]['embeds'][0]['fields']
         value=next(field['value'] for field in fields if field['name'].startswith('🟦 仮想保有開始候補'))
         self.assertIn('2345](https://jp.tradingview.com/chart/', value)
-        self.assertIn('開始予定（始値などの条件つき）／始値5,000円以下', value)
+        self.assertIn('開始予定（始値などの条件つき）／始値3,400円以下', value)
         self.assertIn('見送り予定：保有枠不足', value)
         self.assertIn('始値や先順位の開始後の残資金で予定が変わります', fields[-1]['value'])
-        self.assertNotIn('始値5,000円以下', fields[-1]['value'])
+        self.assertNotIn('始値3,400円以下', fields[-1]['value'])
         self.assertIn('**[2345]', value)
         self.assertIn('🟢 開始予定', value)
         self.assertIn('⏸ 見送り予定：保有枠不足', value)

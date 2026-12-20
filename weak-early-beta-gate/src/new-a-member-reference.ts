@@ -7,9 +7,8 @@ type Part = { index: number; bytes: number; sha256: string };
 type Variant = { item: string; bytes: number; sha256: string; parts: Part[] };
 type Index = { schema: string; source: ReadyPointer; variants: Variant[] };
 
-const schema = 'NEW_A_MEMBER_REFERENCE_V5';
-const previousSchema = 'NEW_A_MEMBER_REFERENCE_V4';
-const olderSchema = 'NEW_A_MEMBER_REFERENCE_V3';
+export const currentReferenceSchema = 'NEW_A_MEMBER_REFERENCE_V6';
+const previousSchemas = ['NEW_A_MEMBER_REFERENCE_V5', 'NEW_A_MEMBER_REFERENCE_V4', 'NEW_A_MEMBER_REFERENCE_V3'];
 const legacySchema = 'NEW_A_MEMBER_REFERENCE_V2';
 const dataItems = new Set(['data.dashboard', 'data.analytics', ...[
   'defensive', 'medium', 'return_priority',
@@ -179,9 +178,9 @@ async function checkBytes(value: string, descriptor: Pick<Part, 'bytes' | 'sha25
 }
 
 export function createMemberReferenceReader(db: SessionDatabase | undefined) {
-  return async (source: ReadyPointer, item: string): Promise<string | null> => {
+  return async (source: ReadyPointer, item: string, verifiedSchemas?: Set<string>): Promise<string | null> => {
     if (!db || (!isMemberReferenceItem(item) && !dataItems.has(item))) return null;
-    let selectedSchema = schema;
+    let selectedSchema = currentReferenceSchema;
     let boundIdentity = identity(source) + '\n' + selectedSchema;
     const session = db.withSession('first-primary');
     const select = (bound: string) => session.prepare(`
@@ -195,8 +194,8 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
     let selected = await select(boundIdentity);
     // A namespace without its READY marker is still staging. Once READY exists,
     // invalid bytes must fail closed instead of selecting an older display.
-    const fallbacks = completedHistoryRequest(item)
-      ? [previousSchema, olderSchema] : [previousSchema, olderSchema, legacySchema];
+    // V2 has no completed-only history. Never use it for those requests.
+    const fallbacks = completedHistoryRequest(item) ? previousSchemas : [...previousSchemas, legacySchema];
     for (const fallback of fallbacks) {
       if (selected) break;
       selectedSchema = fallback; boundIdentity = identity(source) + '\n' + selectedSchema;
@@ -245,6 +244,7 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
     }));
     const markup = chunks.join('');
     await checkBytes(markup, variant, variantLimit);
+    verifiedSchemas?.add(selectedSchema);
     return withHoldingExitDates(markup, item, source.as_of);
   };
 }

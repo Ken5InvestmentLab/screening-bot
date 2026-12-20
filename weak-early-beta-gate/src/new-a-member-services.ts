@@ -1,6 +1,7 @@
 import { completedHistoryRequest, completedFundamentalRequest, closedAtPreset } from './new-a-completed-history';
 import type { MemberTier, RoleIdentity, RoleServices } from './new-a-role-facade';
-import { memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
+import { currentReferenceSchema, memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
+import { SHARED_TRIAL_DEFAULTS } from './new-a-preferences';
 import { validateRows } from './new-a-member-projection';
 import { memberFrame } from './new-a-member-frame.generated';
 
@@ -17,7 +18,7 @@ export type FundamentalSelector = { date: string; symbol: string };
 export type MemberAdapters = {
   identity: (request: Request) => Promise<RoleIdentity>;
   current: () => Promise<ReadyPointer | null>;
-  reference?: (source: ReadyPointer, item: string) => Promise<string | null>;
+  reference?: (source: ReadyPointer, item: string, verifiedSchemas?: Set<string>) => Promise<string | null>;
   common: (source: ReadyPointer, kind: MemberPart, index: number, fundamental?: FundamentalSelector) => Promise<Part | null>;
   personal: (subject: string, source: ReadyPointer) => Promise<unknown | null>;
   preferences: RoleServices['preferences'];
@@ -145,8 +146,13 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
       if (history) {
         const level = ['defensive','medium','return_priority'].includes(preset ?? '') ? preset : 'return_priority';
         const prefix = 'history.closed.' + level + '.';
-        const [indexText,pageText]=await Promise.all([d.reference?.(source,prefix+'index'),d.reference?.(source,prefix+raw)]);
-        if (!same(source,await d.current())) return json({error:'source_changed'},409);
+        // A display revision can change independently of the owner generation.
+        const verifiedSchemas = new Set<string>();
+        const [indexText, pageText] = await Promise.all([
+          d.reference?.(source, prefix + 'index', verifiedSchemas),
+          d.reference?.(source, prefix + raw, verifiedSchemas),
+        ]);
+        if (verifiedSchemas.size > 1 || !same(source, await d.current())) return json({error:'source_changed'},409);
         if (indexText && !pageText) return json({error:'page_not_found'},404);
         if (indexText && pageText) {
         const index=JSON.parse(indexText),page=JSON.parse(pageText);
@@ -154,7 +160,11 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
           || !page.rows.every((row:unknown)=>closedAtPreset(row,level!,source.as_of))) return json({error:'source_unavailable'},503);
         const pages=Math.max(1,Math.ceil(index.rows.length/100));
         if(Number(raw)>pages)return json({error:'page_not_found'},404);
-        return json({...capture,page:Number(raw),pages,rows:page.rows.map((row:Record<string,unknown>)=>({
+        // Free home only loads history. Older displays retain their original rule.
+        const { base_shares, per_order_cap_yen } = SHARED_TRIAL_DEFAULTS;
+        const entry_rule = tier === 'free' && verifiedSchemas.has(currentReferenceSchema)
+          ? { base_shares, per_order_cap_yen } : undefined;
+        return json({...capture,entry_rule,page:Number(raw),pages,rows:page.rows.map((row:Record<string,unknown>)=>({
           date:row.date,symbol:row.symbol,state:'HOLD_ENDED'}))});
         }
       }

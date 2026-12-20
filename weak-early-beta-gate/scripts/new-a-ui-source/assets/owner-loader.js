@@ -206,7 +206,7 @@
   };
  }
 
- function currentMarkup(snapshots,rows=[],{adapter,model,watchSelection,preparedCloses,dashboardYear,modelPending=false,entryPlan}={}){
+ function currentMarkup(snapshots,rows=[],{adapter,model,watchSelection,preparedCloses,dashboardYear,modelPending=false,entryPlan,preferences}={}){
   if(!snapshots.length)return '<section class="panel"><h2>最新の監視状況</h2><p>監視状況を確認できません。</p></section>';
   if(snapshots.length!==1)throw Error('current_snapshot_count');
   const s=snapshots[0];
@@ -262,6 +262,12 @@
    return '<li>'+transitionBadge(kind,label+' <b>'+total+'</b>')+'</li>';
   }).join('');
   const referenceLabels={ENTRY_CANDIDATE:'仮想保有開始候補',MONITOR_RESET:'監視条件リセット'};
+  // The legacy owner page has no published preferences. Shared references carry
+  // the rule used for their own simulation, including days with no candidates.
+  const {base_shares:shares,per_order_cap_yen:orderCap}=preferences??{base_shares:100,per_order_cap_yen:340000};
+  if(!Number.isSafeInteger(shares)||shares<=0||!Number.isSafeInteger(orderCap)||orderCap<=0)throw Error('entry_rule_invalid');
+  const capText=orderCap%10000===0?(orderCap/10000)+'万円':orderCap.toLocaleString('ja-JP')+'円';
+  const priceText=orderCap%shares===0?'（始値'+(orderCap/shares).toLocaleString('ja-JP')+'円以下）':'';
   const references=events.filter(e=>e.session===s.as_of&&Object.hasOwn(referenceLabels,e.kind))
    .sort((a,b)=>(a.kind==='ENTRY_CANDIDATE'?0:1)-(b.kind==='ENTRY_CANDIDATE'?0:1)||a.symbol.localeCompare(b.symbol));
   const referenceRows=references.map(e=>{
@@ -270,9 +276,9 @@
    const planned=entryPlan?.available===true?entryPlan.rows.find(row=>episodeKey(row)===episodeKey(e)):null;
    const planText=planned?(planned.status==='PLANNED_CONDITIONAL'?'開始予定（始値などの条件つき）'
     :planned.status==='DAILY_CAP_STANDBY'?'補欠候補（先順位の判定次第）':'見送り予定 · '+(entryReasons[planned.status]??'判定未確認')):'';
-   const limit=candidate?'<p class="note">開始条件：次の営業日の始値で100株50万円以内</p>'
+   const limit=candidate?'<p class="note">開始条件：次の営業日の始値で'+shares+'株'+capText+'以内'+priceText+'</p>'
     +(planText?'<p class="note" data-entry-plan="'+esc(planned.status)+'">'+esc(planText)+'</p>':'')
-    +(close&&close.price>5000?'<span class="badge">現在の株価では注文上限超過</span>':''):'';
+    +(close&&close.price*shares>orderCap?'<span class="badge">現在の株価では注文上限超過</span>':''):'';
    return {primary:candidate,markup:'<article data-reference-kind="'+esc(e.kind)+'" data-reference-symbol="'+esc(e.symbol)
     +'" data-reference-name="'+esc(names.get(e.symbol)?.companyName||e.symbol)+'">'+stock(e.symbol)
     +'<span class="badge">'+referenceLabels[e.kind]+'</span>'
@@ -280,7 +286,7 @@
   });
   const allCards=[...referenceRows,...eventCards];
   const primaryCards=allCards.filter(card=>card.primary),otherCards=allCards.filter(card=>!card.primary);
-  const referenceCards='<div class="cloud-reference-events"><h3>仮想保有開始候補・終了銘柄</h3>'
+  const referenceCards='<div class="cloud-reference-events" data-base-shares="'+shares+'" data-order-cap-yen="'+orderCap+'"><h3>仮想保有開始候補・終了銘柄</h3>'
    +'<div class="cloud-card-sort" role="group" aria-label="記録の並び順">'
    +[['kind','候補を先に'],['symbol','コード順'],['name','銘柄名順']].map(([value,label])=>'<button type="button" data-reference-sort="'+value+'" aria-pressed="'+(value==='kind')+'">'+label+'</button>').join('')
    +'</div><div class="cloud-stock-grid" data-reference-cards>'+(primaryCards.map(card=>card.markup).join('')

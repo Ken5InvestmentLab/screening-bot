@@ -2701,6 +2701,33 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_CARD_DETAILS", review.CARD_DETAILS_REVIEW_SCHEMA,
                                       paths, "tests/new_a_role_presentation_candidate.test.cjs")
 
+    def test_shared_order_cap_requires_exact_reviewed_scope_bytes_and_authorization(self):
+        paths = frozenset({
+            "tests/cloud_bundle_sync.test.cjs",
+            "tests/new_a_dashboard_details.test.cjs",
+            "tests/new_a_entry_plan.test.cjs",
+            "tests/new_a_member_consistency.test.cjs",
+            "tests/new_a_member_worker.test.cjs",
+            "tests/new_a_role_presentation_candidate.test.cjs",
+            "tests/test_new_a_connection.py",
+            "tests/test_new_a_member_publisher.py",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/owner-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html",
+            "weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs",
+            "weak-early-beta-gate/src/new-a-member-reference.ts",
+            "weak-early-beta-gate/src/new-a-member-services.ts",
+            "weak-early-beta-gate/src/new-a-preferences.ts",
+            "weak_early_beta/new_a/member_reference_publication.py",
+        })
+        self.assertEqual(review.SHARED_ORDER_CAP_REVIEW_SCHEMA, "NEW_A_MEMBER_SHARED_ORDER_CAP_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._SHARED_ORDER_CAP_BASELINE, "89365c4bf293389a9b489ad579da984b599b44ac")
+        self.assertEqual(review._SHARED_ORDER_CAP_PRODUCT_PATHS, paths)
+        self.assertRegex(review._SHARED_ORDER_CAP_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_SHARED_ORDER_CAP", review.SHARED_ORDER_CAP_REVIEW_SCHEMA,
+                                      paths, "weak-early-beta-gate/src/new-a-preferences.ts")
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
                                  *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)

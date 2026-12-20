@@ -22,6 +22,7 @@ vm.runInNewContext(transpile('new-a-member-services.ts'), {
   module: servicesModule,
   exports: servicesModule.exports,
   require: name => {
+    if (name === './new-a-preferences') return modules().load('new-a-preferences');
     if (name === './new-a-completed-history') return modules().load('new-a-completed-history');
     if (name === './new-a-member-reference') return referenceModule.exports;
     if (name === './new-a-member-projection') return projectionModule.exports;
@@ -176,11 +177,16 @@ test('one public entry-rule block explains the selected level without account am
                                   ['return_priority','利益優先','1日最大3銘柄']]) {
     const markup = rules(preset);
     assert.equal((markup.match(/data-common-entry-rules/g) || []).length, 1);
-    for (const text of [label,cap,'次の営業日の始値','100株・1注文50万円','残資金・保有枠',
+    for (const text of [label,cap,'次の営業日の始値','100株・1注文34万円まで（始値3,400円以下）','残資金・保有枠',
                        '有効な日足・正の出来高・値幅','監視開始が早い順','他の候補の成立状況']) assert.ok(markup.includes(text), text);
     assert.doesNotMatch(markup, /details|summary|hidden|data-symbol|cash_yen|現在の現金|[0-9]{4}-[0-9]{2}-[0-9]{2}/);
     assert.doesNotMatch(markup, /見送られた場合に開始対象|繰り上げ|自動.*代入/);
+    const shared = modules().load('new-a-preferences').SHARED_TRIAL_DEFAULTS;
+    assert.equal(markup, rules(preset, shared));
+    assert.match(rules(preset, null), /100株・1注文50万円まで（始値5,000円以下）/);
+    assert.match(rules(preset, {...shared,base_shares:200}), /200株・1注文34万円まで（始値1,700円以下）/);
   }
+  assert.throws(() => rules('medium', {base_shares:100,per_order_cap_yen:'340000'}), /entry_rule_invalid/);
   assert.throws(() => rules('unknown'), /preset_unavailable/);
 });
 const {

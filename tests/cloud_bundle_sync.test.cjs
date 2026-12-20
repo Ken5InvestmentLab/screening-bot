@@ -36,6 +36,10 @@ function checkHelp(html){
   ['中間','5取引日目の始値','1日の件数上限なし'],
   ['利益優先','8取引日目の始値','1日3銘柄まで'],
  ]);
+ assert.match(popup,/全レベル共通で、元手は100万円、同時に保有できるのは最大10銘柄/);
+ assert.match(popup,/100株で34万円まで/);
+ assert.match(popup,/始値が3,400円以下.*残資金が100株分に足りない場合や保有枠に空きがない場合は見送り/);
+ assert.doesNotMatch(popup,/50万円|5,000円/);
  assert.doesNotMatch(popup,/<a |<ol /);
  assert.match(html,/\.cloud-help-dialog\{width:min\(520px,calc\(100vw - 20px\)\)\}/);
  assert.match(html,/\.topbar \.cloud-primary-nav\{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:4px\}/);

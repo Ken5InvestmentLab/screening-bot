@@ -244,13 +244,22 @@
       stat.append(dt,dd);
       return stat;
     };
-    const arrange = (detail, authoritative) => {
+    const arrange = (detail, authoritative, kind) => {
+      const tradeCard = ['HOLD_STARTED','HOLD_SKIPPED','HOLD_ENDED','FORCED_EXIT'].includes(kind);
       const stats=detail.querySelector(':scope > dl.scenario-stats');
       if (!stats) return;
       for (const stat of Array.from(stats.children)) {
         const label=labelOf(stat),dd=stat.querySelector(':scope > dd');
         if (fields[label]) stat.dataset.stockField=fields[label];
-        if (label==='個別成績' && dd?.textContent.trim()==='未確定') {
+        // Daily trade cards pair the target close with the actual or reference entry.
+        // Current holdings and watch tables keep their full set of dates and prices.
+        if (tradeCard && (label==='検出日終値' || label==='仮想決済日')) {
+          stat.remove();
+          continue;
+        }
+        if (label==='個別成績' && (dd?.textContent.trim()==='未確定'
+            || (tradeCard && dd?.textContent.trim()==='仮想保有中・評価未確認'
+              && authoritative?.textContent.trim()==='未確認'))) {
           stat.remove();
           continue;
         }
@@ -258,7 +267,7 @@
         const dates=Array.from(dd.children).filter(node=>node.localName==='small' && /^\d{4}-\d{2}-\d{2}$/.test(node.textContent.trim()));
         const value=Array.from(dd.childNodes).filter(node=>!dates.includes(node)).map(node=>node.textContent).join('');
         if (!value.includes('円') || compact(value)!==compact(authoritative.textContent)) continue;
-        if (dates.length) {
+        if (dates.length && !tradeCard) {
           stat.querySelector(':scope > dt').textContent='仮想決済日';
           dd.replaceChildren(...dates.flatMap(node=>Array.from(node.childNodes)));
           stat.dataset.stockField='settled';
@@ -321,7 +330,7 @@
       const result=card.querySelector(':scope > .cloud-card-pnl');
       result?.classList.add('cloud-current-result');
       const detail=card.querySelector(':scope > .cloud-stock-detail');
-      if (detail) arrange(detail,result?.querySelector('.cloud-pnl'));
+      if (detail) arrange(detail,result?.querySelector('.cloud-pnl'),card.getAttribute('data-reference-kind'));
     }
   }
 

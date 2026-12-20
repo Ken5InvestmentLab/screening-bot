@@ -1554,14 +1554,19 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
     def test_christmas_beta_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
         schema = member.CHRISTMAS_BETA_REVIEW_SCHEMA
         self.assertEqual(schema, "NEW_A_MEMBER_CHRISTMAS_BETA_SUCCESSOR_SOURCE_REVIEW_V1")
-        self._check_christmas_handover(member.DISCLOSURE_REPAIR_REVIEW_SCHEMA, schema)
+        self._check_changed_build_handover(member.DISCLOSURE_REPAIR_REVIEW_SCHEMA, schema)
 
     def test_christmas_beta_extension_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
         schema = member.CHRISTMAS_BETA_EXTENSION_REVIEW_SCHEMA
         self.assertEqual(schema, "NEW_A_MEMBER_CHRISTMAS_BETA_EXTENSION_SUCCESSOR_SOURCE_REVIEW_V1")
-        self._check_christmas_handover(member.CHRISTMAS_BETA_REVIEW_SCHEMA, schema)
+        self._check_changed_build_handover(member.CHRISTMAS_BETA_REVIEW_SCHEMA, schema)
 
-    def _check_christmas_handover(self, predecessor_schema, schema):
+    def test_card_details_inherits_exact_policy_and_requires_changed_build_new_deployment(self):
+        schema = member.CARD_DETAILS_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_CARD_DETAILS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._check_changed_build_handover(member.LATE_NOTIFICATIONS_REVIEW_SCHEMA, schema)
+
+    def _check_changed_build_handover(self, predecessor_schema, schema):
         self.assertEqual(member.MEMBER_SUCCESSORS[predecessor_schema], schema)
         self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)
         self.assertIn(schema, member.VERSION_BOUND_HANDOVERS)

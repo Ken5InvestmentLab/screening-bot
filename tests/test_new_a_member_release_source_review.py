@@ -2688,6 +2688,19 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       product_paths, "weak_early_beta/new_a/notifications.py", additions,
                                       other="scripts/windows/weak-early-beta-exit-reminder-runner.mjs")
 
+    def test_card_details_requires_exact_reviewed_scope_bytes_and_authorization(self):
+        paths = frozenset({
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/frame.html",
+            "tests/new_a_role_presentation_candidate.test.cjs",
+        })
+        self.assertEqual(review.CARD_DETAILS_REVIEW_SCHEMA, "NEW_A_MEMBER_CARD_DETAILS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._CARD_DETAILS_BASELINE, "5ed7a044b19069f011d328797a971a65a3b3b30a")
+        self.assertEqual(review._CARD_DETAILS_PRODUCT_PATHS, paths)
+        self.assertRegex(review._CARD_DETAILS_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_CARD_DETAILS", review.CARD_DETAILS_REVIEW_SCHEMA,
+                                      paths, "tests/new_a_role_presentation_candidate.test.cjs")
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
                                  *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)

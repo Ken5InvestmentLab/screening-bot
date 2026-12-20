@@ -636,17 +636,45 @@ test('current rows keep prices, dates, hidden watches and original fundamental n
  const snapshot=f.doc.fingerprint(f.fragment);f.normalize(f.fragment);a.equal(f.doc.fingerprint(f.fragment),snapshot);
 });
 
-test('daily cards remove only equal duplicate profit and retain its actual settlement date and differing values',()=>{
+test('daily exit omits signal and settlement but keeps entry, profit and differing values',()=>{
  const f=stockLayoutFixture();f.normalize(f.fragment);
  a.equal((f.ended.textContent.match(/2,500円/g)||[]).length,1);
- const settled=f.endedDetail.querySelector('[data-stock-field="settled"]');
- a.equal(settled?.textContent,'仮想決済日2026-12-02');
+ a.deepEqual(f.endedDetail.querySelector('dl').children.map(node=>node.dataset.stockField),['current','entry']);
+ a.doesNotMatch(f.endedDetail.textContent,/検出日終値|仮想決済日|2026-11-18/);
+ a.match(f.endedDetail.textContent,/仮想開始価格250円2026-11-27/);
  a.ok(f.ended.querySelector('.cloud-card-pnl').classList.contains('cloud-current-result'));
  a.ok(f.other.textContent.includes('別の損益'));a.ok(f.other.textContent.includes('1,700円（6.8%）'));
  a.equal(f.ended.getAttribute('data-reference-kind'),'HOLD_ENDED');
  a.equal(f.ended.getAttribute('data-reference-symbol'),'2120');
  const source=fs.readFileSync(path.join(src,'member-loader.js'),'utf8');
  a.match(source,/if \(!aggregatesOnly\) \{\s*addHoldingProfitTotal\(template.content\);\s*acknowledgeSourceHolds\(template.content,asOf\);\s*normalizeCurrentStockLayout\(template.content\);\s*\}/);
+});
+
+test('all seven daily labels use one price row while preserving actions and reasons',()=>{
+ for(const kind of ['HOLD_SKIPPED','HOLD_STARTED','FORCED_EXIT','HOLD_ENDED','WATCH_STARTED','WATCH_TERMINAL','ENTRY_CANDIDATE']){
+  const f=stockLayoutFixture(),card=f.ended,stats=f.endedDetail.querySelector('dl');
+  const [current,signal,entry,outcome]=stats.children;
+  const trade=kind.startsWith('HOLD_')||kind==='FORCED_EXIT';
+  const button=card.querySelector('button'),chart=card.querySelector('a');
+  card.setAttribute('data-reference-kind',kind);
+  if(!trade||kind==='HOLD_SKIPPED'){
+   card.querySelector('.cloud-card-pnl').remove();
+   outcome.querySelector('dt').textContent='個別成績';outcome.querySelector('dd').textContent='未確定';
+   if(!trade)entry.remove();
+   else{
+    entry.querySelector('dt').textContent='開始価格（参考）';
+    card.append(f.doc.node('small',{},'注文上限超過'));
+   }
+  }else if(kind==='HOLD_STARTED'){
+   card.querySelector('.cloud-pnl').textContent='未確認';
+   outcome.querySelector('dt').textContent='個別成績';outcome.querySelector('dd').textContent='仮想保有中・評価未確認';
+  }
+  f.normalize(f.fragment);
+  a.deepEqual(stats.children,[current,trade?entry:signal],kind);
+  a.equal(card.querySelector('button'),button);a.equal(card.querySelector('a'),chart);
+  if(kind==='HOLD_SKIPPED')a.match(card.textContent,/開始価格（参考）.*注文上限超過/);
+  if(kind==='HOLD_STARTED')a.match(card.textContent,/未確認/);
+ }
 });
 
 test('distinct entry dates and unresolved valuations remain visible instead of being normalized to duplicates',()=>{

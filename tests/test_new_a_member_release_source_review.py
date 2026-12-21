@@ -2791,6 +2791,18 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_PRICE_LABELS", review.PRICE_LABELS_REVIEW_SCHEMA,
                                       paths, "weak-early-beta-gate/scripts/new-a-ui-source/assets/reference-analytics.js")
 
+    def test_scroll_position_requires_exact_reviewed_scope_bytes_and_authorization(self):
+        paths = frozenset({
+            "tests/new_a_member_consistency.test.cjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+        })
+        self.assertEqual(review.SCROLL_POSITION_REVIEW_SCHEMA, "NEW_A_MEMBER_SCROLL_POSITION_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._SCROLL_POSITION_BASELINE, "0413663b9eabaacd243a6041d68577b289a07a15")
+        self.assertEqual(review._SCROLL_POSITION_PRODUCT_PATHS, paths)
+        self.assertRegex(review._SCROLL_POSITION_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_SCROLL_POSITION", review.SCROLL_POSITION_REVIEW_SCHEMA,
+                                      paths, "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js")
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
                                  *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)

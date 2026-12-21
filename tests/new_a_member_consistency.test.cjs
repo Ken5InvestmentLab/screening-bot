@@ -303,6 +303,10 @@ function browser(options = {}) {
     close(force) { assert.equal(force,true); this.open=false; },
   };
   const nodes = Object.fromEntries(['state', 'retry', 'content', 'preset'].map(key => ['member-' + key, element()]));
+  nodes['main-content'] = {
+    ...element('main'), style:{ minHeight:'25vh' },
+    getBoundingClientRect() { return { height:3600.5 }; },
+  };
   nodes['member-invite'] = { ...element('aside'), dataset:{}, hidden:true };
   const historyPanel = element('section');
   const historyRegion = element('div');
@@ -1653,6 +1657,70 @@ test('revocation aborts an in-flight private view and ignores a late response', 
   await flush();
   assert.equal(view.nodes['member-content'].innerHTML, '');
   assert.match(view.nodes['member-state'].textContent, /アクセス権/);
+});
+
+test('tab and bfcache suspension reserve layout until the same session is verified', async () => {
+  for (const transition of ['show', 'restore']) {
+    let settle;
+    let delay = false;
+    const view = browser({ readSession: () => delay ? new Promise(resolve => { settle = resolve; }) : null });
+    await flush();
+    const main = view.nodes['main-content'];
+    delay = true;
+    view.hide();
+    assert.equal(main.style.minHeight, '3600.5px');
+    main.getBoundingClientRect = () => assert.fail('repeated suspension must keep the original height');
+    view.navigateAway();
+    view.show();
+    if (transition === 'restore') view.restore();
+    assert.equal(view.nodes['member-content'].hidden, true);
+    assert.equal(main.style.minHeight, '3600.5px');
+    assert.equal(view.settingsDialog.canOpen(), false);
+    settle(new Response(null, { status:204, headers:{
+      'x-cloud-member-session':initialSession, 'x-cloud-member-access':'premium',
+    } }));
+    await flush();
+    assert.equal(view.nodes['member-content'].hidden, false);
+    assert.equal(view.nodes['member-content'].innerHTML, 'synthetic-private-content');
+    assert.equal(main.style.minHeight, '25vh');
+  }
+});
+
+test('a session response received in the background keeps the reserved layout until return', async () => {
+  let settle;
+  let delay = false;
+  const view = browser({ readSession: () => delay ? new Promise(resolve => { settle = resolve; }) : null });
+  await flush();
+  delay = true;
+  view.poll();
+  view.hide();
+  settle(new Response(null, { status:204, headers:{
+    'x-cloud-member-session':initialSession, 'x-cloud-member-access':'premium',
+  } }));
+  await flush();
+  assert.equal(view.nodes['member-content'].hidden, true);
+  assert.equal(view.nodes['main-content'].style.minHeight, '3600.5px');
+  delay = false;
+  view.show();
+  await flush();
+  assert.equal(view.nodes['member-content'].hidden, false);
+  assert.equal(view.nodes['main-content'].style.minHeight, '25vh');
+});
+
+test('failed or changed access clears protected content and releases its reserved layout', async () => {
+  for (const failure of [401, 403, 503, 'session', 'tier']) {
+    const view = browser();
+    await flush();
+    view.hide();
+    assert.equal(view.nodes['main-content'].style.minHeight, '3600.5px');
+    if (failure === 'session') view.setSession(nextSession);
+    else if (failure === 'tier') view.setTier('free');
+    else view.setAccess(failure);
+    view.show();
+    await flush();
+    assert.equal(view.nodes['member-content'].innerHTML, '', String(failure));
+    assert.equal(view.nodes['main-content'].style.minHeight, '25vh', String(failure));
+  }
 });
 
 test('returning to the tab requires the same authorized session and hides revoked content', async () => {

@@ -602,6 +602,7 @@
     historyOffset = 0;
     updateHistorySize = undefined;
     out.replaceChildren();
+    releaseSuspendedLayout();
     status.textContent = message;
     if (reauthenticate) {
       const link = document.createElement('a');
@@ -612,7 +613,21 @@
     retry.hidden = false;
   }
 
+  let suspendedLayout = null;
+  function releaseSuspendedLayout() {
+    if (!suspendedLayout) return;
+    suspendedLayout.main.style.minHeight = suspendedLayout.minHeight;
+    suspendedLayout = null;
+  }
+
   function suspendDisplay() {
+    // Keep the page tall while protected content is hidden for the session
+    // recheck. Removing it from layout otherwise clamps a scrolled tab to top.
+    const main = document.getElementById('main-content');
+    if (!suspendedLayout && !out.hidden && main) {
+      suspendedLayout = { main, minHeight: main.style.minHeight };
+      main.style.minHeight = main.getBoundingClientRect().height + 'px';
+    }
     dismissFundamental();
     g.CloudSettingsDialog?.close(true);
     out.hidden = true;
@@ -689,6 +704,7 @@
       if (accessController !== controller) return;
       accessController = undefined;
       out.hidden = document.visibilityState !== 'visible';
+      if (!out.hidden) releaseSuspendedLayout();
       accessCheck = undefined;
     });
     return accessCheck;

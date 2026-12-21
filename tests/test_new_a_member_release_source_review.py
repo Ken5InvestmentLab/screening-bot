@@ -2803,6 +2803,27 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_SCROLL_POSITION", review.SCROLL_POSITION_REVIEW_SCHEMA,
                                       paths, "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js")
 
+    def test_zero_update_notification_requires_exact_scope_bytes_and_authorization(self):
+        paths = frozenset({
+            ".github/workflows/weak-early-beta-reliability.yml",
+            "tests/test_new_a_connection.py",
+            "tests/test_new_a_next_session_exits.py",
+            "weak_early_beta/new_a/notifications.py",
+            "weak_early_beta/new_a/outbox.py",
+            "tests/test_new_a_zero_update_notifications.py",
+        })
+        self.assertEqual(review.ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_ZERO_UPDATE_NOTIFICATION_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._ZERO_UPDATE_NOTIFICATION_BASELINE,
+                         "28ee0fd08ac8dafd6b39c3bbd01ac1559d9e7869")
+        self.assertEqual(review._ZERO_UPDATE_NOTIFICATION_PRODUCT_PATHS, paths)
+        self.assertEqual(review._ZERO_UPDATE_NOTIFICATION_ADDITIONS,
+                         frozenset({"tests/test_new_a_zero_update_notifications.py"}))
+        self.assertRegex(review._ZERO_UPDATE_NOTIFICATION_PRODUCT_SHA256, r"^[a-f0-9]{64}$")
+        self._check_disclosure_source("_ZERO_UPDATE_NOTIFICATION", review.ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA,
+                                      paths, "weak_early_beta/new_a/notifications.py",
+                                      additions=review._ZERO_UPDATE_NOTIFICATION_ADDITIONS)
+
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
                                  *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
         config = copy.deepcopy(self.config)

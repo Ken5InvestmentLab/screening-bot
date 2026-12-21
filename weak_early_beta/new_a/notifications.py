@@ -497,6 +497,12 @@ def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None
     if assets is not None:
         asset = _asset_field(_verified_assets(assets, snapshot))
         description_sections.append(f"**{asset['name']}**\n{asset['value']}")
+    dashboard_updated = summary.get("dashboard_updated") is True
+    if dashboard_updated:
+        if summary.get("count") != 0 or symbols or summary.get("signal_date") != date:
+            raise ValueError("zero-result update summary differs from daily batch")
+        description_sections.append(
+            f"ダッシュボードを更新しました\n新規検出：0件\n{date}分の更新が完了しました")
     entries = summary.get("next_session_entries")
     exits = summary.get("next_session_exits")
     if exits is not None:
@@ -539,7 +545,7 @@ def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None
     elif description_sections:
         embed["description"] = "\n\n".join(description_sections)
     payload = {"content": "", "embeds": [embed], "allowed_mentions": {"parse": []}}
-    if symbols or entries or exits or openings is not None:
+    if symbols or entries or exits or openings is not None or dashboard_updated:
         payload["components"] = [{"type": 1, "components": [{
             "type": 2, "style": 5, "label": "Cloudダッシュボードで試算を確認", "url": embed["url"],
         }]}]
@@ -747,6 +753,10 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
             "count": len({event["symbol"] for event in signals}), "strategy": "A_BASE",
             "signal_phase": "WATCH_STARTED", "execution_status": "NOT_EXECUTED",
         }
+        if not signals and build_summary_details is not None:
+            # Only a fresh completed ordinary publication gets this notice.
+            # Replay, catchup and unknown research retain their original gates.
+            summary["dashboard_updated"] = True
         if kind == DELAYED:
             summary.update(
                 observation_kind=kind, observed_at=snapshot["observed_at"],
@@ -757,8 +767,8 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
     try:
         staged = []
         if not reconcile_only:
-            # Only a fresh session can add the optional evening summary; a
-            # verified day without activity or scheduled exits stays silent.
+            # A fresh verified zero-result day also confirms the dashboard
+            # update. Existing staged bytes and historical days stay unchanged.
             staged = outbox.stage(snapshot, publication, existing_notifications_enabled=True, summary=summary,
                                   build_summary_details=build_summary_details)
         rows = outbox.day_rows(date)

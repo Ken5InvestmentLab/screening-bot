@@ -398,7 +398,7 @@ class BatchedDiscord(unittest.TestCase):
         self.assertEqual((sent["signal_notifications"], sent["completion_notifications"], sent["external_sends"]),
                          (0, 1, 1))
         embed = self.posts[0][0]["embeds"][0]
-        self.assertNotIn("description", embed)
+        self.assertIn("新規検出：0件", embed["description"])
         self.assertIn("2345", next(field["value"] for field in embed["fields"] if field["name"].startswith("🟦 仮想保有開始候補")))
 
     def test_legacy_pending_without_summary_does_not_gain_evening_payload(self):
@@ -663,8 +663,10 @@ class BatchedDiscord(unittest.TestCase):
                             dry_run=False, detection_executed=True, same_run_replay=False)
         self.update_receipt("latest-publication.json", schema="NEW_A_PRIVATE_PUBLICATION_RECEIPT_V1",
                             as_of=self.day, same_dataset_replay=False, local_d1_emulation=False)
-        self.assertEqual(self.call()["external_sends"], 0)
-        self.post.assert_not_called()
+        self.assertEqual(self.call()["external_sends"], 1)
+        # An unrelated old opening must not become a current opening notice.
+        self.assertEqual(self.posts[0][0]["embeds"][0]["fields"], [])
+        self.assertIn("新規検出：0件", self.posts[0][0]["embeds"][0]["description"])
 
     def test_all_legacy_sent_preserves_existing_rows_and_stays_silent(self):
         self.events(8)

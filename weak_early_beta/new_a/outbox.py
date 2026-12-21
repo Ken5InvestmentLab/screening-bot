@@ -57,6 +57,15 @@ class Outbox:
         if (publication_receipt.get("snapshot_sha256") != snapshot.get("payload_sha256")
                 or not publication_gate_verified(publication_receipt)):
             raise ValueError("verified publication required")
+        if summary is not None and summary.get("dashboard_updated") is True:
+            from .notifications import _fresh_ordinary_result
+            if (summary.get("count") != 0 or summary.get("signal_date") != snapshot.get("as_of")
+                    or snapshot.get("new_live_signals") != 0 or eligible(snapshot)
+                    or snapshot.get("data_status") not in {"COMPLETED", "COMPLETED_WITH_HELD_SYMBOLS"}
+                    or build_summary_details is None
+                    or not _fresh_ordinary_result(read(self.path.parent / "latest-run.json"),
+                                                  snapshot, publication_receipt)):
+                raise ValueError("fresh completed zero-result publication required")
         payloads = []
         for event in eligible(snapshot):
             payload = {
@@ -83,7 +92,8 @@ class Outbox:
                     (date, date),
                 ).fetchone()
                 details = build_summary_details() if not already_staged else {}
-                if summary["count"] or details:
+                if (summary["count"] or details
+                        or not already_staged and summary.get("dashboard_updated") is True):
                     payloads.append({**summary, **details})
             elif summary is not None:
                 payloads.append(summary)

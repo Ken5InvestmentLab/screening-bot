@@ -72,14 +72,17 @@ class NextSessionExitNotices(unittest.TestCase):
         self.assertIn("9999", exits["value"])
         self.assertEqual(conditions["name"], "開始条件")
 
-    def test_no_events_and_no_due_positions_is_silent_even_with_assets(self):
+    def test_no_events_still_confirms_update_without_claiming_unavailable_assets_or_exits(self):
         self.setup_day()
-        for plan in ({"available": True, "rows": [], "portfolio_assets": {}},
-                     {"available": False, "rows": [], "next_session_exits_status": "UNAVAILABLE"}):
+        for index, plan in enumerate(({"available": True, "rows": [], "portfolio_assets": {}},
+                     {"available": False, "rows": [], "next_session_exits_status": "UNAVAILABLE"})):
             with patch.object(notices, "_verified_entry_plan", return_value=plan):
-                self.assertEqual(self.f.call()["external_sends"], 0)
-        self.f.post.assert_not_called()
-        self.assertFalse(self.f.receipts())
+                self.assertEqual(self.f.call()["external_sends"], int(index == 0))
+        self.assertEqual(self.f.post.call_count, 1)
+        embed = self.f.posts[0][0]["embeds"][0]
+        self.assertIn("新規検出：0件", embed["description"])
+        self.assertNotIn("円", embed["description"])
+        self.assertEqual(embed["fields"], [])
 
     def test_unavailable_portfolio_never_claims_zero_or_hides_real_watch(self):
         self.setup_day(1)

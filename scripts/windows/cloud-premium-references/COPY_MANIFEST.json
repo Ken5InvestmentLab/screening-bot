@@ -48,6 +48,10 @@
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
       "sha256": "7c330dacb7e6591c6a9181e8aab6f64b1ef2be69b56bc33bc1143933fc59b657"
+    },
+    "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
+      "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
+      "sha256": "96f2542f23bcf40ab7a9b5681219b0cfb1d4ea61f90b02e85293940db6c2d576"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",
@@ -62,5 +66,13 @@
   "reviewed_supplement": {
     "independent_rows": 15,
     "sha256": "392cd905f223fffd846c5bcf2191b8d81dfa42d250a66e6ff1ddc0463732ffe8"
+  },
+  "shared_research_procedure": {
+    "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
+    "source_repository": "Ken5InvestmentLab/weekly_report_gas",
+    "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
+    "source_commit": "acebbd80cabc3319e49d62d4e337905dd6988d3d",
+    "source_branch": "experiment/fundamental-scoring-test",
+    "sha256": "96f2542f23bcf40ab7a9b5681219b0cfb1d4ea61f90b02e85293940db6c2d576"
   }
 }

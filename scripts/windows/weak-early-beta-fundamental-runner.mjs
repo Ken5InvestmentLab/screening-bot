@@ -272,7 +272,7 @@ async function main(configFile) {
     const prompt = [
       'Weak+Early betaのclaimに含まれる検出銘柄を、現行Premium Workerと同じ会社固有の品質でファンダ分析してください。$premium-fundamental-snapshot を使います。',
       `不変claimは ${path.join(runDir, 'claim.json')} です。ここにあるalertIdだけを対象にしてください。`,
-      `必ず ${path.join(config.premiumWorkerRepoPath, 'premium_worker', 'AUTOMATION_PROMPT.md')} と ${path.join(config.premiumWorkerRepoPath, 'premium_worker', 'FUNDAMENTAL_EXAMPLES.md')} を全文読み、skillのreferences/report_quality.mdも読んでください。`,
+      `必ず ${path.join(config.premiumWorkerRepoPath, 'premium_worker', 'FUNDAMENTAL_RESEARCH_PROCEDURE.md')} を共通の調査・原稿・修復手順として読み、${path.join(config.premiumWorkerRepoPath, 'premium_worker', 'AUTOMATION_PROMPT.md')} と ${path.join(config.premiumWorkerRepoPath, 'premium_worker', 'FUNDAMENTAL_EXAMPLES.md')} を全文読み、skillのreferences/report_quality.mdも読んでください。CloudのanalysisCutoffとHTML保存契約を維持し、調査途中のメモだけで終了せず原稿を完成してください。`,
       '各銘柄の分析基準時点はclaimのanalysisCutoff（今回のファンダ分析を開始する直前の日時）です。銘柄検出の開始時刻やreceivedAtを分析基準にしないでください。その時点までに公表されたIR・適時開示・ニュース・決算資料を含め、それ以後の情報は検索で見つかっても使わないでください。各社の公式IR、IRBANKまたはTDnet相当の開示一覧を基準時点まで確認し、選んだ一次資料の本文を読んでください。検索スニペットだけで作らないでください。',
       '検出日より後の公表資料でもanalysisCutoff以前なら対象です。本文と開示リンクには採用資料の公表日時を示し、基準時点後の資料を使わないでください。同じ基準日の開示時刻が確認できなければ採用しないでください。',
       '各レポートのsignalDateはclaimのsignalDate、analysisCutoffはclaimのanalysisCutoffへ文字列まで正確に合わせてください。receivedAtは検出日時として保持します。既存本文が出力先にあれば参考として読み、新しい分析基準時点までの追加開示を確認してから更新してください。分析はHTMLへの保存だけに使い、Discordへ通知しません。',

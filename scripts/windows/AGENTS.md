@@ -20,6 +20,16 @@
 
 ## Cloud beta daily runner
 
+- Premium and Cloud 2.0 share the canonical research procedure in Premium's
+  `premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md`. For changes to common
+  research, drafting, source/capital checks or repair/persistence rules, update
+  that original and sync the checked Cloud copy in the same task with
+  `node scripts/windows/sync-premium-research-procedure.mjs <Premium repo>`.
+  Run the command again with `--check`, then focused fundamental-stage tests
+  and commit/push both repositories. Keep the companion worker/evidence resolver,
+  immutable Cloud cutoff, no-send boundary, approved model and formal HELD rules.
+  Do not automatically adopt issuer inventories or rewrite accepted reports.
+
 - Use the exact lock paths checked by the launch preflight and reconcile them with the runner process and owning receipt. A suffixed archival copy of a lock is evidence for the old run. Preserve it and verify that the exact active path and owner are absent before launch.
 
 - Use `node scripts/windows/weak-early-beta-launch-preflight.mjs <absolute-daily-config.json>` for read-only launch readiness, then prepare beta-gate dependencies and invoke the daily runner once. Do not reconstruct preflight as quoted inline PowerShell/Node or regex-strip comments from the valid JSON in `wrangler.jsonc` (it contains `https://` values). The runner still owns network/model preflight and lock acquisition. Test with `node --test scripts/windows/test-weak-early-beta-launch-preflight.mjs scripts/windows/test-weak-early-beta-daily-config.mjs`.

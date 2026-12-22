@@ -1,5 +1,14 @@
 # Verified Premium research copy
 
+The shared research procedure is `FUNDAMENTAL_RESEARCH_PROCEDURE.md`, copied
+from Premium's canonical file and pinned under `shared_research_procedure` in
+COPY_MANIFEST.json. Read it for current common research, drafting and repair
+rules. Sync it with `scripts/windows/sync-premium-research-procedure.mjs` and
+verify `--check` whenever common rules change. The source commit and hashes
+below continue to describe the independently reviewed executable companion
+and issuer inventory. Updating the shared procedure alone does not replace
+that companion, import new issuer records or change Cloud's cutoff/no-send rules.
+
 Use the selected Premium source recorded in COPY_MANIFEST.json. The executed
 worker, shared automation guide, examples and reviewed issuer inventory are
 exact byte copies. Keep the November 2 original as historical evidence only.

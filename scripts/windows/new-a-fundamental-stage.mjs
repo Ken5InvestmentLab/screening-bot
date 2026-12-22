@@ -11,7 +11,8 @@ import {
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'COPY_MANIFEST.json': '1f8ff75298d268a33ee3e39ea17363869fe8da117588bd2482759d9d2f0feb56',
+  'FUNDAMENTAL_RESEARCH_PROCEDURE.md': '96f2542f23bcf40ab7a9b5681219b0cfb1d4ea61f90b02e85293940db6c2d576',
+  'COPY_MANIFEST.json': '0172c141c31ec44b369889d491d187983d5c45bd3037755dedd0cfd70e020b35',
   'verified-untimed-disclosures.json': '0be9a0a6195fc8febaa0ce021fb8aeff701a357c64d8fb575c08f2201662348e',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
@@ -368,13 +369,14 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const prompt = [
     profileInstructions[0][1],
     'Cloud 2.0が既に取得した不変claimだけを使用します。claimの読み取り元: ' + claimPath,
-    '11/2版Premiumを基礎にした保存済みタスク、手順書、見本、品質チェックの次の固定資料を最初に読んでください:\n' + references.join('\n'),
+    'Premiumと同期したFUNDAMENTAL_RESEARCH_PROCEDURE.mdを共通の調査・原稿・修復手順として最初に読み、次の固定資料と見本も参照してください。Cloudの所有権・analysisCutoff・HTML保存・正式HELD契約は引き続き適用します:\n' + references.join('\n'),
     '照合、調査、初稿、指名された修正、全件再検証の手順と品質を適用してください。Cloudが所有権、時刻、HTML保存を管理します。Premium資料で言及される収集、スケジュール、GAS、Discord、実送信、状態変更、fail処理、Git操作は実行しないでください。例示用の銘柄、リンク、JSON識別子は実データとして使わないでください。',
     '元のPREMIUM_LEGACY_WORKER.mjsは不変のコピー元です。全件検証には、固定したPREMIUM_CLOUD_WORKER.mjsを使います。SOURCE_COMPANION_REVIEW.mdを読み、COPY_MANIFEST.jsonでコピー元を照合し、資料の掲載日精度と資本状況の観測日を保持してください。時刻や残高を推測して埋めず、根拠資料や引用を検証回避のために削除しないでください。',
     '実際の公式IR/ニュース、IRBANKとTDnet/JPX相当一覧を会社ごとに照合します。最新の開示は定型の題名でも原本を見て重要性を確認し、最も新しい重要開示と同時公表の関連資料をまとめます。資料本文を読み、一次資料に基づく具体的なKPI、材料、リスクを日本語で記載します。',
     'analysisCutoffはCloudの実着手時刻で固定します。これを過ぎた公表と、公表時刻未確認の当日資料は採用しません。増資、ワラント、CB、MSワラント、行使・失効・潜在株式数と確定できない残高も追跡します。',
     '調査不足と会社固有の希薄化リスクを混同しません。発行・残存する商品があるという一次資料の根拠がない銘柄へ、「潜在株式残高・希薄化リスクは未確認」等の定型文を注意点や材料インパクトへ追加しないでください。調査未了の事実は内部記録へ残して必要な調査を続け、未確認だけを理由に混在/要確認へ分類しません。根拠なく希薄化なしとも断定しません。',
     '実在するCB・新株予約権等を確認した銘柄は、商品名と直近に確認できた基準日・残高・行使条件を具体的に記載します。発行額、簿価、未転換元本、潜在株式数を区別し、期末残高を検出日現在の確定値へ読み替えません。未公表の更新だけが残る場合は確認済みの時点と数値を先に示し、一般的な未確認文で置き換えません。',
+    '調査不足や原稿未作成は作業を継続する理由です。原本調査・初稿・指名修復を完了するまで、途中メモだけで終了しないでください。独立調査を分担できる場合はサブエージェントを利用し、親が統合を担当します。具体的な継続不能が残る場合は対象IDと根拠を保存し、Cloudの正式なHELD処理へ返してください。検証ルールや不変cutoffを変更して完了を作らないでください。',
   ];
   const model = async (name, file, instructions) => {
     const exitCode = await invokeAnalysis(invocation.exe, invocation.args, {

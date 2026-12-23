@@ -2890,3 +2890,10 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     self.git("commit", "-qm", "Rejected executable disclosure module")
                     with self.assertRaisesRegex(ValueError, "mode or inventory"):
                         review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))
+
+    def test_research_procedure_sync_exact_scope_and_bytes(self):
+        self.assertEqual(review._RESEARCH_PROCEDURE_SYNC_BASELINE, '9e6916f5558bf80d4e5cceb041f06b7b69e87ba1')
+        self._check_disclosure_source("_RESEARCH_PROCEDURE_SYNC", review.RESEARCH_PROCEDURE_SYNC_REVIEW_SCHEMA,
+                                      review._RESEARCH_PROCEDURE_SYNC_PRODUCT_PATHS,
+                                      "scripts/windows/new-a-fundamental-stage.mjs",
+                                      additions=review._RESEARCH_PROCEDURE_SYNC_ADDITIONS)

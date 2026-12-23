@@ -1596,9 +1596,9 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(schema, "NEW_A_MEMBER_SCROLL_POSITION_SUCCESSOR_SOURCE_REVIEW_V1")
         self._check_changed_build_handover(member.PRICE_LABELS_REVIEW_SCHEMA, schema)
 
-    def test_research_procedure_sync_same_build_handover(self):
+    def test_research_and_owner_auth_same_build_handover(self):
         self._assert_same_build_handover(member.ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA,
-                                        member.RESEARCH_PROCEDURE_SYNC_REVIEW_SCHEMA)
+                                        member.RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA)
 
     def _check_changed_build_handover(self, predecessor_schema, schema):
         self.assertEqual(member.MEMBER_SUCCESSORS[predecessor_schema], schema)

@@ -984,7 +984,8 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const candidates = report.disclosures?.filter(item => item.url === url) || [];
         check(candidates.length === 1, 'individual disclosure metadata is missing or duplicated');
         const disclosure = candidates[0];
-        const park = report.symbolCode === '4666' && https(url).origin === PARK;
+        const park = report.symbolCode === '4666' && https(url).origin === PARK
+          && /^\/news\/20\d{2}\/\d{2}\/20\d{6}-[1-9]\d*\.html$/.test(https(url).pathname);
         if (park || report.symbolCode === '2908' && disclosure.publicationRecord?.tag === 'div' && https(url).origin === FUJI) {
           const { item, detail, locations } = (park ? park24Locator : fujiccoLocator)(report, claim, url, label);
           const source = { kind: detail ? 'issuer-detail' : 'issuer-file', format: park ? PARK_NEWS : FUJI_NEWS, url, label, locations, files: {},

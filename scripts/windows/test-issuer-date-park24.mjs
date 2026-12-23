@@ -61,6 +61,24 @@ test('Park24 exact issuer archive and separately read date-only HTML require fre
   await assert.rejects(proof.reverify({ fetchImpl: f.fetchImpl }), /targeted repair/);
   assert.equal(proof.allowsDetail(f.report, label, article), false);
 });
+test('Park24 date-only PDFs keep the existing individual-PDF resolver and fresh hash checks', async t => {
+  const f = fixture(t), pdf = origin + '/news/pdf/fixture.pdf';
+  f.files[pdf] = '%PDF-1.7 synthetic original';
+  f.files[listing] = '<title>パーク24</title><li><p class="date">2026年12月17日</p>'
+    + '<a href="/news/pdf/fixture.pdf">' + title + '</a></li>';
+  Object.assign(f.item, { url: pdf, contentFormat: 'pdf', contentSha256: hash(f.files[pdf]),
+    publicationSourceSha256: hash(f.files[listing]), publicationRecord: { tag: 'li',
+      publicationField: { tag: 'p', className: 'date' }, title, listedUrl: pdf } });
+  f.report.fields[0].value = '[' + label + '](' + pdf + ')';
+  const result = await f.resolve();
+  assert.equal(JSON.parse(fs.readFileSync(result.path)).alerts[0].sources[0].format, 'issuer-ir-record-v1');
+  const proof = f.load(result);
+  await proof.reverify({ fetchImpl: f.fetchImpl });
+  assert(proof.allows(f.report, label, pdf));
+  assert.equal(proof.allowsDetail(f.report, label, pdf), false);
+  f.files[pdf] += 'changed';
+  await assert.rejects(proof.reverify({ fetchImpl: f.fetchImpl }), /targeted repair/);
+});
 for (const [reason, edit] of Object.entries({
   'different issuer': f => { f.claim.symbolName = '別会社'; },
   'same-day unknown clock': f => { f.report.analysisCutoff = f.claim.analysisCutoff = '2026-12-17T23:59:00+09:00'; },

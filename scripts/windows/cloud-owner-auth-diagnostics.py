@@ -87,12 +87,18 @@ def main():
     require(all(before[k] == after[k] for k in ('source_commit', 'version_id', 'deployment_id',
         'build_input_sha256', 'policy_sha256', 'active_owner_sha256')), 'production changed during diagnostics')
     browser = read(args.browser_observation) if args.browser_observation else {}
+    if browser:
+        recorded = datetime.datetime.fromisoformat(browser['observed_at'].replace('Z', '+00:00'))
+        require(recorded.tzinfo is not None, 'timezone required for browser observation')
+        age = datetime.datetime.now(datetime.timezone.utc) - recorded
+        require(datetime.timedelta() <= age <= datetime.timedelta(minutes=5),
+                'fresh browser observation required')
     # Browser input cannot override authoritative runtime identity or primary rows.
     observation = {k: browser[k] for k in ('access', 'oauth_url', 'oauth_url_source', 'saved_accounts',
         'requires_password', 'requires_personal_confirmation') if k in browser}
     observation.update(schema='NEW_A_HOST_OWNER_AUTH_OBSERVATION_V1',
         observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(), source_commit=before['source_commit'],
-        version_id=before['version_id'], owner_identity=dict(configured_discord_id=owner,
+        deployed_at=before['deployed_at'], version_id=before['version_id'], owner_identity=dict(configured_discord_id=owner,
             profile_id=profile.get('id'), owner_only_enabled=mode_rows[0].get('text', '').strip().lower() == 'true',
             binding_source='EXACT_CURRENT_WORKER_VERSION_PLAIN_TEXT', profile_source='DISCORD_OFFICIAL_USER_GET',
             version_id=before['version_id']), route_evidence_source='D1_PRIMARY_PROTECTED_OWNER_OBSERVATIONS',

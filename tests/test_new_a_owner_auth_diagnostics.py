@@ -9,6 +9,7 @@ class OwnerAuthDiagnosticsTests(unittest.TestCase):
         self.now = datetime.datetime(2026, 12, 23, 8, tzinfo=datetime.timezone.utc)
         self.value = dict(schema='NEW_A_HOST_OWNER_AUTH_OBSERVATION_V1', observed_at=self.now.isoformat(),
             source_commit='a' * 40, version_id='test-version',
+            deployed_at=(self.now - datetime.timedelta(seconds=1)).isoformat(),
             owner_identity=dict(configured_discord_id='123456789012345678', profile_id='123456789012345678',
                 owner_only_enabled=True, binding_source='EXACT_CURRENT_WORKER_VERSION_PLAIN_TEXT',
                 profile_source='DISCORD_OFFICIAL_USER_GET', version_id='test-version'),
@@ -78,7 +79,7 @@ class OwnerAuthDiagnosticsTests(unittest.TestCase):
             api_contract_verified=int(route.endswith('/access')), version_id='test-version',
             source_commit='a' * 40, observed_at_ms=int(self.now.timestamp() * 1000)) for route in auth.ROUTES]
         self.assertTrue(self.check('continue_normal_acceptance')['ready'])
-        for change in ('stale', 'old-version', 'missing', 'failed-contract'):
+        for change in ('stale', 'old-version', 'missing', 'failed-contract', 'prior-deployment'):
             with self.subTest(change=change):
                 original = copy.deepcopy(self.value)
                 if change == 'stale':
@@ -87,6 +88,8 @@ class OwnerAuthDiagnosticsTests(unittest.TestCase):
                     self.value['protected_owner_observations'][0]['version_id'] = 'other'
                 elif change == 'missing':
                     self.value['protected_owner_observations'].pop()
+                elif change == 'prior-deployment':
+                    self.value['protected_owner_observations'][0]['observed_at_ms'] -= 2000
                 else:
                     for row in self.value['protected_owner_observations']:
                         if row['route'].endswith('/access'): row['api_contract_verified'] = 0

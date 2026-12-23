@@ -51,6 +51,11 @@ def diagnose(observation, *, now=None):
             or not observation.get('version_id') or not observation.get('source_commit')):
         return result('read_fresh_identity', 'owner_identity_not_proven')
     response = observation.get('access', {})
+    try:
+        deployed_at = datetime.datetime.fromisoformat(observation['deployed_at'].replace('Z', '+00:00'))
+        deployment_ms = deployed_at.timestamp() * 1000 if deployed_at.tzinfo is not None else None
+    except (KeyError, TypeError, ValueError):
+        deployment_ms = None
     rows = observation.get('protected_owner_observations', [])
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         return result('hold', 'invalid_primary_route_observations')
@@ -64,6 +69,7 @@ def diagnose(observation, *, now=None):
                          and row.get('source_commit') == observation['source_commit']
                          and row.get('strategy') == 'A_BASE'
                          and row.get('api_contract_verified') == int(row.get('route') == '/api/cloud/new-a-finite/access')
+                         and deployment_ms is not None and row['observed_at_ms'] >= deployment_ms
                          and 0 <= age <= 900000)
             except (KeyError, TypeError, ValueError):
                 valid = False

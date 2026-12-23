@@ -1387,6 +1387,12 @@ function assertDescriptiveLinkLabels(alertId, fieldMap) {
 function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap, report = {}, { issuerDateEvidence = null } = {}) {
   const value = String(fieldMap.get("開示リンク") || "").trim();
   if (value === "開示リンク未確認") return;
+  // Validate every original line, not just substrings the Markdown extractor
+  // recognizes. Otherwise bare URLs and damaged links silently skip the checks.
+  const lines = value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!lines.length || lines.some(line => !/^(?:[・•]\s*|[-*]\s+)?\[[^\[\]\r\n]+\]\(https?:\/\/[^)\s]+(?:\s+"[^"]*")?\)$/.test(line))) {
+    throw new Error(`report ${alertId} disclosure links must use one complete Markdown link per line: [YYYY-MM-DD 開示タイトル(hh:mm)](https://...)`);
+  }
   for (const { label, url } of extractMarkdownLinks(value)) {
     if (!isDirectDisclosureLinkUrl(url) && !issuerDateEvidence?.allowsDetail?.(report, label, url)) {
       throw new Error(`report ${alertId} disclosure link must be a direct disclosure URL: ${label}`);

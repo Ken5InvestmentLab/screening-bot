@@ -48,6 +48,19 @@ test('Premium total includes title, reserved budget and disclosure continuation 
   assert.match(premiumFormatIssues(payload)[0], /6001.*6,000/);
 });
 
+test('Cloud field-count budget includes every disclosure continuation and returns all limits', () => {
+  const value = '株'.repeat(1024);
+  const disclosureChunks = count => Array.from({ length: count }, () => value).join('\n');
+  const boundary = formattedPayload({ 開示リンク: disclosureChunks(19) });
+  assert(premiumFormatIssues(boundary).every(issue => !issue.includes('25項目')));
+  const payload = formattedPayload({ 開示リンク: disclosureChunks(20) });
+  const before = structuredClone(payload);
+  const issues = premiumFormatIssues(payload);
+  assert(issues.some(issue => /26項目.*25項目/.test(issue)));
+  assert(issues.some(issue => issue.includes('6,000')));
+  assert.deepEqual(payload, before, 'the repair diagnostic must not truncate the retained payload');
+});
+
 test('selected Premium copy manifest matches every executed reference without companion code changes', () => {
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
@@ -604,6 +617,26 @@ function capitalReport({ cutoff = '2026-11-30T14:52:06.683Z', receivedAt = '2026
 }
 const capitalStale = error => error.issues?.some(issue => issue.rule === 'assertNoStaleDisclosureProxyLabels');
 const capitalField = (r, name) => r.fields.find(value => value.name === name);
+
+test('Cloud rejects bare, damaged and mixed disclosure lines before HTML validation', () => {
+  const valid = '[2026-10-30 中間決算短信(15:30 JST)](https://example.com/results.pdf)';
+  for (const value of [
+    '2026-10-30 中間決算短信(15:30 JST) https://example.com/results.pdf',
+    valid.slice(0, -1), valid + '\nhttps://example.com/other.pdf',
+    valid + ' https://example.com/other.pdf', valid + '\n[破損](https://example.com/broken.pdf',
+    valid + '\\n' + valid, '[](https://example.com/results.pdf)',
+    valid.replace('中間決算短信', '中間[決算]短信'),
+  ]) {
+    const report = capitalReport(); capitalField(report, '開示リンク').value = value;
+    assert.throws(() => capitalBuildEmbed(report, { htmlOnly: true }),
+      error => error.issues?.some(issue => issue.rule === 'assertDisclosureLinksAreDirectDisclosures'
+        && /one complete Markdown link per line/.test(issue.message)));
+  }
+  for (const value of [valid, '・' + valid, '- ' + valid, '* ' + valid, valid + '\r\n・' + valid.replace('results.pdf', 'other.pdf')]) {
+    const report = capitalReport(); capitalField(report, '開示リンク').value = value;
+    assert.doesNotThrow(() => capitalBuildEmbed(report, { htmlOnly: true }));
+  }
+});
 
 test('HTML capital companion uses the exact claim cutoff date, including the original October case', () => {
   for (const assessment of ['11/30', '2026/11/30', '2026年11月30日', '2026-11-30'])

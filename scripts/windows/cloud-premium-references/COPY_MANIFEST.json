@@ -27,7 +27,7 @@
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
-      "sha256": "56fca33ed7820263a74a4de6fbb6743c474649bb805e499dd4bd686dde8ca23a"
+      "sha256": "6ada8f51d68c2a92c7894331f57f33ca68996535c63b4ea8ebe77db23bac2722"
     },
     "AUTOMATION_PROMPT.md": {
       "source_path": "premium_worker/AUTOMATION_PROMPT.md",
@@ -51,7 +51,7 @@
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-      "sha256": "96f2542f23bcf40ab7a9b5681219b0cfb1d4ea61f90b02e85293940db6c2d576"
+      "sha256": "c73b7be49e61567a78283d181de6c4f709ac8843402e9260d76bea3358586c9c"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",
@@ -71,8 +71,8 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "acebbd80cabc3319e49d62d4e337905dd6988d3d",
+    "source_commit": "23b32dc2b87353acb102e057c6805e8602f97c31",
     "source_branch": "experiment/fundamental-scoring-test",
-    "sha256": "96f2542f23bcf40ab7a9b5681219b0cfb1d4ea61f90b02e85293940db6c2d576"
+    "sha256": "c73b7be49e61567a78283d181de6c4f709ac8843402e9260d76bea3358586c9c"
   }
 }

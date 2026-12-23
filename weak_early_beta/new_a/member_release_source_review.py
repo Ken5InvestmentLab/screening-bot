@@ -1361,7 +1361,7 @@ _RESEARCH_AND_OWNER_AUTH_PRODUCT_PATHS = frozenset({
     'tests/test_new_a_owner_auth_diagnostics.py',
     'weak_early_beta/new_a/owner_auth_diagnostics.py',
 })
-_RESEARCH_AND_OWNER_AUTH_PRODUCT_SHA256 = '89819f66a4ddc9b48d0cb4a59014908cb2f39f85e82deea56e558e6c8f3fadef'
+_RESEARCH_AND_OWNER_AUTH_PRODUCT_SHA256 = '6dfc395c724c11b8b9a0db125c35d611af460da9117e439240f46c8003398a6e'
 
 
 def _member_successor(repo, baseline, candidate):

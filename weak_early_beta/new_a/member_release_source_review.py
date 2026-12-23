@@ -1337,6 +1337,7 @@ _ZERO_UPDATE_NOTIFICATION_PRODUCT_SHA256 = 'aa1983aee3af68206d296820264b7e8a47a0
 
 _RESEARCH_AND_OWNER_AUTH_BASELINE = '9e6916f5558bf80d4e5cceb041f06b7b69e87ba1'
 _RESEARCH_AND_OWNER_AUTH_ADDITIONS = frozenset({
+    'scripts/windows/test-issuer-date-park24.mjs',
     'scripts/windows/cloud-owner-auth-diagnostics.py',
     'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md',
     'scripts/windows/sync-premium-research-procedure.mjs',
@@ -1352,16 +1353,19 @@ _RESEARCH_AND_OWNER_AUTH_PRODUCT_PATHS = frozenset({
     'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
     'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md',
     'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs',
+    'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md',
+    'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs',
     'scripts/windows/new-a-fundamental-stage.mjs',
     'scripts/windows/new-a-premium-format.mjs',
     'scripts/windows/sync-premium-research-procedure.mjs',
     'scripts/windows/test-new-a-fundamental-stage.mjs',
+    'scripts/windows/test-issuer-date-park24.mjs',
     'scripts/windows/test-sync-premium-research-procedure.mjs',
     'scripts/windows/weak-early-beta-fundamental-runner.mjs',
     'tests/test_new_a_owner_auth_diagnostics.py',
     'weak_early_beta/new_a/owner_auth_diagnostics.py',
 })
-_RESEARCH_AND_OWNER_AUTH_PRODUCT_SHA256 = '6dfc395c724c11b8b9a0db125c35d611af460da9117e439240f46c8003398a6e'
+_RESEARCH_AND_OWNER_AUTH_PRODUCT_SHA256 = 'e42f3868c8916b583e70ed4f2f969d9ae09d406aa1c132c08a3a9a1f56529408'
 
 
 def _member_successor(repo, baseline, candidate):

@@ -576,6 +576,73 @@ function verifyFujicco({ report, claim, source, bodies }) {
   return { publicationDate: day, publicationTimeKnown: false, title, listedUrl: source.url };
 }
 
+// Park24 publishes date-only static HTML. This is deliberately not a generic
+// permission for HTML: issuer, URL, archive row and original all stay bound.
+const PARK = 'https://www.park24.co.jp';
+const PARK_NEWS = 'park24-static-news-v1';
+function park24Locator(report, claim, url, label) {
+  const rows = report.disclosures.filter(item => item.url === url);
+  check(rows.length === 1, 'Park24 disclosure is missing or duplicated');
+  const item = rows[0], day = date(item.publishedAt), title = norm(item.title);
+  const u = https(url), match = u.pathname.match(/^\/news\/(20\d{2})\/(\d{2})\/(20\d{6})-[1-9]\d*\.html$/);
+  const record = { tag: 'li', publicationField: { tag: 'p', className: 'date' },
+    title: day.slice(0, 4) + '年' + Number(day.slice(5, 7)) + '月' + Number(day.slice(8)) + '日 お知らせ ' + item.title,
+    listedUrl: url };
+  check(report.symbolCode === '4666' && claim.symbolCode === '4666' && claim.symbolName === 'パーク２４'
+    && report.symbolName === claim.symbolName && claim.analysisCutoff === report.analysisCutoff
+    && day < new Date(instant(claim.analysisCutoff) + 9 * 3600000).toISOString().slice(0, 10)
+    && u.origin === PARK && !u.search && match && match[1] === day.slice(0, 4)
+    && match[2] === day.slice(5, 7) && match[3] === day.replaceAll('-', '')
+    && !item.publicationClockEvidence && !item.documentListing && !item.issuerIdentityProfile
+    && item.publicationSourceUrl === PARK + '/news/' && isDeepStrictEqual(item.publicationRecord, record)
+    && hex(item.publicationSourceSha256) && hex(item.contentSha256)
+    && item.contentReviewed === true && item.contentFormat === 'html' && item.publishedAtPrecision === 'date_only'
+    && item.reviewedPageCount === 1 && item.totalPageCount === 1
+    && title && !integratedTitle(title) && norm(label) === day + ' ' + title + '(時刻記載なし)',
+  'Park24 issuer, exact locator, prior-day precision or complete original review differs');
+  return { item, detail: true, title, day, locations: { listing: PARK + '/news/', document: url } };
+}
+function verifyPark24({ report, claim, source, bodies }) {
+  const { item, title, day, locations } = park24Locator(report, claim, source.url, source.label);
+  check(source.sourceUrl === locations.listing && isDeepStrictEqual(source.locations, locations)
+    && source.kind === 'issuer-detail' && source.publicationTimeKnown === false
+    && source.documentSha256 === item.contentSha256 && hash(bodies.document) === item.contentSha256
+    && hash(bodies.listing) === item.publicationSourceSha256, 'Park24 original or archive bytes differ');
+  const html = raw => {
+    const value = new TextDecoder('utf8', { fatal: true }).decode(raw);
+    check(!/<base\b|<time\b|\bdatetime\s*=|datePublished|published_time|article:published/i.test(value),
+      'Park24 clock or base requires separate review');
+    return publicationHtml(value);
+  };
+  const one = (value, pattern) => {
+    const matches = [...value.matchAll(pattern)];
+    check(matches.length === 1, 'Park24 field missing or ambiguous');
+    return matches[0][1];
+  };
+  const listing = html(bodies.listing), article = html(bodies.document);
+  const dayText = day.slice(0, 4) + '年' + Number(day.slice(5, 7)) + '月' + Number(day.slice(8)) + '日';
+  check(plain(one(listing, /<title\b[^>]*>([\s\S]*?)<\/title>/gi)) === norm('ニュースリリース｜パーク２４株式会社'),
+    'Park24 archive identity differs');
+  const rows = [...listing.matchAll(/<li\b[^>]*>[\s\S]*?<\/li>/gi)].filter(m =>
+    intendedAnchors(m[0], locations.listing, source.url).length > 0);
+  check(rows.length === 1 && intendedAnchors(listing, locations.listing, source.url).length === 1,
+    'Park24 official article row must be unique and complete');
+  const row = rows[0][0], anchor = one(row, /<a\b[^>]*href="([^"]+)"[^>]*>/gi);
+  check(new URL(anchor, locations.listing).href === source.url
+    && plain(one(row, /<p class="date">([\s\S]*?)<\/p>/g)) === dayText
+    && plain(one(row, /<span class="mod-category_inner">([\s\S]*?)<\/span>/g)) === 'お知らせ'
+    && plain(one(row, /<div class="mod-news-list_body">\s*<p>([\s\S]*?)<\/p>\s*<\/div>/g)) === title,
+    'Park24 official dated row, category or title differs');
+  check(plain(one(article, /<title\b[^>]*>([\s\S]*?)<\/title>/gi)) === norm(title + '｜パーク２４株式会社')
+    && plain(one(article, /<h1 class="header_logo"[^>]*>([\s\S]*?)<\/h1>/g)) === norm('パーク２４株式会社')
+    && plain(one(article, /<div class="mod-section-title">\s*<h2>([\s\S]*?)<\/h2>\s*<\/div>/g)) === title
+    && plain(one(article, /<p class="align-right">([\s\S]*?)<\/p>/g)) === dayText
+    && /<p class="align-right">[^<]+<\/p>\s*<p>([\s\S]*?)<\/p>/g.test(article)
+    && plain(one(article, /<p class="align-right">[^<]+<\/p>\s*<p>([\s\S]*?)<\/p>/g)).length > 0,
+    'Park24 independent article identity, title, date or body differs');
+  return { publicationDate: day, publicationTimeKnown: false, title, listedUrl: source.url };
+}
+
 function clockedLabel(publication, title, label) {
   const jst = new Date(instant(publication) + 9 * 3600 * 1000).toISOString();
   const prefix = jst.slice(0, 10) + ' ' + norm(title) + '(' + jst.slice(11, 16);
@@ -621,20 +688,21 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
     const labels = [...String(rendered).matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)];
     for (const source of alert.sources) {
       const url = https(source.url), origin = https(source.sourceUrl);
-      if (source.format === FUJI_NEWS) {
+      if (source.format === FUJI_NEWS || source.format === PARK_NEWS) {
         const key = alert.alertId + '\n' + source.url;
-        const { item, detail, locations } = fujiccoLocator(report, claim, source.url, source.label);
+        const park = source.format === PARK_NEWS;
+        const { item, detail, locations } = (park ? park24Locator : fujiccoLocator)(report, claim, source.url, source.label);
         check(!documents.has(key) && labels.filter(m => m[2] === source.url).length === 1
           && labels.some(m => m[2] === source.url && norm(m[1]) === norm(source.label))
           && !report.fields.some(f => f.name === 'Sources' && String(f.value).includes(source.url)),
           'Fujicco original must be unique, exactly labeled and used only as a disclosure');
         const bodies = Object.fromEntries(Object.keys(locations).map(k =>
           [k, read(source.files[k].path, source.files[k].sha256, k === 'document' ? 16 * 1024 * 1024 : WP_LIMIT)]));
-        const publication = verifyFujicco({ report, claim, source, bodies });
+        const publication = (park ? verifyPark24 : verifyFujicco)({ report, claim, source, bodies });
         documents.set(key, { alertId: alert.alertId, symbolCode: alert.symbolCode, analysisCutoff: alert.analysisCutoff,
           cutoffSource: 'IMMUTABLE_CLAIM', url: source.url, label: norm(source.label), documentSha256: source.documentSha256,
-          publication, integratedOriginal: false, verificationMethod: 'HOST_INDEPENDENT_FUJICCO_DATED_ORIGINAL' });
-        staticNews.set(key, { item: structuredClone(item), detail });
+          publication, integratedOriginal: false, verificationMethod: park ? 'HOST_INDEPENDENT_PARK24_DATED_ORIGINAL' : 'HOST_INDEPENDENT_FUJICCO_DATED_ORIGINAL' });
+        staticNews.set(key, { item: structuredClone(item), detail, name: claim.symbolName });
         originals.push({ source, alert });
         continue;
       }
@@ -753,7 +821,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
   function permitsStaticNews(report, key, label, url) {
     const item = documents.get(key);
     return freshlyVerified.has(key) && item.symbolCode === report.symbolCode
-      && report.symbolName === 'フジッコ' && item.analysisCutoff === report.analysisCutoff && item.label === norm(label)
+      && report.symbolName === staticNews.get(key).name && item.analysisCutoff === report.analysisCutoff && item.label === norm(label)
       && isDeepStrictEqual(report.disclosures?.filter(row => row.url === url), [staticNews.get(key).item]);
   }
   return { fingerprint: evidence, assertUnchanged, freshObservations,
@@ -763,12 +831,12 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       const failures = [];
       for (const { source, alert, reviewedRecordHash } of originals) {
         try {
-          if (source.format === FUJI_NEWS) {
+          if (source.format === FUJI_NEWS || source.format === PARK_NEWS) {
             const bodies = {};
             for (const [key, location] of Object.entries(source.locations)) {
               bodies[key] = await freshOriginal(location, key === 'document' ? 16 * 1024 * 1024 : WP_LIMIT, fetchImpl, cache);
             }
-            const publication = verifyFujicco({ report: owned.get(alert.alertId), claim: state.claims[alert.alertId], source, bodies });
+            const publication = (source.format === PARK_NEWS ? verifyPark24 : verifyFujicco)({ report: owned.get(alert.alertId), claim: state.claims[alert.alertId], source, bodies });
             freshlyVerified.add(alert.alertId + '\n' + source.url);
             freshObservations.push({ alertId: alert.alertId, url: source.url, sourceUrl: source.sourceUrl,
               observedAt: new Date(now()).toISOString(), ...publication, documentSha256: hash(bodies.document),
@@ -916,9 +984,10 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const candidates = report.disclosures?.filter(item => item.url === url) || [];
         check(candidates.length === 1, 'individual disclosure metadata is missing or duplicated');
         const disclosure = candidates[0];
-        if (report.symbolCode === '2908' && disclosure.publicationRecord?.tag === 'div' && https(url).origin === FUJI) {
-          const { item, detail, locations } = fujiccoLocator(report, claim, url, label);
-          const source = { kind: detail ? 'issuer-detail' : 'issuer-file', format: FUJI_NEWS, url, label, locations, files: {},
+        const park = report.symbolCode === '4666' && https(url).origin === PARK;
+        if (park || report.symbolCode === '2908' && disclosure.publicationRecord?.tag === 'div' && https(url).origin === FUJI) {
+          const { item, detail, locations } = (park ? park24Locator : fujiccoLocator)(report, claim, url, label);
+          const source = { kind: detail ? 'issuer-detail' : 'issuer-file', format: park ? PARK_NEWS : FUJI_NEWS, url, label, locations, files: {},
             sourceUrl: locations.listing, documentSha256: item.contentSha256, publicationTimeKnown: false };
           const bodies = {};
           for (const [key, location] of Object.entries(locations)) {
@@ -926,7 +995,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
             source.files[key] = { path, sha256 };
             bodies[key] = raw;
           }
-          verifyFujicco({ report, claim, source, bodies });
+          (park ? verifyPark24 : verifyFujicco)({ report, claim, source, bodies });
           sources.push(source);
           continue;
         }

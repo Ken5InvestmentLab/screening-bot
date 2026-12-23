@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `c23afafa9182eab5d6db3647ab5f1230c29ffc27`. Worker SHA-256:
-`56fca33ed7820263a74a4de6fbb6743c474649bb805e499dd4bd686dde8ca23a`. The prompt, quality examples and
+Premium worker from `f95d9e426b5eec96d658d555a36b0104a9dcaa1b`. Worker SHA-256:
+`6ada8f51d68c2a92c7894331f57f33ca68996535c63b4ea8ebe77db23bac2722`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -171,3 +171,24 @@ reviewed additions. The separate Premium branch now contains two extra
 rows (4664 and 7908). The working copy has 117 rows, including a malformed
 63-character digest for 646A. These differences were observed only.
 No new inventory row or changed working copy was adopted.
+
+## Park24 static article and capital reference
+
+The December 23 source keeps the accepted Cloud inventory byte-for-byte and
+the reviewed complete-Markdown-line check. The dedicated Park24 (4666)
+adapter accepts only exact official dated news articles, a unique official
+archive row and independently read original bytes, title, issuer, body and
+date. It preserves date-only precision and requires a day before the frozen
+JST claim cutoff; fresh host verification is mandatory. General pages,
+stock memos, future/same-day dates and changed or ambiguous rows fail closed.
+The stock memo's balance date never becomes its publication date or proof
+of cutoff availability. Corroborate capital facts with dated originals and
+retain instrument-specific uncertainty without inventing current balances.
+
+The historical reviewed_premium packet remains an immutable comparison for
+the selected 89-row baseline. The current_premium_observation separately
+pins the December 23 active Premium commit 550cd50 and the three actual
+working files: committed inventory 197 rows, working inventory 223 rows.
+These later rows and unrelated working changes are not adopted. The local
+readback test verifies historical blobs and the current observation separately;
+it must not equate an advancing active branch with an old historical commit.

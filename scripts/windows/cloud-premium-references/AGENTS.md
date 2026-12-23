@@ -72,3 +72,10 @@ the dedicated issuer adapter. Require the prior-day archive row, exact
 link, title, issuer and original content hash at validation time. Check
 the dated article itself or the linked company profile for the PDF.
 Do not infer a publication clock. Keep WordPress checks for WordPress.
+
+Park24 (4666) static news uses its own fixed-origin date-only adapter.
+Require the exact official dated row, category, title, article identity/body,
+prior-day cutoff and independently pinned archive/article bytes again at
+validation. A stock memo or general index never qualifies as a disclosure.
+An instrument's balance date does not establish the page's publication date
+or cutoff availability; use dated originals for material capital facts.

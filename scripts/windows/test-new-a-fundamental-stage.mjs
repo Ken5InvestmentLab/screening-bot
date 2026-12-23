@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
+import './test-issuer-date-park24.mjs';
 import './test-new-a-repair-progress.mjs';
 import './test-new-a-filing-evidence.mjs';
 import { buildEmbed as capitalBuildEmbed, verifyDisclosureUrls } from './cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs';
@@ -65,7 +66,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, 'c23afafa9182eab5d6db3647ab5f1230c29ffc27');
+  assert.equal(manifest.source_commit, 'f95d9e426b5eec96d658d555a36b0104a9dcaa1b');
   const peer = manifest.reviewed_premium;
   assert.match(peer.commit, /^[a-f0-9]{40}$/);
   assert.equal(peer.branch, 'experiment/fundamental-scoring-test');
@@ -102,8 +103,8 @@ test('selected Premium copy manifest matches every executed reference without co
   if (process.env.CLOUD_PREMIUM_REVIEW_REPO) {
     const git = (...args) => execFileSync('git', ['--no-optional-locks', '--no-lazy-fetch', ...args], {
       cwd: process.env.CLOUD_PREMIUM_REVIEW_REPO, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
-    const head = git('rev-parse', '--verify', 'refs/heads/' + peer.branch).toString().trim();
-    assert.equal(head, peer.commit);
+    const head = peer.commit;
+    assert.equal(git('rev-parse', '--verify', head + '^{commit}').toString().trim(), head);
     const committed = JSON.parse(git('show', head + ':premium_worker/' + index));
     assert.equal(committed.length, peer.inventory_rows);
     assert.deepEqual(committed.slice(0, baseline.rows), rows.slice(0, baseline.rows));
@@ -111,8 +112,15 @@ test('selected Premium copy manifest matches every executed reference without co
     for (const name of ['worker.mjs', index, 'AUTOMATION_PROMPT.md']) {
       const digest = createHash('sha256').update(git('show', head + ':premium_worker/' + name)).digest('hex');
       assert.equal(digest, peer.files[name], 'Review changed Premium source before release: ' + name);
+    }
+    const current = manifest.current_premium_observation;
+    assert.equal(current.adopted_inventory_rows, 0);
+    assert.equal(current.historical_reviewed_premium_retained, true);
+    assert.equal(git('rev-parse', '--verify', 'refs/heads/' + current.branch).toString().trim(), current.commit);
+    for (const name of ['worker.mjs', index, 'AUTOMATION_PROMPT.md']) {
+      assert.equal(createHash('sha256').update(git('show', current.commit + ':premium_worker/' + name)).digest('hex'), current.files[name]);
       const live = fs.readFileSync(path.join(process.env.CLOUD_PREMIUM_REVIEW_REPO, 'premium_worker', name));
-      assert.equal(createHash('sha256').update(live).digest('hex'), peer.reviewed_worktree[name],
+      assert.equal(createHash('sha256').update(live).digest('hex'), current.working_files[name],
         'Review changed working Premium source before release: ' + name);
     }
   }

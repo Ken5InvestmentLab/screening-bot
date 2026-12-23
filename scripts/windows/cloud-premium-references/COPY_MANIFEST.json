@@ -1,8 +1,8 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "c23afafa9182eab5d6db3647ab5f1230c29ffc27",
-  "source_branch": "codex/issuer-fujicco-evidence-20261216",
+  "source_commit": "f95d9e426b5eec96d658d555a36b0104a9dcaa1b",
+  "source_branch": "codex/issuer-park24-evidence-20261223",
   "reviewed_premium": {
     "branch": "experiment/fundamental-scoring-test",
     "commit": "dc25894392f5be658fd52b20dda1b11873d66c7c",
@@ -47,11 +47,11 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "7c330dacb7e6591c6a9181e8aab6f64b1ef2be69b56bc33bc1143933fc59b657"
+      "sha256": "9bc74b00f9336cf5f4085b9c59d2c52898f65fe85757ac6508fc487bea93b705"
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-      "sha256": "c73b7be49e61567a78283d181de6c4f709ac8843402e9260d76bea3358586c9c"
+      "sha256": "917c234f8cf3a4325c09a1c7d9f94c10daf047f27688e8814e3245ad95d83b03"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",
@@ -71,8 +71,28 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "23b32dc2b87353acb102e057c6805e8602f97c31",
-    "source_branch": "experiment/fundamental-scoring-test",
-    "sha256": "c73b7be49e61567a78283d181de6c4f709ac8843402e9260d76bea3358586c9c"
+    "source_commit": "f95d9e426b5eec96d658d555a36b0104a9dcaa1b",
+    "source_branch": "codex/issuer-park24-evidence-20261223",
+    "sha256": "917c234f8cf3a4325c09a1c7d9f94c10daf047f27688e8814e3245ad95d83b03"
+  },
+  "current_premium_observation": {
+    "schema": "PREMIUM_SOURCE_READONLY_OBSERVATION_V1",
+    "observed_at": "2026-12-23T11:25:00Z",
+    "branch": "experiment/fundamental-scoring-test",
+    "commit": "550cd5099ada956e9817b6506d26d462950abb59",
+    "files": {
+      "worker.mjs": "64ce18c8d9f2860fe7af860e6c9e801291f38da6062957277b670794a88abbf3",
+      "verified-untimed-disclosures.json": "7fac5bf52fce34c515dc0172fd563a1693792e441b8795838a01476a0a28f6c6",
+      "AUTOMATION_PROMPT.md": "4d8a421b7b2bf933443698e3b263e81ce350436b7b6055e672912e3c4c127b15"
+    },
+    "working_files": {
+      "worker.mjs": "64ce18c8d9f2860fe7af860e6c9e801291f38da6062957277b670794a88abbf3",
+      "verified-untimed-disclosures.json": "b2a98432847d249620b2d5bbc93690b60640fbc213515ef68c03d5466d29f809",
+      "AUTOMATION_PROMPT.md": "e02982eb74f264cb6d138374986c068c4e7734228b5b403362732e18de0f6de8"
+    },
+    "inventory_rows": 197,
+    "working_inventory_rows": 223,
+    "adopted_inventory_rows": 0,
+    "historical_reviewed_premium_retained": true
   }
 }

@@ -1,7 +1,7 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `23f935456233dac0d75e772bec6ae4bd155db361`. Worker SHA-256:
+Premium worker from `d8681f8a2625316b94e5e57ab6662dc263ee834a`. Worker SHA-256:
 `6ada8f51d68c2a92c7894331f57f33ca68996535c63b4ea8ebe77db23bac2722`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
@@ -192,3 +192,17 @@ working files: committed inventory 197 rows, working inventory 223 rows.
 These later rows and unrelated working changes are not adopted. The local
 readback test verifies historical blobs and the current observation separately;
 it must not equate an advancing active branch with an old historical commit.
+
+## December 24 EIR installations and individually reviewed notice
+
+Nissuicon (261A) uses /assets/js/eir/eir_v5.js; Seraku (6199) uses the
+older Japanese v5 language/var configuration. Both retain exact issuer code,
+provider, configuration, calendar record, full PDF hash and fresh host checks.
+The promotional title template is accepted only with two exact formal-name
+metadata fields. No aliases, ambiguous loaders, foreign language or changed
+record/PDF is permitted. The frozen claim cutoff remains authoritative.
+The single Nissuicon notice /news/20261119.html is independently reviewed
+against its official EIR listing row, title, 2026-11-19 12:00 clock and article
+SHA 6e1ba49de35325b67a68dd4d24ec03f12d63aa18dfb16209f461700925537050.
+Its exact URL joins the existing individually reviewed HTML set; nearby paths,
+queries and other hosts remain rejected. Accepted untimed inventory unchanged.

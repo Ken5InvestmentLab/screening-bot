@@ -2080,6 +2080,7 @@ function isDisclosureDetailPageUrl(url) {
     && item.url === String(url || "").trim()
   )) return true;
   const explicitIssuerDetailPages = new Set([
+    "https://www.nissuicon.co.jp/news/20261119.html",
     "https://stmn.co.jp/news/13406",
     "https://www.chiyodacorp.com/jp/media/2026/post_20241050.html",
     "https://www.chiyodacorp.com/jp/media/2026/post_20241044.html",

@@ -106,3 +106,7 @@ Cloudのsync-premium-research-procedure.mjsでコピーとハッシュ固定を�
 同期確認と影響する検証を行い、両リポジトリへコミット・pushして読み戻す。
 Cloudの実行コード・証拠resolver・モデル・分析cutoff・公開/送信経路の変更は
 それぞれの現行契約で扱う。手順同期で検証済みの原本や保留中claimを書き換えない。
+
+EIRの有価証券報告書は実際のeir.jsまたはeir_v5.jsと日本語v5設定を個別確認する。
+宣伝文を含むtitleは正式社名のdescriptionとkeywordsの二重一致を要求し、
+別社名・曖昧なloader・他言語・feedの銘柄不一致を受理しない。

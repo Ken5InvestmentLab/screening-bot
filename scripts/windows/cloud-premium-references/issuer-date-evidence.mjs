@@ -264,24 +264,34 @@ function eirScripts(html) {
 function eirLoader(html, issuerUrl, symbolName) {
   const titles = [...publicationHtml(html).matchAll(/<title\b[^>]*>([\s\S]*?)<\/title>/gi)];
   const name = norm(symbolName);
-  check(name && titles.length === 1 && plain(titles[0][1]).split('|').some(part => {
+  const page = publicationHtml(html);
+  const metadata = [...page.matchAll(/<meta\b[^>]*>/gi)];
+  const meta = key => metadata.filter(([tag]) => new RegExp('\\bname=[\"\']' + key + '[\"\']', 'i').test(tag))
+    .flatMap(([tag]) => [...tag.matchAll(/\bcontent=["']([^"']*)["']/gi)].map(m => plain(m[1])));
+  const descriptions = meta('description'), keywords = meta('keywords');
+  // Promotional titles require two independent exact formal-name metadata fields.
+  const formal = '株式会社' + name;
+  const promotional = titles.length === 1 && plain(titles[0][1]).split('|').some(part => part.trim() === '総合ITソリューションの' + name)
+    && descriptions.length === 1 && descriptions[0].startsWith(formal + 'のオフィシャルサイトです。')
+    && keywords.length === 1 && keywords[0].split(',')[0] === formal;
+  check(name && titles.length === 1 && (promotional || plain(titles[0][1]).split('|').some(part => {
     const firm = part.trim().replace(/\([^()]+\)$/, '').trim();
     return firm === '株式会社' + name || firm === name + '株式会社' || firm === name;
-  }), 'the EIR page title must identify the exact owned issuer');
+  })), 'the EIR page title must identify the exact owned issuer');
   const loaders = eirScripts(html).flatMap(([, attributes]) => {
     const sources = [...attributes.matchAll(/\ssrc\s*=\s*["']([^"']+)["']/gi)];
     check(sources.length <= 1, 'ambiguous script source');
-    return sources.filter(match => /\/eir\/eir\.js(?:\?|$)/.test(match[1]));
+    return sources.filter(match => /\/eir\/eir(?:_v5)?\.js(?:\?|$)/.test(match[1]));
   });
   check(loaders.length === 1, 'the official IR page must have one EIR loader');
   const loader = https(new URL(loaders[0][1].replace(/&(?:amp|#0*38);/g, '&'), issuerUrl).href);
-  check(loader.origin === https(issuerUrl).origin && loader.pathname.endsWith('/eir/eir.js'),
+  check(loader.origin === https(issuerUrl).origin && /\/eir\/eir(?:_v5)?\.js$/.test(loader.pathname),
     'EIR loader is outside the issuer origin');
   return loader.href;
 }
 function eirConfig(html, loader, symbolCode) {
   const script = noComments(loader);
-  const declarations = [...script.matchAll(/^\s*(?:var|const)\s+(eirCode|uniCodeEir|eirLanguage)\s*=\s*['"]([\w-]+)['"]\s*;/gm)];
+  const declarations = [...script.matchAll(/^\s*(?:var|const)\s+(eirCode|uniCodeEir|eirLanguage|language)\s*=\s*['"]([\w-]+)['"]\s*;/gm)];
   const one = key => {
     const values = declarations.filter(match => match[1] === key);
     check(values.length === 1, 'missing or ambiguous EIR loader identity');
@@ -293,15 +303,19 @@ function eirConfig(html, loader, symbolCode) {
     .map(([, , body]) => noComments(body)).join('\n');
   const parts = [...inline.matchAll(/\bsetParts\(\s*['"]([\w-]+)['"]\s*\)/g)];
   check(parts.length === 1, 'one official EIR page component is required');
-  const v5 = declarations.some(match => match[1] === 'eirLanguage');
+  const modern = declarations.some(match => match[1] === 'eirLanguage');
+  const legacyV5 = !modern && declarations.some(match => match[1] === 'language')
+    && /scriptLoader\.setSrc\(\s*eirPassCore\s*\+\s*['"]eir_common\.js['"]\s*\)/.test(inline);
+  const v5 = modern || legacyV5;
   const definitions = (v5 ? script : inline).split(/\r?\n/).map(line => line.trim());
   const hasOne = statement => definitions.filter(line => line === statement).length === 1;
   check(definitions.filter(line => /\beirUrl\s*=/.test(line)).length === 1
-    && hasOne((v5 ? 'const' : 'var') + " eirUrl = ('https:' == document.location.protocol ? 'https://ssl4' : 'http://v4') + '.eir-parts.net';"),
+    && hasOne((modern ? 'const' : 'var') + " eirUrl = ('https:' == document.location.protocol ? 'https://ssl4' : 'http://v4') + '.eir-parts.net';"),
     'official EIR HTTPS origin differs');
   if (v5) {
-    check(one('eirLanguage') === 'jp'
-      && hasOne("var eirPass = eirUrl + '/Custom/' + eirLevel + '/v5parts/' + eirCode + '/' + eirLanguage + '/' + uniCodeEir + '/';")
+    check(one(modern ? 'eirLanguage' : 'language') === 'jp'
+      && !(modern && declarations.some(match => match[1] === 'language'))
+      && hasOne("var eirPass = eirUrl + '/Custom/' + eirLevel + '/v5parts/' + eirCode + '/' + " + (modern ? "eirLanguage" : "language") + " + '/' + uniCodeEir + '/';")
       && /scriptLoader\.setSrc\(\s*eirPassCore\s*\+\s*['"]eir_common\.js['"]\s*\)/.test(inline), 'unsupported Japanese EIR v5 installation');
     return EIR + '/Custom/public/v5parts/' + symbolCode + '/jp/' + unique + '/app/conf/common_conf.js';
   }

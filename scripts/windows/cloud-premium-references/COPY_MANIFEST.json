@@ -1,8 +1,8 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "23f935456233dac0d75e772bec6ae4bd155db361",
-  "source_branch": "codex/issuer-park24-evidence-20261223",
+  "source_commit": "d8681f8a2625316b94e5e57ab6662dc263ee834a",
+  "source_branch": "codex/issuer-eir-installation-20261224",
   "reviewed_premium": {
     "branch": "experiment/fundamental-scoring-test",
     "commit": "dc25894392f5be658fd52b20dda1b11873d66c7c",
@@ -27,7 +27,7 @@
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
-      "sha256": "6ada8f51d68c2a92c7894331f57f33ca68996535c63b4ea8ebe77db23bac2722"
+      "sha256": "22b61766ba3a87c11b9359ac4ed3869fdfb0dc7fdffe389533f322456c73ef50"
     },
     "AUTOMATION_PROMPT.md": {
       "source_path": "premium_worker/AUTOMATION_PROMPT.md",
@@ -47,11 +47,11 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "8980c277a00d47cede5249fb2d153a9df80d69b05cae241855be03422ffc2839"
+      "sha256": "9e0de1468eefc724608fb887ca6e2ada384fe4c804a4544f4d724d42bd6c2810"
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-      "sha256": "917c234f8cf3a4325c09a1c7d9f94c10daf047f27688e8814e3245ad95d83b03"
+      "sha256": "8f901be3f601e456e3c85ffa8d35a757b19ca18fe3aa7c04b75cadbc9d79963e"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",
@@ -71,9 +71,9 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "23f935456233dac0d75e772bec6ae4bd155db361",
-    "source_branch": "codex/issuer-park24-evidence-20261223",
-    "sha256": "917c234f8cf3a4325c09a1c7d9f94c10daf047f27688e8814e3245ad95d83b03"
+    "source_commit": "d8681f8a2625316b94e5e57ab6662dc263ee834a",
+    "source_branch": "codex/issuer-eir-installation-20261224",
+    "sha256": "8f901be3f601e456e3c85ffa8d35a757b19ca18fe3aa7c04b75cadbc9d79963e"
   },
   "current_premium_observation": {
     "schema": "PREMIUM_SOURCE_READONLY_OBSERVATION_V1",

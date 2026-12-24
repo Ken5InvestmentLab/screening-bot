@@ -2,7 +2,7 @@
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
 Premium worker from `d8681f8a2625316b94e5e57ab6662dc263ee834a`. Worker SHA-256:
-`6ada8f51d68c2a92c7894331f57f33ca68996535c63b4ea8ebe77db23bac2722`. The prompt, quality examples and
+`22b61766ba3a87c11b9359ac4ed3869fdfb0dc7fdffe389533f322456c73ef50`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.

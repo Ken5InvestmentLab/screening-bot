@@ -1376,6 +1376,9 @@ _EIR_INSTALLATION_PRODUCT_SHA256 = '2cb12f6d128b79cffc1a8ee8455a4321cd1b97776df1
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _EIR_INSTALLATION_BASELINE:
+        if (not _EIR_INSTALLATION_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _EIR_INSTALLATION_PRODUCT_SHA256 or "")):
+            raise ValueError("EIR installation product bytes are not pinned")
         paths = _successor_paths(repo, baseline, candidate)
         if paths != _EIR_INSTALLATION_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
             raise ValueError("EIR installation successor differs from the exact reviewed source scope")

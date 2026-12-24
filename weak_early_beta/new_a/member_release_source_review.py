@@ -1372,7 +1372,7 @@ _RESEARCH_AND_OWNER_AUTH_PRODUCT_SHA256 = '30b44fc62c8f3083b4a2a6212f101692a6185
 
 _EIR_INSTALLATION_BASELINE = '8d0d4dacfc2738d0dc8bd78d36f5671f8d03f840'
 _EIR_INSTALLATION_PRODUCT_PATHS = frozenset({'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md', 'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs', 'scripts/windows/new-a-fundamental-stage.mjs', 'scripts/windows/test-new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/COPY_MANIFEST.json', 'scripts/windows/test-issuer-date-evidence.mjs', 'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md', 'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs'})
-_EIR_INSTALLATION_PRODUCT_SHA256 = '60181b5aab1b5d029ae8fa7fc338e4ee94651e40ab80a7a3c88f611b482654ea'
+_EIR_INSTALLATION_PRODUCT_SHA256 = '04def9875eac9d4cc6388b278f0779e64b9c276d49c1af4b462a83f449e3c5a8'
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _EIR_INSTALLATION_BASELINE:

@@ -78,6 +78,7 @@ DEFENSIVE_LIMITS_REVIEW_SCHEMA = "NEW_A_MEMBER_DEFENSIVE_LIMITS_SUCCESSOR_SOURCE
 MEMBER_LINKS_REVIEW_SCHEMA = "NEW_A_MEMBER_CAMPAIGN_LINKS_SUCCESSOR_SOURCE_REVIEW_V1"
 PRICE_LABELS_REVIEW_SCHEMA = "NEW_A_MEMBER_PRICE_LABELS_SUCCESSOR_SOURCE_REVIEW_V1"
 SCROLL_POSITION_REVIEW_SCHEMA = "NEW_A_MEMBER_SCROLL_POSITION_SUCCESSOR_SOURCE_REVIEW_V1"
+XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EIR_INSTALLATION_REVIEW_SCHEMA = "NEW_A_MEMBER_EIR_INSTALLATION_SUCCESSOR_SOURCE_REVIEW_V1"
 RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA = "NEW_A_MEMBER_RESEARCH_AND_OWNER_AUTH_SUCCESSOR_SOURCE_REVIEW_V1"
 ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_ZERO_UPDATE_NOTIFICATION_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -88,6 +89,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    XML_PUBLICATION_REVIEW_SCHEMA,
     EIR_INSTALLATION_REVIEW_SCHEMA,
     RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA,
     FUNDAMENTAL_CONTINUATION_REVIEW_SCHEMA, FREE_HISTORY_PARITY_REVIEW_SCHEMA, APPEND_SOURCE_REVIEW_SCHEMA,
@@ -1374,8 +1376,23 @@ _EIR_INSTALLATION_BASELINE = '8d0d4dacfc2738d0dc8bd78d36f5671f8d03f840'
 _EIR_INSTALLATION_PRODUCT_PATHS = frozenset({'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md', 'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs', 'scripts/windows/new-a-fundamental-stage.mjs', 'scripts/windows/test-new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/COPY_MANIFEST.json', 'scripts/windows/test-issuer-date-evidence.mjs', 'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md', 'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs'})
 _EIR_INSTALLATION_PRODUCT_SHA256 = '04def9875eac9d4cc6388b278f0779e64b9c276d49c1af4b462a83f449e3c5a8'
 
+_XML_PUBLICATION_BASELINE = 'f5e7d6c1176e5e95b06cd063b532f496922c11b6'
+_XML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-issuer-date-evidence.mjs', 'scripts/windows/test-new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md', 'scripts/windows/new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md', 'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs', 'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs', 'scripts/windows/cloud-premium-references/COPY_MANIFEST.json', 'scripts/windows/test-issuer-xml-chain.mjs'})
+_XML_PUBLICATION_PRODUCT_SHA256 = 'a0e183a86a4a625be561ec3b7a4e9f5268221ff54e7eccd5d696e734495f97bc'
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _EIR_INSTALLATION_BASELINE:
+    if baseline == _XML_PUBLICATION_BASELINE:
+        if (not _XML_PUBLICATION_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _XML_PUBLICATION_PRODUCT_SHA256 or "")):
+            raise ValueError("XML publication product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate,
+                                 allowed_additions=("scripts/windows/test-issuer-xml-chain.mjs",))
+        if paths != _XML_PUBLICATION_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("XML publication successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _XML_PUBLICATION_PRODUCT_PATHS) != _XML_PUBLICATION_PRODUCT_SHA256:
+            raise ValueError("XML publication successor differs from the reviewed bytes")
+        schema = XML_PUBLICATION_REVIEW_SCHEMA
+    elif baseline == _EIR_INSTALLATION_BASELINE:
         if (not _EIR_INSTALLATION_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _EIR_INSTALLATION_PRODUCT_SHA256 or "")):
             raise ValueError("EIR installation product bytes are not pinned")
@@ -2019,7 +2036,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

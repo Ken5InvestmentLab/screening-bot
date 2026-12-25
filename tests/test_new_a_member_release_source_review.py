@@ -2891,6 +2891,12 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "mode or inventory"):
                         review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))
 
+    def test_xml_publication_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._XML_PUBLICATION_BASELINE, 'f5e7d6c1176e5e95b06cd063b532f496922c11b6')
+        self._check_disclosure_source("_XML_PUBLICATION", review.XML_PUBLICATION_REVIEW_SCHEMA,
+                                      review._XML_PUBLICATION_PRODUCT_PATHS,
+                                      "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
+
     def test_eir_installation_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._EIR_INSTALLATION_BASELINE, '8d0d4dacfc2738d0dc8bd78d36f5671f8d03f840')
         self._check_disclosure_source("_EIR_INSTALLATION", review.EIR_INSTALLATION_REVIEW_SCHEMA,

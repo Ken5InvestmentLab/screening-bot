@@ -7,14 +7,15 @@ type Part = { index: number; bytes: number; sha256: string };
 type Variant = { item: string; bytes: number; sha256: string; parts: Part[] };
 type Index = { schema: string; source: ReadyPointer; variants: Variant[] };
 
-export const currentReferenceSchema = 'NEW_A_MEMBER_REFERENCE_V8';
+export const currentReferenceSchema = 'NEW_A_MEMBER_REFERENCE_V9';
+const dividendSchema = 'NEW_A_MEMBER_REFERENCE_V8';
 const defensiveSchema = 'NEW_A_MEMBER_REFERENCE_V7';
 export const sharedCapSchema = 'NEW_A_MEMBER_REFERENCE_V6';
-const previousSchemas = [defensiveSchema, sharedCapSchema, 'NEW_A_MEMBER_REFERENCE_V5', 'NEW_A_MEMBER_REFERENCE_V4', 'NEW_A_MEMBER_REFERENCE_V3'];
+const previousSchemas = [dividendSchema, defensiveSchema, sharedCapSchema, 'NEW_A_MEMBER_REFERENCE_V5', 'NEW_A_MEMBER_REFERENCE_V4', 'NEW_A_MEMBER_REFERENCE_V3'];
 export const defensiveRule = Object.freeze({ exit_sessions: 6, max_positions: 4 });
-// V8 includes paid dividends but retains V7's holding period and position cap.
+// The dividend views (V8 and V9) retain V7's holding period and position cap.
 export function usesDefensiveRule(schema: string): boolean {
-  return schema === currentReferenceSchema || schema === defensiveSchema;
+  return schema === currentReferenceSchema || schema === dividendSchema || schema === defensiveSchema;
 }
 
 const legacySchema = 'NEW_A_MEMBER_REFERENCE_V2';

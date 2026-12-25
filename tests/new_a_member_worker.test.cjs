@@ -1199,7 +1199,7 @@ test('V7 changes only the selected defensive schedule and presents one consisten
   assert.deepEqual(f.rows(v6.identity),original);
 });
 
-test('V8 dividends wait for READY and keep V7 history rules without mixing revisions', async t => {
+test('V8 dividends and V9 presentation wait for READY and keep V7 history rules without mixing revisions', async t => {
   const { memberServices } = modules().load('new-a-member-services');
   const f = fixture(t);
   const sample = (item, text) => item === 'dashboard.defensive'
@@ -1244,9 +1244,16 @@ test('V8 dividends wait for READY and keep V7 history rules without mixing revis
   });
   assert.equal(mixed.status, 409);
   await verify('v8');
+  const retainedV8 = f.rows(v8.identity);
+  const v9 = f.add('NEW_A_MEMBER_REFERENCE_V9', 'v9', false, undefined, (item, text) =>
+    item === 'data.chart.medium' ? equity : sample(item, text));
+  await verify('v8');
+  v9.activate();
+  await verify('v9');
+  assert.deepEqual(f.rows(v8.identity), retainedV8);
 });
 
-test('corrupt READY V5 through V8 displays never fall back to earlier data', async t => {
+test('corrupt READY V5 through V9 displays never fall back to earlier data', async t => {
   const changes = {
     'wrong marker': (f, current) => f.db.prepare(
       'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
@@ -1264,14 +1271,15 @@ test('corrupt READY V5 through V8 displays never fall back to earlier data', asy
       'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
       .run(JSON.stringify({ digest: current.hash, padding: 'x'.repeat(128) }), current.identity),
   };
-  for (const version of [5, 6, 7, 8]) {
+  for (const version of [5, 6, 7, 8, 9]) {
     for (const [name, corrupt] of Object.entries(changes)) await t.test('V' + version + ' ' + name, async t => {
       const f = fixture(t);
       f.add('NEW_A_MEMBER_REFERENCE_V3', 'valid-v3');
       f.add('NEW_A_MEMBER_REFERENCE_V4', 'valid-v4');
       if (version >= 6) f.add('NEW_A_MEMBER_REFERENCE_V5', 'valid-v5');
       if (version >= 7) f.add('NEW_A_MEMBER_REFERENCE_V6', 'valid-v6');
-      if (version === 8) f.add('NEW_A_MEMBER_REFERENCE_V7', 'valid-v7');
+      if (version >= 8) f.add('NEW_A_MEMBER_REFERENCE_V7', 'valid-v7');
+      if (version === 9) f.add('NEW_A_MEMBER_REFERENCE_V8', 'valid-v8');
       const current = f.add('NEW_A_MEMBER_REFERENCE_V' + version, 'current');
       corrupt(f, current);
       await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
@@ -1279,7 +1287,7 @@ test('corrupt READY V5 through V8 displays never fall back to earlier data', asy
   }
 });
 
-for (const version of [5, 6, 7, 8]) {
+for (const version of [5, 6, 7, 8, 9]) {
   test('V' + version + ' requires its exact owner generation and requested variant', async t => {
     const current = 'NEW_A_MEMBER_REFERENCE_V' + version;
     const previous = 'NEW_A_MEMBER_REFERENCE_V' + (version - 1);

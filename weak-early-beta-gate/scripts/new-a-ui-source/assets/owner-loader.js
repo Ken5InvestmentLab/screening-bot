@@ -268,7 +268,7 @@
     +'" data-reference-kind="DIVIDEND" data-reference-symbol="'+esc(symbol)+'" data-reference-name="'+esc(name)+'">'
     +'<span class="cloud-stock"><strong>'+esc(name)+'</strong><small>'+esc(symbol)+'</small></span>'
     +'<div class="cloud-transition-list"><div class="cloud-transition-row">'+transitionBadge('DIVIDEND','配当入金')+'</div></div>'
-    +'<div class="cloud-card-pnl"><small>受取配当（税引前）</small><span class="cloud-pnl positive">+'+money(amount)+'</span></div>'
+    +'<div class="cloud-card-pnl"><small>受取配当</small><span class="cloud-pnl positive">+'+money(amount)+'</span></div>'
     +'<div class="cloud-stock-detail"><dl class="scenario-stats"><div><dt>1株配当 × 株数</dt><dd>'
     +money(yen)+' × '+esc(shares.toLocaleString('ja-JP'))+'株</dd></div>'
     +'<div><dt>権利付最終日</dt><dd>'+esc(payment.entitledOn)+'</dd></div></dl>'

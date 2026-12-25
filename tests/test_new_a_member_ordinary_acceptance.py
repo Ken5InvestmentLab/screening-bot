@@ -1596,6 +1596,10 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(schema, "NEW_A_MEMBER_SCROLL_POSITION_SUCCESSOR_SOURCE_REVIEW_V1")
         self._check_changed_build_handover(member.PRICE_LABELS_REVIEW_SCHEMA, schema)
 
+    def test_dividend_label_changed_build_handover(self):
+        self._check_changed_build_handover(member.DIVIDEND_PAYMENT_REVIEW_SCHEMA,
+                                           member.DIVIDEND_LABEL_REVIEW_SCHEMA)
+
     def test_dividend_payment_changed_build_handover(self):
         self._check_changed_build_handover(member.XML_PUBLICATION_REVIEW_SCHEMA,
                                            member.DIVIDEND_PAYMENT_REVIEW_SCHEMA)

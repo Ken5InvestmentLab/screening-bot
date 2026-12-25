@@ -66,7 +66,7 @@ function analyticsReferenceMarkup({ result, preferences, latestYear }, finite) {
     ['純損益', metrics.netProfit ?? null],
     ['確定損益', metrics.realizedProfit ?? null],
     ['評価損益', metrics.unrealizedProfit ?? null],
-    ...(metrics.dividendIncome > 0 ? [['受取配当（税引前）', metrics.dividendIncome]] : []),
+    ...(metrics.dividendIncome > 0 ? [['受取配当', metrics.dividendIncome]] : []),
     ['決済済み', metrics.closed ?? null],
     ['勝率（%）', metrics.winRate == null ? null : metrics.winRate * 100],
     ['最大下落率（%）', metrics.maxDrawdown == null ? null : metrics.maxDrawdown * 100],

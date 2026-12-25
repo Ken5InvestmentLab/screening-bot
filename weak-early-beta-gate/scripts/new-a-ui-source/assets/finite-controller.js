@@ -192,9 +192,9 @@
    :d.preferences;
   const cards=[['純損益',yen(m.netProfit)],annualizedKpi(r),['勝率',pct(m.winRate)],['最大下落率',pct(m.maxDrawdown)],['決済済み',number(m.closed)+'件']];
   const details=[['元本',yen(m.initialCash)],['期末純資産',yen(m.endEquity)],['必要資金',yen(m.requiredCash)],['確定損益',yen(m.realizedProfit)],['評価損益',yen(m.unrealizedProfit)],['仮想買付',number(m.fills)+'件'],['仮想保有',number(m.open)+'件'],['監視開始',number(r.watches.length)+'件'],['支持反発',number(r.watches.filter(w=>w.trigger_date).length)+'件'],['平均騰落率',m.meanReturnPct==null?'未確定':number(m.meanReturnPct)+'%'],['中央値',m.medianReturnPct==null?'未確定':number(m.medianReturnPct)+'%'],['平均利益',yen(m.averageWinYen)],['平均損失',yen(m.averageLossYen)],['利益合計',yen(m.totalWinYen)],['損失合計',yen(m.totalLossYen)],['未解決',number(m.unresolvedCount)+'件']];
-  if(m.dividendIncome>0)details.splice(5,0,['受取配当（税引前）',yen(m.dividendIncome)]);
+  if(m.dividendIncome>0)details.splice(5,0,['受取配当',yen(m.dividendIncome)]);
   const yearColumns=[['year','年'],['markedNetProfit','純損益',yen]];
-  if(m.dividendIncome>0)yearColumns.push(['dividendIncome','うち受取配当（税引前）',yen]);
+  if(m.dividendIncome>0)yearColumns.push(['dividendIncome','うち受取配当',yen]);
   yearColumns.push(['fills','仮想買付件数',number]);
   const stats=details.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>').join('');
   const trial=r.trial_policy?trialLabel(r.trial_policy):exitLabel(p.exit_endpoint,null,r.exit_policy);
@@ -246,7 +246,7 @@
   const rows=payments.map(e=>({booked:e.booked,stock:e.name+'（'+e.symbol+'）',
    entitledOn:e.entitledOn,calculation:yen(e.yen)+' × '+number(e.shares)+'株',amount:e.amount}));
   return '<details class="cloud-table-details cloud-dividend-history"><summary>配当入金履歴（'+number(rows.length)+'件）'
-   +' 税引前合計 '+yen(total)+'</summary>'+table([
+   +' <span class="cloud-dividend-total">合計 '+yen(total)+'</span></summary>'+table([
     ['booked','入金日'],['stock','銘柄'],['entitledOn','権利付最終日'],['calculation','1株配当 × 株数'],['amount','入金額',yen],
    ],rows,'dividends')+'</details>';
  }

@@ -35,7 +35,7 @@ test('an earlier entitlement renders only on the date cash is booked, including 
   assert.match(html, /配当入金 <b>1件<\/b>/);
   assert.equal((html.match(/data-reference-kind="DIVIDEND"/g) || []).length, 1);
   assert.match(html, /試験 &amp; &lt;銘柄&gt;<\/strong><small>1234<\/small>/);
-  assert.match(html, /受取配当（税引前）[\s\S]*?\+1,250円/);
+  assert.match(html, /受取配当[\s\S]*?\+1,250円/);
   assert.match(html, /12\.5円 × 100株/);
   assert.match(html, /権利付最終日<\/dt><dd>2026-03-27/);
   assert.doesNotMatch(html, /別の日|<銘柄>|data-member-fundamental|仮想開始価格/);
@@ -84,10 +84,10 @@ test('free dashboard stays locked and shared analytics only expose dividend tota
       dividendIncome: 2500, fills: 2, closed: 2, open: 0, unresolvedCount: 0 },
   };
   const html = analyticsReferenceMarkup({ result, preferences: finite.BASE }, finite);
-  assert.match(html, /受取配当（税引前）<\/dt><dd>2,500円/);
+  assert.match(html, /受取配当<\/dt><dd>2,500円/);
   assert.match(html, /評価損益<\/dt><dd>0円/);
-  assert.match(html, /うち受取配当（税引前）/);
-  assert.match(html, /\["受取配当（税引前）",2500\]/);
+  assert.match(html, /うち受取配当/);
+  assert.match(html, /\["受取配当",2500\]/);
   assert.doesNotMatch(html, /1234|4321|試験|別の日/);
 });
 
@@ -100,7 +100,9 @@ test('only the resolved holdings dashboard lists already booked payments, newest
   };
   const dashboard = (result, asOf = date) => finite.renderHoldings({ result, preferences: finite.BASE }, { asOf });
   const html = dashboard(snapshotModel);
-  assert.match(html, /<details class="cloud-table-details cloud-dividend-history"><summary>配当入金履歴（2件） 税引前合計 2,500円/);
+  assert.match(html, /<details class="cloud-table-details cloud-dividend-history"><summary>配当入金履歴（2件） <span class="cloud-dividend-total">合計 2,500円<\/span><\/summary>/);
+  assert.doesNotMatch(html, /税引前/);
+  assert.match(readFileSync(path.join(ui, 'frame.html'), 'utf8'), /\.cloud-dividend-history \.cloud-dividend-total\{[^}]*white-space:nowrap/);
   assert.match(html, /試験 &amp; &lt;銘柄&gt;（1234）/);
   assert.match(html, /12\.5円 × 100株/);
   assert.ok(html.indexOf('2026-06-01</td>') < html.indexOf('2026-05-27</td>'));

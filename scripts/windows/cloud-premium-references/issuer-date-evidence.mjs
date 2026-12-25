@@ -170,6 +170,58 @@ export function individualIssuerPublication(body, sourceUrl, record) {
   return { publicationDate: dates[0], title: norm(record.title), listedUrl: record.listedUrl, publicationFieldEvidence: text };
 }
 
+// This issuer publishes its official dated rows as XML through a linked script.
+// Interpret the exact observed literal chain, never execute fetched JavaScript.
+export function verifyIssuerXmlChain({ issuerHtml, issuerUrl, loaderBody, loaderUrl, sourceUrl, symbolCode, symbolName }) {
+  check(symbolCode === '7222' && norm(symbolName) === '日産車体'
+    && issuerUrl === 'https://www.nissan-shatai.co.jp/NEWS/index.html'
+    && loaderUrl === 'https://www.nissan-shatai.co.jp/SHARED/JS/news.js'
+    && sourceUrl === 'https://www.nissan-shatai.co.jp/NEWS/XML/news.xml', 'unsupported owned XML issuer chain');
+  const html = publicationHtml(issuerHtml);
+  const descriptions = [...html.matchAll(/<meta\b[^>]*\bname=["']description["'][^>]*\bcontent=["']([^"']*)["'][^>]*>/gi)];
+  const keywords = [...html.matchAll(/<meta\b[^>]*\bname=["']keywords["'][^>]*\bcontent=["']([^"']*)["'][^>]*>/gi)];
+  check(descriptions.length === 1 && descriptions[0][1] === '日産車体株式会社のニュースページです。'
+    && keywords.length === 1 && keywords[0][1].split(',')[0] === '日産車体株式会社', 'XML issuer formal-name metadata differs');
+  check(scriptUrls(issuerHtml, issuerUrl).filter(url => url === loaderUrl).length === 1,
+    'official issuer must link the exact unique XML loader');
+  const literal = noComments(loaderBody);
+  const sources = [...literal.matchAll(/\burl\s*:\s*["']([^"']+)["']\s*\+\s*Math\.random\(\)/g)];
+  check(sources.length === 1 && sources[0][1] === '/NEWS/XML/news.xml?'
+    && /\bdataType\s*:\s*["']xml["']/.test(literal), 'XML loader must request the exact official feed');
+  return true;
+}
+
+export function individualIssuerXmlPublication(body, sourceUrl, record) {
+  check(record?.format === 'issuer-xml-article-v1' && record.tag === 'article'
+    && record.publicationField?.tag === 'date' && !record.linkField
+    && typeof record.title === 'string' && norm(record.title), 'reviewed XML article locator required');
+  const source = https(sourceUrl), target = https(record.listedUrl);
+  check(source.origin === target.origin && /^\/NEWS\/PDF\/20\d{6}_news\.pdf$/.test(target.pathname)
+    && !target.search, 'XML original must remain on the exact official source origin');
+  const xml = String(body).replace(/<!--[\s\S]*?-->/g, '');
+  check(!/<!DOCTYPE|<!ENTITY/i.test(xml) && /^\s*<NEWS>[\s\S]*<\/NEWS>\s*$/.test(xml), 'unsupported XML document');
+  const value = (raw, tag) => {
+    const fields = [...raw.matchAll(new RegExp('<' + tag + '>([\\s\\S]*?)<\\/' + tag + '>', 'g'))];
+    check(fields.length === 1, 'XML publication field is missing or ambiguous');
+    const inner = fields[0][1].replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1');
+    check(!/[<>]/.test(inner), 'nested XML publication field is unsupported');
+    return plain(inner);
+  };
+  const rows = [...xml.matchAll(/<article>[\s\S]*?<\/article>/g)].map(match => match[0]);
+  const matches = rows.filter(raw => {
+    const paths = [...raw.matchAll(/<path>([^<>]*)<\/path>/g)];
+    return paths.some(match => { try { return new URL(match[1], sourceUrl).href === target.href; } catch { return false; } });
+  });
+  check(matches.length === 1, 'exact XML publication row is missing or ambiguous');
+  const raw = matches[0];
+  check(['NEWS','ALL'].includes(value(raw, 'area')) && value(raw, 'description') === norm(record.title)
+    && https(new URL(value(raw, 'path'), sourceUrl).href).href === target.href, 'XML publication title, area or original differs');
+  const day = value(raw, 'date').match(/^(20\d{2})年(\d{1,2})月(\d{1,2})日$/);
+  check(day, 'XML publication must retain its date-only precision');
+  return { publicationDate: date(`${day[1]}-${day[2].padStart(2,'0')}-${day[3].padStart(2,'0')}`),
+    title: norm(record.title), listedUrl: target.href, publicationFieldEvidence: value(raw, 'date') };
+}
+
 const integratedTitle = value => /統合報告書/.test(norm(value));
 const activeHtml = body => String(body).replace(/<!--[\s\S]*?-->/g, '');
 const scriptUrls = (body, base) => [...activeHtml(body).matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)]
@@ -741,6 +793,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       }
       const clocked = source.format === 'irpocket-release-jst-v1';
       const eir = source.format === EIR_FORMAT;
+      const xml = source.record?.format === 'issuer-xml-article-v1';
       if (origin.origin === EIR && /\/announcement\/announcement_\d+\.js$/.test(origin.pathname)) {
         check(eir, 'EIR JSONP must use the verified annual adapter');
       }
@@ -778,6 +831,12 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
           read(source.issuerPath, source.issuerSha256, 4 * 1024 * 1024),
           read(source.loaderPath, source.loaderSha256, 1024 * 1024),
           read(source.configPath, source.configSha256, 1024 * 1024));
+      } else if (xml) {
+        check(!clocked && !source.issuerIdentityProfile && !source.documentListing
+          && source.issuerIdentityMarker === norm(claim.symbolName), 'XML issuer precision/identity differs');
+        verifyIssuerXmlChain({ issuerHtml: read(source.issuerPath, source.issuerSha256, 4 * 1024 * 1024).toString('utf8'),
+          issuerUrl: source.issuerUrl, loaderBody: read(source.loaderPath, source.loaderSha256, 1024 * 1024).toString('utf8'),
+          loaderUrl: source.loaderUrl, sourceUrl: source.sourceUrl, symbolCode: alert.symbolCode, symbolName: claim.symbolName });
       } else if (source.issuerIdentityProfile) {
         const profile = source.issuerIdentityProfile;
         check(!clocked && source.issuerIdentityMarker === norm(claim.symbolName),
@@ -796,6 +855,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       });
       const publication = clocked ? individualIrpocketPublication(body, source.sourceUrl, source.record, source.url, metadata[0].title)
         : eir ? eirAnnualPublication(body, source, alert.symbolCode, metadata[0])
+        : xml ? individualIssuerXmlPublication(body, source.sourceUrl, source.record)
         : individualIssuerPublication(body, source.sourceUrl, source.record);
       check(publication.publicationDate === publicationDate, 'official publication day differs');
       if (clocked) check(instant(publication.publicationAt) === instant(source.publicationAt), 'official publication clock differs');
@@ -876,6 +936,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
           const body = (await freshOriginal(source.sourceUrl, 4 * 1024 * 1024, fetchImpl, cache)).toString('utf8');
           const clocked = source.format === 'irpocket-release-jst-v1';
           const eir = source.format === EIR_FORMAT;
+      const xml = source.record?.format === 'issuer-xml-article-v1';
           let chainObservation = null;
           let profileObservation = null;
           if (eir) {
@@ -883,6 +944,13 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
               await freshOriginal(source.issuerUrl, 4 * 1024 * 1024, fetchImpl, cache),
               await freshOriginal(source.loaderUrl, 1024 * 1024, fetchImpl, cache),
               await freshOriginal(source.configUrl, 1024 * 1024, fetchImpl, cache));
+          } else if (xml) {
+            const issuer = await freshOriginal(source.issuerUrl, 4 * 1024 * 1024, fetchImpl, cache);
+            const loader = await freshOriginal(source.loaderUrl, 1024 * 1024, fetchImpl, cache);
+            verifyIssuerXmlChain({ issuerHtml: issuer.toString('utf8'), issuerUrl: source.issuerUrl,
+              loaderBody: loader.toString('utf8'), loaderUrl: source.loaderUrl, sourceUrl: source.sourceUrl,
+              symbolCode: alert.symbolCode, symbolName: state.claims[alert.alertId].symbolName });
+            chainObservation = { issuerUrl: source.issuerUrl, issuerSha256: hash(issuer), loaderUrl: source.loaderUrl, loaderSha256: hash(loader) };
           } else if (source.issuerIdentityProfile) {
             const profile = source.issuerIdentityProfile;
             check(!clocked && source.issuerIdentityMarker === norm(state.claims[alert.alertId].symbolName),
@@ -910,7 +978,8 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
           const disclosure = reports.find(report => report.alertId === alert.alertId).disclosures.find(item => item.url === source.url);
           const publication = clocked ? individualIrpocketPublication(body, source.sourceUrl, source.record, source.url, disclosure.title)
             : eir ? eirAnnualPublication(body, source, alert.symbolCode, disclosure)
-            : individualIssuerPublication(body, source.sourceUrl, source.record);
+            : xml ? individualIssuerXmlPublication(body, source.sourceUrl, source.record)
+        : individualIssuerPublication(body, source.sourceUrl, source.record);
           if (eir) check(reviewedRecordHash === publication.recordSha256, 'fresh EIR annual record changed');
           check(publication.publicationDate === source.publicationDate, 'fresh individual publication date differs');
           if (clocked) check(instant(publication.publicationAt) === instant(source.publicationAt), 'fresh official publication clock differs');
@@ -928,6 +997,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
             ...(eir ? { issuerChain: chainObservation, recordId: publication.recordId,
               recordSha256: publication.recordSha256, publicationTimeKnown: false } : {}),
             ...(profileObservation ? { issuerIdentityProfile: profileObservation } : {}),
+            ...(xml ? { issuerChain: chainObservation } : {}),
             verificationMethod: 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH' });
         } catch (error) {
           failures.push({ alertId: alert.alertId, symbolCode: alert.symbolCode,
@@ -1044,6 +1114,9 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const record = disclosure.publicationRecord;
         check(disclosure.publicationSourceUrl && record, 'individual publicationSourceUrl and publicationRecord locator are required');
         const eir = EIR_LOCATORS.has(record.format);
+        const xml = record.format === 'issuer-xml-article-v1';
+        if (xml) check(!clocked && !disclosure.issuerIdentityProfile && !disclosure.documentListing
+          && disclosure.totalPageCount === disclosure.reviewedPageCount, 'XML requires a complete date-only original');
         if (eir) check(!clocked && !disclosure.issuerIdentityProfile && !disclosure.documentListing
           && https(disclosure.publicationSourceUrl).origin === EIR && https(url).origin === EIR
           && disclosure.totalPageCount === disclosure.reviewedPageCount,
@@ -1051,6 +1124,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const source = await retrieve(disclosure.publicationSourceUrl, 4 * 1024 * 1024);
         const issuerIdentityMarker = norm(claim.symbolName);
         let eirChain = null;
+        let xmlChain = null;
         let issuerIdentityProfile = null;
         if (eir) {
           const issuerUrl = eirIssuer(report, disclosure);
@@ -1063,6 +1137,16 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
           eirChain = { issuerUrl, issuerPath: issuer.path, issuerSha256: issuer.sha256,
             loaderUrl, loaderPath: loader.path, loaderSha256: loader.sha256,
             configUrl, configPath: config.path, configSha256: config.sha256 };
+        } else if (xml) {
+          const issuerUrl = disclosure.publicationIssuerUrl;
+          const loaderUrl = 'https://www.nissan-shatai.co.jp/SHARED/JS/news.js';
+          const issuer = await retrieve(issuerUrl, 4 * 1024 * 1024), loader = await retrieve(loaderUrl, 1024 * 1024);
+          verifyIssuerXmlChain({ issuerHtml: issuer.raw.toString('utf8'), issuerUrl,
+            loaderBody: loader.raw.toString('utf8'), loaderUrl, sourceUrl: disclosure.publicationSourceUrl,
+            symbolCode: claim.symbolCode, symbolName: claim.symbolName });
+          individualIssuerXmlPublication(source.raw.toString('utf8'), disclosure.publicationSourceUrl, record);
+          xmlChain = { issuerUrl, issuerPath: issuer.path, issuerSha256: issuer.sha256,
+            loaderUrl, loaderPath: loader.path, loaderSha256: loader.sha256 };
         } else if (disclosure.issuerIdentityProfile) {
           const locator = disclosure.issuerIdentityProfile;
           check(!clocked, 'linked issuer profiles are only supported for individually dated HTML records');
@@ -1088,6 +1172,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
           verificationMethod: 'HOST_INDEPENDENT_ISSUER_ROW_AND_ORIGINAL_HASH',
           contentReviewBasis: 'RETAINED_REPORT_CONTENT_REVIEW_WITH_MATCHED_ORIGINAL_HASH' };
         if (issuerIdentityProfile) entry.issuerIdentityProfile = issuerIdentityProfile;
+        if (xmlChain) Object.assign(entry, xmlChain);
         if (eir) {
           Object.assign(entry, eirChain, { format: EIR_FORMAT });
           verifyEirChain(entry, claim.symbolCode, claim.symbolName, cache.get(entry.issuerUrl),

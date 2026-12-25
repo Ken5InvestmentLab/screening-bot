@@ -497,3 +497,6 @@ test('EIR promotional identity and alternate installation reject nearby or ambig
 });
 
 }
+
+// Run the exact XML-chain and direct-original refusal cases in the ordinary CI entry.
+import './test-issuer-xml-chain.mjs';

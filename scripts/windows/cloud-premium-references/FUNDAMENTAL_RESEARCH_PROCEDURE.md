@@ -110,3 +110,11 @@ Cloudの実行コード・証拠resolver・モデル・分析cutoff・公開/送
 EIRの有価証券報告書は実際のeir.jsまたはeir_v5.jsと日本語v5設定を個別確認する。
 宣伝文を含むtitleは正式社名のdescriptionとkeywordsの二重一致を要求し、
 別社名・曖昧なloader・他言語・feedの銘柄不一致を受理しない。
+
+日産車体の公式NEWS XMLは、公式HTMLの正式社名metadataと実news.jsからのXML参照、
+個別articleのdate・description・pathを原文で照合する。publicationRecordは
+format="issuer-xml-article-v1"、tag="article"、publicationField.tag="date"、実title/listedUrl、
+publicationIssuerUrlに公式NEWS HTMLを保持する。date_onlyと原PDFの実読全頁・hashを保ち、
+他社・別loader・曖昧な行・既知時計の切捨てを受理しない。
+ユナイテッドの不正アクセス公式記事は実個別URLを使い、一覧の初回公表時計と
+記事更新時計を区別する。必須原文を別資料へ差替えたり削除したりしない。

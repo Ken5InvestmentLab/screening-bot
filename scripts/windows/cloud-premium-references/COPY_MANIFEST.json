@@ -1,8 +1,8 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "d8681f8a2625316b94e5e57ab6662dc263ee834a",
-  "source_branch": "codex/issuer-eir-installation-20261224",
+  "source_commit": "8e483b590291df369f0869d4cff6778c73e67887",
+  "source_branch": "codex/issuer-xml-repair-20261225",
   "reviewed_premium": {
     "branch": "experiment/fundamental-scoring-test",
     "commit": "dc25894392f5be658fd52b20dda1b11873d66c7c",
@@ -27,7 +27,7 @@
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
-      "sha256": "22b61766ba3a87c11b9359ac4ed3869fdfb0dc7fdffe389533f322456c73ef50"
+      "sha256": "548c19a0c24ae5480abc9744b23024026bde220d6d521e2e8657702b7f5d5b3c"
     },
     "AUTOMATION_PROMPT.md": {
       "source_path": "premium_worker/AUTOMATION_PROMPT.md",
@@ -47,11 +47,11 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "9e0de1468eefc724608fb887ca6e2ada384fe4c804a4544f4d724d42bd6c2810"
+      "sha256": "594e7b3e253fd6cc8880adf3ea589ee0224a930aadbac7dd639ecd4f2d252765"
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-      "sha256": "8f901be3f601e456e3c85ffa8d35a757b19ca18fe3aa7c04b75cadbc9d79963e"
+      "sha256": "75adb3eda12a19dce7c4b057cef0b19549e9a11f5796bcf388925891437918de"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",
@@ -71,9 +71,9 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "d8681f8a2625316b94e5e57ab6662dc263ee834a",
-    "source_branch": "codex/issuer-eir-installation-20261224",
-    "sha256": "8f901be3f601e456e3c85ffa8d35a757b19ca18fe3aa7c04b75cadbc9d79963e"
+    "source_commit": "8e483b590291df369f0869d4cff6778c73e67887",
+    "source_branch": "codex/issuer-xml-repair-20261225",
+    "sha256": "75adb3eda12a19dce7c4b057cef0b19549e9a11f5796bcf388925891437918de"
   },
   "current_premium_observation": {
     "schema": "PREMIUM_SOURCE_READONLY_OBSERVATION_V1",

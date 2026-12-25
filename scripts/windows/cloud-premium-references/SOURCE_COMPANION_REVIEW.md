@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `d8681f8a2625316b94e5e57ab6662dc263ee834a`. Worker SHA-256:
-`22b61766ba3a87c11b9359ac4ed3869fdfb0dc7fdffe389533f322456c73ef50`. The prompt, quality examples and
+Premium worker from `8e483b590291df369f0869d4cff6778c73e67887`. Worker SHA-256:
+`548c19a0c24ae5480abc9744b23024026bde220d6d521e2e8657702b7f5d5b3c`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -206,3 +206,12 @@ against its official EIR listing row, title, 2026-11-19 12:00 clock and article
 SHA 6e1ba49de35325b67a68dd4d24ec03f12d63aa18dfb16209f461700925537050.
 Its exact URL joins the existing individually reviewed HTML set; nearby paths,
 queries and other hosts remain rejected. Accepted untimed inventory unchanged.
+
+## Nissan XML and United incident originals
+
+The exact 7222 official NEWS HTML metadata, unique news.js reference and literal
+XML endpoint identify the owned issuer. The unique article binds date, CDATA
+title and same-origin original PDF; all actual pages and original hash remain
+mandatory. Fresh GETs revalidate the entire chain without executing JavaScript.
+The exact United incident article is a direct issuer original; retain the known
+initial listing clock separately from article modification time.

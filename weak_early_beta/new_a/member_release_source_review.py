@@ -1378,7 +1378,7 @@ _EIR_INSTALLATION_PRODUCT_SHA256 = '04def9875eac9d4cc6388b278f0779e64b9c276d49c1
 
 _XML_PUBLICATION_BASELINE = 'f5e7d6c1176e5e95b06cd063b532f496922c11b6'
 _XML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-issuer-date-evidence.mjs', 'scripts/windows/test-new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md', 'scripts/windows/new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md', 'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs', 'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs', 'scripts/windows/cloud-premium-references/COPY_MANIFEST.json', 'scripts/windows/test-issuer-xml-chain.mjs'})
-_XML_PUBLICATION_PRODUCT_SHA256 = 'a0e183a86a4a625be561ec3b7a4e9f5268221ff54e7eccd5d696e734495f97bc'
+_XML_PUBLICATION_PRODUCT_SHA256 = '6709b4fa93518e8b3a328754a6354cb239d151e1fb107bab5dfe4ca9850d451e'
 
 def _member_successor(repo, baseline, candidate):
     if baseline == _XML_PUBLICATION_BASELINE:

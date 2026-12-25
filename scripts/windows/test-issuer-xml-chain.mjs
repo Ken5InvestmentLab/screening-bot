@@ -65,6 +65,14 @@ test('resolver pins and freshly rechecks the owned XML chain and all original by
   const proof=await resolveIssuerDateEvidence({reports:[report],state,privateWorkspace:workspace,
     outputDirectory:path.join(root,'proof'),fetchImpl,now:()=>Date.parse('2026-12-25T10:00:00Z')});
   assert(proof.allows(report,label,url));await proof.reverify({fetchImpl});assert(proof.allows(report,label,url));
+  for (const change of [r=>r.disclosures[0].title='別タイトル',
+    r=>r.fields[0].value=r.fields[0].value.replace(title,'別タイトル')]) {
+    const bad=structuredClone(report);change(bad);
+    await assert.rejects(resolveIssuerDateEvidence({reports:[bad],state,privateWorkspace:workspace,
+      outputDirectory:path.join(root,'proof'),fetchImpl,now:()=>Date.parse('2026-12-25T10:00:00Z')}),
+      error=>error.repairTargets?.some(target=>target.issues.some(issue=>/title and displayed label/.test(issue.message))));
+  }
+
   bodies.set(sourceUrl,xml.replace('2026年11月12日','2026年11月13日'));
   await assert.rejects(proof.reverify({fetchImpl}),/fresh/i);
 });

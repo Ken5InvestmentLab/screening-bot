@@ -1,7 +1,7 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "8e483b590291df369f0869d4cff6778c73e67887",
+  "source_commit": "db26b7307665f92390e06c80c9571f921dbb142a",
   "source_branch": "codex/issuer-xml-repair-20261225",
   "reviewed_premium": {
     "branch": "experiment/fundamental-scoring-test",
@@ -47,7 +47,7 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "594e7b3e253fd6cc8880adf3ea589ee0224a930aadbac7dd639ecd4f2d252765"
+      "sha256": "9afa97409c5b90fc7d494bf6f1ae0ec747ccbb651f457715f7b2a8e51cdb887a"
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
@@ -71,7 +71,7 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "8e483b590291df369f0869d4cff6778c73e67887",
+    "source_commit": "db26b7307665f92390e06c80c9571f921dbb142a",
     "source_branch": "codex/issuer-xml-repair-20261225",
     "sha256": "75adb3eda12a19dce7c4b057cef0b19549e9a11f5796bcf388925891437918de"
   },

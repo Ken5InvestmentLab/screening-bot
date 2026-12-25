@@ -1,7 +1,7 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `8e483b590291df369f0869d4cff6778c73e67887`. Worker SHA-256:
+Premium worker from `db26b7307665f92390e06c80c9571f921dbb142a`. Worker SHA-256:
 `548c19a0c24ae5480abc9744b23024026bde220d6d521e2e8657702b7f5d5b3c`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2

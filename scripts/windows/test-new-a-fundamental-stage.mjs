@@ -66,7 +66,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '8e483b590291df369f0869d4cff6778c73e67887');
+  assert.equal(manifest.source_commit, 'db26b7307665f92390e06c80c9571f921dbb142a');
   const peer = manifest.reviewed_premium;
   assert.match(peer.commit, /^[a-f0-9]{40}$/);
   assert.equal(peer.branch, 'experiment/fundamental-scoring-test');

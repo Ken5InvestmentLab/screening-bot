@@ -834,6 +834,9 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       } else if (xml) {
         check(!clocked && !source.issuerIdentityProfile && !source.documentListing
           && source.issuerIdentityMarker === norm(claim.symbolName), 'XML issuer precision/identity differs');
+        check(norm(source.record.title) === norm(metadata[0].title)
+          && norm(source.label) === publicationDate + ' ' + norm(metadata[0].title) + '(時刻記載なし)',
+          'XML original title and displayed label must match the exact reviewed record');
         verifyIssuerXmlChain({ issuerHtml: read(source.issuerPath, source.issuerSha256, 4 * 1024 * 1024).toString('utf8'),
           issuerUrl: source.issuerUrl, loaderBody: read(source.loaderPath, source.loaderSha256, 1024 * 1024).toString('utf8'),
           loaderUrl: source.loaderUrl, sourceUrl: source.sourceUrl, symbolCode: alert.symbolCode, symbolName: claim.symbolName });
@@ -1117,6 +1120,9 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const xml = record.format === 'issuer-xml-article-v1';
         if (xml) check(!clocked && !disclosure.issuerIdentityProfile && !disclosure.documentListing
           && disclosure.totalPageCount === disclosure.reviewedPageCount, 'XML requires a complete date-only original');
+        if (xml) check(norm(record.title) === norm(disclosure.title)
+          && norm(label) === disclosure.publishedAt + ' ' + norm(disclosure.title) + '(時刻記載なし)',
+          'XML original title and displayed label must match the exact reviewed record');
         if (eir) check(!clocked && !disclosure.issuerIdentityProfile && !disclosure.documentListing
           && https(disclosure.publicationSourceUrl).origin === EIR && https(url).origin === EIR
           && disclosure.totalPageCount === disclosure.reviewedPageCount,

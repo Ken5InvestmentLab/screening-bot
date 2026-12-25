@@ -11,8 +11,8 @@ from .member_publisher import (
 )
 
 
-# Keep previously published projections intact when the shared order cap changes.
-SCHEMA = "NEW_A_MEMBER_REFERENCE_V7"
+# Isolate dividend-inclusive references from earlier displays of the same owner generation.
+SCHEMA = "NEW_A_MEMBER_REFERENCE_V8"
 READY_INDEX = 10_000
 MAX_VARIANT_BYTES = 512 * 1024
 MAX_INDEX_BYTES = 1024 * 1024
@@ -169,6 +169,8 @@ def import_member_reference(database, value, source, read_official_ready):
 
 
 def build_member_reference(repo, node, bundle, ready_proof, directory):
+    from .dividend_ledger import prepare_payments
+    prepare_payments(repo, bundle)
     builder = repo / "weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs"
     completed = subprocess.run(
         [node, str(builder), "--bundle", str(bundle), "--ready-proof", str(ready_proof),

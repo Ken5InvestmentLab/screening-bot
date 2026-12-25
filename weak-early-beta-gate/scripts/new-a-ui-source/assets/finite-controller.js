@@ -192,6 +192,10 @@
    :d.preferences;
   const cards=[['純損益',yen(m.netProfit)],annualizedKpi(r),['勝率',pct(m.winRate)],['最大下落率',pct(m.maxDrawdown)],['決済済み',number(m.closed)+'件']];
   const details=[['元本',yen(m.initialCash)],['期末純資産',yen(m.endEquity)],['必要資金',yen(m.requiredCash)],['確定損益',yen(m.realizedProfit)],['評価損益',yen(m.unrealizedProfit)],['仮想買付',number(m.fills)+'件'],['仮想保有',number(m.open)+'件'],['監視開始',number(r.watches.length)+'件'],['支持反発',number(r.watches.filter(w=>w.trigger_date).length)+'件'],['平均騰落率',m.meanReturnPct==null?'未確定':number(m.meanReturnPct)+'%'],['中央値',m.medianReturnPct==null?'未確定':number(m.medianReturnPct)+'%'],['平均利益',yen(m.averageWinYen)],['平均損失',yen(m.averageLossYen)],['利益合計',yen(m.totalWinYen)],['損失合計',yen(m.totalLossYen)],['未解決',number(m.unresolvedCount)+'件']];
+  if(m.dividendIncome>0)details.splice(5,0,['受取配当（税引前）',yen(m.dividendIncome)]);
+  const yearColumns=[['year','年'],['markedNetProfit','純損益',yen]];
+  if(m.dividendIncome>0)yearColumns.push(['dividendIncome','うち受取配当（税引前）',yen]);
+  yearColumns.push(['fills','仮想買付件数',number]);
   const stats=details.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>').join('');
   const trial=r.trial_policy?trialLabel(r.trial_policy):exitLabel(p.exit_endpoint,null,r.exit_policy);
   const unresolved=!r.resolved?'<p role="status" class="note">試算保留'+(r.unresolved[0]?' · '+esc(r.unresolved[0].date)+'以降の資金推移は未計算':'')+'</p>':'';
@@ -203,7 +207,7 @@
    '<details class="cloud-kpi-detail"><summary>成績の内訳</summary><dl class="scenario-stats">'+stats+'</dl><div class="cloud-meta">'+badges+'</div></details>'+
    '<details class="cloud-kpi-detail"><summary>適用中の設定</summary>'+applied+'<a href="./weak_early_beta_settings.html">設定を開く</a></details>'+
    '</section><section class="panel" aria-labelledby="analytics-equity"><h2 id="analytics-equity">日次資金推移</h2><div class="cloud-chart" id="new-a-daily-chart"></div><details class="cloud-table-details"><summary>日次表</summary><div id="new-a-daily-table"></div><button id="new-a-daily-more" class="settings-secondary" type="button">次の50営業日</button></details></section>'+
-   '<section class="panel" aria-labelledby="analytics-yearly"><h2 id="analytics-yearly">年別純損益</h2>'+annualBars(r.yearly)+'<details class="cloud-table-details"><summary>年次表</summary>'+table([['year','年'],['markedNetProfit','純損益',yen],['fills','仮想買付件数',number]],r.yearly,'yearly')+'</details></section>'+
+   '<section class="panel" aria-labelledby="analytics-yearly"><h2 id="analytics-yearly">年別純損益</h2>'+annualBars(r.yearly)+'<details class="cloud-table-details"><summary>年次表</summary>'+table(yearColumns,r.yearly,'yearly')+'</details></section>'+
    '<section class="panel" aria-labelledby="analytics-export"><h2 id="analytics-export">CSV</h2><div class="cloud-meta"><button id="new-a-export-summary" class="settings-secondary" type="button">集計</button><button id="new-a-export-trades" class="settings-secondary" type="button">明細</button><button id="new-a-export-daily" class="settings-secondary" type="button">日次</button></div></section>';
  }
  function portfolioAssets(model,asOf){
@@ -231,6 +235,21 @@
    +(summary.resolved?portfolioYen(summary.total):'未確定')+'</strong></p><p class="cloud-portfolio-breakdown note"><span>株式資産（時価） '
    +(summary.resolved?portfolioYen(summary.stocks):'未確定')+'</span><span>現金資産 '+(summary.resolved?portfolioYen(summary.cash):'未確定')+'</span></p></div>';
  }
+ // This named ledger is part of the Premium dashboard only. Shared
+ // analytics and exports use the aggregate income, never the issuer rows.
+ function dividendHistory(model,assets){
+  if(!assets.resolved||!model.dividends?.length)return '';
+  const payments=model.dividends.filter(e=>e.booked>=assets.period[0]&&e.booked<=assets.period[1])
+   .sort((a,b)=>b.booked.localeCompare(a.booked)||a.symbol.localeCompare(b.symbol)||b.ex.localeCompare(a.ex));
+  if(!payments.length)return '';
+  const total=payments.reduce((sum,e)=>sum+e.amount,0);
+  const rows=payments.map(e=>({booked:e.booked,stock:e.name+'（'+e.symbol+'）',
+   entitledOn:e.entitledOn,calculation:yen(e.yen)+' × '+number(e.shares)+'株',amount:e.amount}));
+  return '<details class="cloud-table-details cloud-dividend-history"><summary>配当入金履歴（'+number(rows.length)+'件）'
+   +' 税引前合計 '+yen(total)+'</summary>'+table([
+    ['booked','入金日'],['stock','銘柄'],['entitledOn','権利付最終日'],['calculation','1株配当 × 株数'],['amount','入金額',yen],
+   ],rows,'dividends')+'</details>';
+ }
  function renderHoldings(d,{rows=[],calendar=[],details,performance,model=d.dashboard_year||d.result,asOf}={}){
   const byIdentity=new Map(rows.map(r=>[r.identity,r]));
    const assets=portfolioAssets(model,asOf),summary=portfolioMarkup(assets);
@@ -248,7 +267,7 @@
   });
   const holdingsTable='<div class="table-wrap"><table class="scenario-table" data-finite-table="holdings"><thead><tr><th scope="col">銘柄</th><th scope="col">評価損益</th><th scope="col">仮想買付日</th><th scope="col">仮想決済予定日</th></tr></thead><tbody>'+display.map(r=>'<tr><td data-label="銘柄">'+esc(r.stock)+r.details+'</td><td data-label="評価損益">'+r.performance+'</td><td data-label="仮想買付日">'+esc(r.entry)+'</td><td data-label="仮想決済予定日">'+esc(r.exit)+'</td></tr>').join('')+'</tbody></table></div>';
   const decision=model.trial_policy?trialLabel(model.trial_policy):exitLabel(d.preferences?.exit_endpoint,null,model.exit_policy);
-   return '<section class="panel" id="new-a-model-holdings" aria-labelledby="new-a-holdings-heading"><div class="cloud-section-head"><h2 id="new-a-holdings-heading">現在の仮想保有</h2><div class="cloud-meta cloud-portfolio-period"><span class="badge">'+holdings.length+'銘柄</span>'+period+'</div></div><p class="note">'+esc(decision)+'</p>'+summary+(display.length?holdingsTable:'<p class="cloud-empty">仮想保有なし</p>')+'</section>';
+   return '<section class="panel" id="new-a-model-holdings" aria-labelledby="new-a-holdings-heading"><div class="cloud-section-head"><h2 id="new-a-holdings-heading">現在の仮想保有</h2><div class="cloud-meta cloud-portfolio-period"><span class="badge">'+holdings.length+'銘柄</span>'+period+'</div></div><p class="note">'+esc(decision)+'</p>'+summary+(display.length?holdingsTable:'<p class="cloud-empty">仮想保有なし</p>')+dividendHistory(model,assets)+'</section>';
  }
  function csv(records){const keys=[...new Set(records.flatMap(Object.keys))];const cell=v=>{const s=v===null||v===undefined?'':typeof v==='object'?JSON.stringify(v):String(v);return '"'+(/^[=+@\-\t\r]/.test(s)&&typeof v!=='number'?"'":'')+s.replaceAll('"','""')+'"';};return '\ufeff'+[keys.map(cell).join(','),...records.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n')+'\r\n';}
  function exportsFor(d,kind,keys=null){if(!d)throw Error('適用済み結果がありません。');const prefix={request_id:d.request_id,source_version:d.source_version,view_kind:d.view_kind,measurement:'過去検証',resolved:d.result.resolved,...d.preferences,...(d.result.exit_policy?{exit_policy:d.result.exit_policy}:{}),...(d.result.trial_policy?{trial_preset:d.trial_preset,trial_policy:d.result.trial_policy}:{})};const orders=new Map(d.result.orders.map(r=>[key(r),r])),trades=new Map(d.result.trades.map(r=>[key(r),r]));let rows=kind==='daily'?d.result.daily:kind==='summary'?[d.result.metrics]:d.result.watches.map(w=>({...w,...orders.get(key(w)),...trades.get(key(w))}));if(keys&&kind==='trades')rows=rows.filter(r=>keys.has(key(r)));return csv(rows.map(r=>({...prefix,...r})));}

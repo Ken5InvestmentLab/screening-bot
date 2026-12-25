@@ -1,4 +1,5 @@
 'use strict';
+const { paymentsFor } = require('./dividends.cjs');
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -96,11 +97,12 @@ async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }
   const adapter = dashboardAdapter(history);
   const { analyticsReferenceMarkup } = require('./new-a-ui-source/reference-analytics.cjs');
   const { referenceHistoryPages, completedHistoryPages } = require('./new-a-ui-source/reference-history.cjs');
+  const dividends = paymentsFor(manifest, data.calendar);
   const variants = {};
   const models = {};
   for (const [preset, trialPreset] of presets) {
     const preferences = trialPreferences(SHARED_TRIAL_DEFAULTS, trialTerms(trialPreset));
-    const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset };
+    const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset, dividends };
     const result = data.runtime.simulate(preferences, options);
     models[preset] = result;
     const portfolio = data.runtime.currentPortfolio(preferences, source.as_of, { ...options, fullResult: result });

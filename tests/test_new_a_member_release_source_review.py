@@ -2891,6 +2891,14 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "mode or inventory"):
                         review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))
 
+    def test_dividend_payment_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._DIVIDEND_PAYMENT_BASELINE, "736e4bb02120c8919302a17503068fcd096528c9")
+        self.assertIn("weak-early-beta-gate/scripts/dividend-history.json", review._DIVIDEND_PAYMENT_ADDITIONS)
+        self._check_disclosure_source("_DIVIDEND_PAYMENT", review.DIVIDEND_PAYMENT_REVIEW_SCHEMA,
+                                      review._DIVIDEND_PAYMENT_PRODUCT_PATHS,
+                                      "weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs",
+                                      additions=review._DIVIDEND_PAYMENT_ADDITIONS)
+
     def test_xml_publication_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._XML_PUBLICATION_BASELINE, 'f5e7d6c1176e5e95b06cd063b532f496922c11b6')
         self._check_disclosure_source("_XML_PUBLICATION", review.XML_PUBLICATION_REVIEW_SCHEMA,

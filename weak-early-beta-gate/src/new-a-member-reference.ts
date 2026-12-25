@@ -7,10 +7,16 @@ type Part = { index: number; bytes: number; sha256: string };
 type Variant = { item: string; bytes: number; sha256: string; parts: Part[] };
 type Index = { schema: string; source: ReadyPointer; variants: Variant[] };
 
-export const currentReferenceSchema = 'NEW_A_MEMBER_REFERENCE_V7';
+export const currentReferenceSchema = 'NEW_A_MEMBER_REFERENCE_V8';
+const defensiveSchema = 'NEW_A_MEMBER_REFERENCE_V7';
 export const sharedCapSchema = 'NEW_A_MEMBER_REFERENCE_V6';
-const previousSchemas = [sharedCapSchema, 'NEW_A_MEMBER_REFERENCE_V5', 'NEW_A_MEMBER_REFERENCE_V4', 'NEW_A_MEMBER_REFERENCE_V3'];
+const previousSchemas = [defensiveSchema, sharedCapSchema, 'NEW_A_MEMBER_REFERENCE_V5', 'NEW_A_MEMBER_REFERENCE_V4', 'NEW_A_MEMBER_REFERENCE_V3'];
 export const defensiveRule = Object.freeze({ exit_sessions: 6, max_positions: 4 });
+// V8 includes paid dividends but retains V7's holding period and position cap.
+export function usesDefensiveRule(schema: string): boolean {
+  return schema === currentReferenceSchema || schema === defensiveSchema;
+}
+
 const legacySchema = 'NEW_A_MEMBER_REFERENCE_V2';
 const dataItems = new Set(['data.dashboard', 'data.analytics', ...[
   'defensive', 'medium', 'return_priority',
@@ -37,7 +43,7 @@ const holdingsTable = '<table class="scenario-table" data-finite-table="holdings
 const holdingDates = /(<td data-label="仮想買付日">)(\d{4}-\d{2}-\d{2})(<\/td><td data-label="仮想決済予定日">)未確認(?=<\/td><\/tr>)/g;
 
 function withHoldingExitDates(markup: string, item: string, asOf: string, schema: string): string {
-  const sessions = item === 'dashboard.defensive' && schema === currentReferenceSchema
+  const sessions = item === 'dashboard.defensive' && usesDefensiveRule(schema)
     ? defensiveRule.exit_sessions : holdingSessions.get(item);
   if (sessions === undefined) return markup;
   const start = markup.indexOf(holdingsTable);

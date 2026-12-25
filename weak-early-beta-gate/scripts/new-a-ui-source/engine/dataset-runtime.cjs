@@ -60,9 +60,10 @@ function createQuoteDecoder(fields, calendar, asOf) {
 
 function createDatasetRuntime(input,quotes){
  const results=new Map();
- function calculate(preferences,{identityScreen=true,variableShares=false,exitPolicy=null,trialPreset=null,legacyProjection=false}={},firstSession=null){
+ function calculate(preferences,{identityScreen=true,variableShares=false,exitPolicy=null,trialPreset=null,legacyProjection=false,dividends}={},firstSession=null){
   preferences=validatePreferences(preferences);exitPolicy=validateExitPolicy(exitPolicy);const trial=trialTerms(trialPreset,legacyProjection);
-  const key=JSON.stringify([preferences,identityScreen,variableShares,exitPolicy,trialPreset,legacyProjection,firstSession]);if(results.has(key))return structuredClone(results.get(key));
+  if(dividends!==undefined&&!Array.isArray(dividends))throw Error('dividends_invalid');
+  const key=JSON.stringify([preferences,identityScreen,variableShares,exitPolicy,trialPreset,legacyProjection,firstSession,dividends]);if(results.has(key))return structuredClone(results.get(key));
   const hold=trial?trial.exit_sessions:preferences.exit_endpoint==='a20_close'?20:preferences.exit_endpoint==='d5_close'?5:6;
   let calendar=input.calendar;
   if(firstSession!==null){
@@ -83,7 +84,7 @@ function createDatasetRuntime(input,quotes){
   });
   const identityKeys=new Set(watches.filter(w=>w.selection_reason==='IDENTITY_UNVERIFIED').map(w=>`${w.symbol}|${w.candidate_date}|${w.episode_id}`));
   const intents=input.intents.filter(e=>calendar.includes(e.candidate_date)&&calendar.includes(e.trigger_date)&&(preferences.year_scope==='all'||e.candidate_date.startsWith(preferences.year_scope))&&!identityKeys.has(`${e.symbol}|${e.candidate_date}|${e.episode_id}`));
-  const result={...replay({calendar,intents,quotes,restrictionExits:input.limits.restrictionExitActions??[]},preferences,{variableShares,exitPolicy,trialPreset,legacyProjection}),simulation:true,execution_status:'SIMULATED_NOT_ACTUAL_TRADES',watches,period:[calendar[0],calendar.at(-1)],source_limits:input.limits,pending_next_open:intents.filter(e=>e.trigger_date===calendar.at(-1)).length,view_kind:identityScreen?'A_FINITE_IDENTITY_SCREENED_TRIAL_V1':'FROZEN_ORIGINAL_COHORT_FINITE_PROFILE_COMPARISON'};
+  const result={...replay({calendar,intents,quotes,dividends,restrictionExits:input.limits.restrictionExitActions??[]},preferences,{variableShares,exitPolicy,trialPreset,legacyProjection}),simulation:true,execution_status:'SIMULATED_NOT_ACTUAL_TRADES',watches,period:[calendar[0],calendar.at(-1)],source_limits:input.limits,pending_next_open:intents.filter(e=>e.trigger_date===calendar.at(-1)).length,view_kind:identityScreen?'A_FINITE_IDENTITY_SCREENED_TRIAL_V1':'FROZEN_ORIGINAL_COHORT_FINITE_PROFILE_COMPARISON'};
   results.set(key,result);if(results.size>4)results.delete(results.keys().next().value);return structuredClone(result);
  }
  function simulate(preferences,options){
@@ -98,10 +99,12 @@ function createDatasetRuntime(input,quotes){
   // settlement from the interrupted full-period result enters this calculation.
   return calculate(preferences,options,start);
  }
- function currentPortfolio(preferences,asOf,{exitPolicy=null,trialPreset=null,fullResult=null}={}){
+ function currentPortfolio(preferences,asOf,{exitPolicy=null,trialPreset=null,fullResult=null,dividends}={}){
   if(typeof asOf!=='string'||asOf!==input.calendar.at(-1)||asOf!==input.limits?.completeThrough)return null;
-  const options={exitPolicy,trialPreset};
-  const full=fullResult??simulate(preferences,options);
+  const options={exitPolicy,trialPreset,dividends};
+  // An optional prefetched model may use an earlier revision of the cash events.
+  const supplied=dividends===undefined&&fullResult?.dividends===undefined?fullResult:null;
+  const full=supplied??simulate(preferences,options);
   if(full.period?.[1]!==asOf)return null;
   if(full.resolved===true)return {result:full,basis:'SAVED_SCOPE'};
   if(full.resolved!==false||preferences.year_scope!=='all')return null;

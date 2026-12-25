@@ -79,6 +79,52 @@ function planNextEntries({asOf,nextSession,intents,result,quotes,restrictionExit
  });
  return {available:true,as_of:asOf,next_session:nextSession,open_slots:free,cash_yen:last.cash,rows};
 }
+// Entitlement is determined before ex-day orders and before that day's split.
+// Payment is posted once after the session, even if the position has since closed.
+function dividendLedger(events,calendar,index){
+ if(!Array.isArray(events))throw Error('dividends_invalid');
+ const onEx=new Map(),onPay=new Map(),payments=[];
+ function day(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const time=Date.parse(value+'T00:00:00Z');
+  return finite(time)&&new Date(time).toISOString().slice(0,10)===value;
+ }
+ for(const event of events){
+  const {symbol,name,ex,pay,yen}=event??{};
+  if(typeof symbol!=='string'||!/^[0-9A-Z]{4}$/.test(symbol)||typeof name!=='string'||!name.trim()
+     ||!day(ex)||!day(pay)||pay<=ex||!finite(yen)||yen<0)throw Error('dividend_invalid');
+  if(ex<calendar[0]||ex>calendar.at(-1))continue;
+  if(!index.has(ex))throw Error('dividend_ex_session_missing');
+  if(!onEx.has(ex))onEx.set(ex,new Map());
+  const entries=onEx.get(ex),previous=entries.get(symbol);
+  if(previous&&(previous.pay!==pay||previous.yen!==yen||previous.name!==name))throw Error('dividend_conflict');
+  entries.set(symbol,{symbol,name,ex,pay,yen});
+ }
+ function capture(i,positions){
+  const entries=onEx.get(calendar[i]);
+  if(!entries)return;
+  for(const event of entries.values()){
+   const held=positions.get(event.symbol);
+   if(!held||held.exit_i<i||!event.yen||event.pay>calendar.at(-1))continue;
+   const shares=Math.round(held.shares);
+   if(!Number.isSafeInteger(shares)||shares<=0||Math.abs(shares-held.shares)>1e-6)throw Error('dividend_shares_invalid');
+   const amount=Math.floor(shares*event.yen+EPS);
+   if(!Number.isSafeInteger(amount))throw Error('dividend_amount_invalid');
+   if(!amount)continue;
+   const booked=calendar.find(date=>date>=event.pay);
+   if(!onPay.has(booked))onPay.set(booked,[]);
+   onPay.get(booked).push({...event,entitledOn:calendar[i-1],shares,amount,booked});
+  }
+ }
+ function post(date){
+  const due=onPay.get(date);
+  if(!due)return 0;
+  onPay.delete(date);
+  payments.push(...due);
+  return due.reduce((total,event)=>total+event.amount,0);
+ }
+ return {capture,post,payments};
+}
 function summarize(result,cash0){
  const {daily,orders,trades,open_positions,unresolved}=result;
  const last=daily.at(-1),resolved=!unresolved.length&&(!last||!last.unresolved&&finite(last.equity_diagnostic));
@@ -90,15 +136,16 @@ function summarize(result,cash0){
  }
  const end=last?.equity_diagnostic??cash0,realized=trades.reduce((s,t)=>s+t.profit,0),wins=trades.filter(t=>t.profit>0),losses=trades.filter(t=>t.profit<0),returns=trades.map(t=>t.return*100).sort((a,b)=>a-b);
  const sum=(a,k)=>a.reduce((s,t)=>s+t[k],0),average=(a,k)=>a.length?sum(a,k)/a.length:null;
+ const income=result.dividends?sum(result.dividends,'amount'):0;
  let previous=cash0;const yearly=[];
  for(const year of [...new Set(daily.map(d=>d.date.slice(0,4)))]){
   const lastDay=daily.filter(d=>d.date.startsWith(year)).at(-1);
   const last=lastDay.unresolved?null:lastDay.equity_diagnostic;
-  yearly.push({year:Number(year),markedNetProfit:resolved&&finite(last)&&finite(previous)?last-previous:null,fills:orders.filter(o=>o.status==='FILLED'&&o.order_date.startsWith(year)).length});previous=last;
+  yearly.push({year:Number(year),...(result.dividends?{dividendIncome:resolved?sum(result.dividends.filter(e=>e.booked.startsWith(year)),'amount'):null}:{}),markedNetProfit:resolved&&finite(last)&&finite(previous)?last-previous:null,fills:orders.filter(o=>o.status==='FILLED'&&o.order_date.startsWith(year)).length});previous=last;
  }
- return {resolved,counts,yearly,metrics:{initialCash:cash0,endEquity:resolved?end:null,netProfit:resolved?end-cash0:null,realizedProfit:resolved?realized:null,unrealizedProfit:resolved?end-cash0-realized:null,maxDrawdown:resolved?dd:null,requiredCash:resolved?result.required_cash:null,fills:counts.FILLED||0,closed:trades.length,open:Object.keys(open_positions).length,unresolvedCount:unresolved.length,winRate:resolved&&trades.length?wins.length/trades.length:null,meanReturnPct:resolved?average(trades,'return')===null?null:average(trades,'return')*100:null,medianReturnPct:resolved&&returns.length?(returns[Math.floor((returns.length-1)/2)]+returns[Math.floor(returns.length/2)])/2:null,averageWinYen:resolved?average(wins,'profit'):null,averageLossYen:resolved?average(losses,'profit'):null,totalWinYen:resolved?sum(wins,'profit'):null,totalLossYen:resolved?sum(losses,'profit'):null}};
+ return {resolved,counts,yearly,metrics:{initialCash:cash0,endEquity:resolved?end:null,netProfit:resolved?end-cash0:null,realizedProfit:resolved?realized:null,unrealizedProfit:resolved?end-cash0-realized-income:null,...(result.dividends?{dividendIncome:resolved?income:null}:{}),maxDrawdown:resolved?dd:null,requiredCash:resolved?result.required_cash:null,fills:counts.FILLED||0,closed:trades.length,open:Object.keys(open_positions).length,unresolvedCount:unresolved.length,winRate:resolved&&trades.length?wins.length/trades.length:null,meanReturnPct:resolved?average(trades,'return')===null?null:average(trades,'return')*100:null,medianReturnPct:resolved&&returns.length?(returns[Math.floor((returns.length-1)/2)]+returns[Math.floor(returns.length/2)])/2:null,averageWinYen:resolved?average(wins,'profit'):null,averageLossYen:resolved?average(losses,'profit'):null,totalWinYen:resolved?sum(wins,'profit'):null,totalLossYen:resolved?sum(losses,'profit'):null}};
 }
-function replay({calendar,intents,quotes,restrictionExits=[]},preferences,{variableShares=false,exitPolicy=null,trialPreset=null,legacyProjection=false}={}){
+function replay({calendar,intents,quotes,restrictionExits=[],dividends},preferences,{variableShares=false,exitPolicy=null,trialPreset=null,legacyProjection=false}={}){
  const trial=trialTerms(trialPreset,legacyProjection),prefs=trialPreferences(preferences,trial);
  const policy=validateExitPolicy(exitPolicy),timing=trial?'OPEN':prefs.exit_endpoint==='d6_open'?'OPEN':'CLOSE';
  if(!Array.isArray(calendar)||!calendar.length||new Set(calendar).size!==calendar.length||calendar.some((d,i)=>!/^\d{4}-\d{2}-\d{2}$/.test(d)||(i&&d<=calendar[i-1])))throw Error('calendar_invalid');
@@ -106,6 +153,7 @@ function replay({calendar,intents,quotes,restrictionExits=[]},preferences,{varia
  const forcedRules=restrictionExits.slice().sort((a,b)=>a.confirmed_on.localeCompare(b.confirmed_on));
  const byday=new Map(),index=new Map(calendar.map((d,i)=>[d,i]));
  for(const e of intents){if(!e.symbol||!finite(e.priority_score)||!Number.isSafeInteger(e.episode_id)||!index.has(e.trigger_date)||!index.has(e.candidate_date)||e.candidate_date>e.trigger_date)throw Error('intent_invalid');const ti=index.get(e.trigger_date)+1;if(ti<calendar.length){if(!byday.has(ti))byday.set(ti,[]);byday.get(ti).push(e);}}
+ const ledger=dividends===undefined||legacyProjection?null:dividendLedger(dividends,calendar,index);
  let cash=prefs.initial_cash_yen,minimum=cash;const positions=new Map(),daily=[],orders=[],trades=[],unresolved=[];
  const trouble=(date,symbol,reason)=>unresolved.push({date,symbol,reason});
  const scheduledExits=new Map();
@@ -168,10 +216,12 @@ function replay({calendar,intents,quotes,restrictionExits=[]},preferences,{varia
   }
  }
  function recordUnresolvedDay(date){
+  if(ledger)cash+=ledger.post(date);
   daily.push({date,cash:null,holdings_value:null,equity_diagnostic:null,positions:positions.size,unresolved:true,stale_marks:null,cash_fraction:null});
  }
  for(let i=0;i<calendar.length;i++){
   const dt=calendar[i],pending=[...(byday.get(i)||[])].sort(compare),admitted=[],free=prefs.max_positions-positions.size;
+  if(ledger)ledger.capture(i,positions);
   for(const e of pending){
    const row={...e,order_date:dt,arm:'watch',status:null,entry_cost:null};delete row.trigger_date;
    row.status=admissionStatus(e,{prefs,positions,free,admitted:admitted.length,unresolved:!!unresolved.length,quotes,forcedRules,date:dt});
@@ -236,8 +286,9 @@ function replay({calendar,intents,quotes,restrictionExits=[]},preferences,{varia
   }
   if(cash< -1e-6||positions.size>prefs.max_positions)throw Error('account_invariant');
   if(skippedMark||scheduledExits.size){recordUnresolvedDay(dt);continue;}
+  if(ledger)cash+=ledger.post(dt);
   const equity=cash+holdings;daily.push({date:dt,cash,holdings_value:holdings,equity_diagnostic:equity,positions:positions.size,unresolved:!!unresolved.length,stale_marks:stale,cash_fraction:equity?cash/equity:null});
  }
- const result={daily,orders,trades,unresolved,open_positions:Object.fromEntries(positions),required_cash:prefs.initial_cash_yen-minimum},output={...result,...summarize(result,prefs.initial_cash_yen)};if(trial)output.trial_policy={...trial,purchase_day_is_one:true,timing:'OPEN',execution_status:'ANALYTICS_SIMULATION_ONLY'};else if(prefs.exit_endpoint==='d6_open'&&policy)output.exit_policy=policy;return output;
+ const result={daily,orders,trades,unresolved,...(ledger?{dividends:ledger.payments}:{}),open_positions:Object.fromEntries(positions),required_cash:prefs.initial_cash_yen-minimum},output={...result,...summarize(result,prefs.initial_cash_yen)};if(trial)output.trial_policy={...trial,purchase_day_is_one:true,timing:'OPEN',execution_status:'ANALYTICS_SIMULATION_ONLY'};else if(prefs.exit_endpoint==='d6_open'&&policy)output.exit_policy=policy;return output;
 }
 module.exports={valid,validatePreferences,compare,replay,summarize,exitTerms,validateExitPolicy,OPEN_EXIT_POLICY_VERSION,trialTerms,trialPreferences,TRIAL_PRESETS,planNextEntries};

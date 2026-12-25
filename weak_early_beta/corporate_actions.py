@@ -927,6 +927,7 @@ def fetch_daily(
     tickers = universe["ticker"].astype(str).tolist()
     rows: list[pd.DataFrame] = []
     provider_snapshot = pd.NaT
+    dividend_observations = []
     for offset in range(0, len(tickers), batch):
         part = tickers[offset:offset + batch]
         data = None
@@ -977,6 +978,9 @@ def fetch_daily(
             for position in np.flatnonzero((no_prices & source["stock_splits"].fillna(0).ne(0)).to_numpy()):
                 detached_events.append({"effective_date": f"{dates[position]:%Y-%m-%d}", "ratio": float(source.iloc[position]["stock_splits"]), "source": ACTION_SOURCE})
             if append_session is not None:
+                if append_session > "2026-12-25" and "dividends" in source:
+                    from .new_a.dividend_ledger import observe
+                    dividend_observations.extend(observe(ticker, source, dates, append_session))
                 # Historical numeric values will not be adopted. Retain their
                 # coverage start and every action, plus today's quote, without
                 # assembling a second multi-million-row replacement corpus.
@@ -1003,7 +1007,10 @@ def fetch_daily(
         raise CorporateActionError("Yahoo returned no split-aware daily rows")
     if append_session is not None:
         from .new_a.append_source import append_session as append_observed_session
-        return append_observed_session(previous, pd.concat(rows, ignore_index=True), append_session, archive=archive)
+        daily = append_observed_session(previous, pd.concat(rows, ignore_index=True), append_session, archive=archive)
+        if append_session > "2026-12-25":
+            daily.attrs["dividend_observations"] = dividend_observations
+        return daily
     from .reviewed_off_session_actions import retain_reviewed_off_session_actions
 
     raw, retained_actions = retain_reviewed_off_session_actions(

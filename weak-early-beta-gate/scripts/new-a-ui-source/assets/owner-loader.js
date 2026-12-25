@@ -101,6 +101,7 @@
   HOLD_SKIPPED:{label:'仮想保有開始見送り',tone:'watch-end'},
   HOLD_ENDED:{label:'仮想保有終了',tone:'hold-end'},
   FORCED_EXIT:{label:'強制決済',tone:'forced-exit'},
+  DIVIDEND:{label:'配当入金',tone:'dividend'},
  };
  const reasons={UP_ESCAPED:'上方離脱',DOWN_INVALIDATED:'下方無効',EXPIRED:'期限',TRIGGERED:'支持反発'};
  const entryReasons={CAPACITY:'保有枠不足',CASH_INSUFFICIENT:'資金不足',DAILY_FILLED_CAP:'1日の開始上限',
@@ -257,7 +258,25 @@
     +'" data-reference-name="'+esc(names.get(entry.symbol)?.companyName||entry.symbol)+'">'
     +stock(entry.symbol)+'<div class="cloud-transition-list">'+badges+'</div>'+profit+detailFor(entry)+'</article>'};
   });
-  const totals=Object.entries(transitions).filter(([kind])=>kind!=='FORCED_EXIT'||model?.source_limits?.restrictionExitActions?.length).map(([kind,{label}])=>{
+  // The position may have been sold or opened again since the entitlement.
+  // Use the payment's own identity and shares, never a current stock detail.
+  if(holdingReady)for(const payment of model.dividends??[]){
+   if(payment.booked!==s.as_of)continue;
+   const {symbol,name,ex,yen,shares,amount}=payment;
+   counts.DIVIDEND++;
+   eventCards.push({primary:true,markup:'<article data-daily-change="dividend|'+esc(symbol)+'|'+esc(ex)
+    +'" data-reference-kind="DIVIDEND" data-reference-symbol="'+esc(symbol)+'" data-reference-name="'+esc(name)+'">'
+    +'<span class="cloud-stock"><strong>'+esc(name)+'</strong><small>'+esc(symbol)+'</small></span>'
+    +'<div class="cloud-transition-list"><div class="cloud-transition-row">'+transitionBadge('DIVIDEND','配当入金')+'</div></div>'
+    +'<div class="cloud-card-pnl"><small>受取配当（税引前）</small><span class="cloud-pnl positive">+'+money(amount)+'</span></div>'
+    +'<div class="cloud-stock-detail"><dl class="scenario-stats"><div><dt>1株配当 × 株数</dt><dd>'
+    +money(yen)+' × '+esc(shares.toLocaleString('ja-JP'))+'株</dd></div>'
+    +'<div><dt>権利付最終日</dt><dd>'+esc(payment.entitledOn)+'</dd></div></dl>'
+    +'<div class="actions"><small class="note">現金資産に加算済み</small></div></div></article>'});
+  }
+  const totals=Object.entries(transitions).filter(([kind])=>
+   (kind!=='DIVIDEND'||counts.DIVIDEND>0)
+   &&(kind!=='FORCED_EXIT'||model?.source_limits?.restrictionExitActions?.length)).map(([kind,{label}])=>{
    const total=kind.startsWith('HOLD_')&&!holdingReady?(modelPending?'計算中':'未確定'):counts[kind]+'件';
    return '<li>'+transitionBadge(kind,label+' <b>'+total+'</b>')+'</li>';
   }).join('');

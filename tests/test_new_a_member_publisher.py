@@ -422,6 +422,7 @@ class MemberPublisherTest(unittest.TestCase):
         bundle = root / "runs/fixture/bundle"
         bundle.mkdir(parents=True)
         row, manifest, active = read_active_metadata(self.owner)
+        atomic_write(bundle / "manifest.json", manifest)
         run = {
             "strategy": "A_BASE", "detection_executed": True, "dry_run": False,
             "latest_session": manifest["as_of"], "snapshot_sha256": manifest["daily_snapshot_sha256"],
@@ -556,7 +557,7 @@ class MemberPublisherTest(unittest.TestCase):
         replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
         self.assertEqual(replay, {**result, "same_generation_replay": True})
 
-    def test_same_owner_v7_reference_is_additive_and_preserves_prior_bytes_and_markers(self):
+    def test_same_owner_v8_reference_is_additive_and_preserves_prior_bytes_and_markers(self):
         self.ingest()
         owner_before = self.read_owner()
         member_before = read_member_marker(self.member)
@@ -566,7 +567,8 @@ class MemberPublisherTest(unittest.TestCase):
         }}
         old_identities = []
         for schema in ("NEW_A_MEMBER_REFERENCE_V2", "NEW_A_MEMBER_REFERENCE_V3",
-                       "NEW_A_MEMBER_REFERENCE_V4", "NEW_A_MEMBER_REFERENCE_V5", "NEW_A_MEMBER_REFERENCE_V6"):
+                       "NEW_A_MEMBER_REFERENCE_V4", "NEW_A_MEMBER_REFERENCE_V5", "NEW_A_MEMBER_REFERENCE_V6",
+                       "NEW_A_MEMBER_REFERENCE_V7"):
             with patch.object(member_reference_publication, "SCHEMA", schema):
                 member_reference_publication.import_member_reference(self.member, original, source(4), self.read_owner)
             old_identities.append(encode(source(4)) + "\n" + schema)
@@ -576,19 +578,25 @@ class MemberPublisherTest(unittest.TestCase):
                     for identity in old_identities]
         old_bytes = retained_older()
         updated = copy.deepcopy(original)
-        updated["variants"]["dashboard.defensive"] = "<section>6 sessions, 4 positions</section>"
+        updated["variants"]["dashboard.defensive"] = "<section>Dividend +1200</section>"
+        # A changed owner leaves a resumable staged namespace, never a READY marker.
+        new_identity = encode(source(4)) + "\n" + REFERENCE_SCHEMA
+        ready_sql = "SELECT json FROM private_projection_part WHERE identity=? AND kind='analytics' AND idx=?"
+        reads = iter((source(4), source(5)))
+        with self.assertRaisesRegex(ValueError, "owner generation changed before reference selection"):
+            member_reference_publication.import_member_reference(self.member, updated, source(4), lambda: next(reads))
+        self.assertEqual(self.member.query(ready_sql, (new_identity, READY_INDEX)), [])
+        self.assertEqual(retained_older(), old_bytes)
+        self.assertEqual(read_member_marker(self.member), member_before)
         result = member_reference_publication.import_member_reference(self.member, updated, source(4), self.read_owner)
-        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V7")
+        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V8")
         self.assertEqual(result["source"], source(4))
         self.assertEqual(retained_older(), old_bytes)
         self.assertEqual(self.read_owner(), owner_before)
         self.assertEqual(read_member_marker(self.member), member_before)
-        new_identity = encode(source(4)) + "\n" + REFERENCE_SCHEMA
         manifest, = self.member.query("SELECT json FROM private_projection_manifest WHERE identity=?", (new_identity,))
         self.assertEqual(json.loads(manifest["json"])["schema"], REFERENCE_SCHEMA)
-        marker, = self.member.query(
-            "SELECT json FROM private_projection_part WHERE identity=? AND kind='analytics' AND idx=?",
-            (new_identity, READY_INDEX))
+        marker, = self.member.query(ready_sql, (new_identity, READY_INDEX))
         self.assertEqual(json.loads(marker["json"]), {"digest": result["manifest_sha256"]})
         self.assertEqual(member_reference_publication.import_member_reference(
             self.member, updated, source(4), self.read_owner), result)

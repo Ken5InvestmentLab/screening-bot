@@ -1,4 +1,5 @@
 'use strict';
+const { paymentsFor } = require('./dividends.cjs');
 // Pure local calculation from the already verified daily bundle. No provider or
 // notification transport is loaded, and no future price is read.
 const fs = require('node:fs/promises');
@@ -99,7 +100,7 @@ async function prepareEntryPlan(bundle, asOf, nextSession, snapshotSha) {
  assert(manifest.as_of === asOf && manifest.daily_snapshot_sha256 === snapshotSha, 'Entry plan snapshot differs');
  const data = await openVerifiedBundle(bundle, manifest);
  assert(data.current?.as_of === asOf && data.current.source_snapshot_sha256 === snapshotSha, 'Entry plan current differs');
- const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset: 'profit' };
+ const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset: 'profit', dividends: paymentsFor(manifest, data.runtime.input.calendar) };
  const full = data.runtime.simulate(SHARED_TRIAL_DEFAULTS, options);
  const portfolio = data.runtime.currentPortfolio(SHARED_TRIAL_DEFAULTS, asOf, { ...options, fullResult: full });
  const model = portfolio?.result ?? full;

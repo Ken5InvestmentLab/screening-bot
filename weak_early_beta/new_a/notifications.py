@@ -251,6 +251,8 @@ def _verified_entry_plan(root, snapshot, next_date):
     repo = Path(__file__).resolve().parents[2]
     config = repo / '.cache/weak_early_beta/daily-runner.config.json'
     node = read(config)['nodePath'] if config.is_file() else 'node'
+    from .dividend_ledger import prepare_payments
+    prepare_payments(repo, Path(run['bundle_directory']))
     response = subprocess.run([
         node, str(repo / 'weak-early-beta-gate/scripts/prepare-new-a-entry-plan.cjs'),
         run['bundle_directory'], snapshot['as_of'], next_date, snapshot['payload_sha256'],

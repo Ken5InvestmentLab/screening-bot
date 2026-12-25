@@ -288,6 +288,9 @@ def acquire_and_validate(args):
             if (finite or retained) and archive.sequence != archive.manifest["requests"]:
                 raise ValueError("retained source replay did not consume every original request")
             archive.mark("source_validated")
+            if not finite and "dividend_observations" in raw.attrs:
+                from .dividend_ledger import save_observations
+                save_observations(repo, tradability_date, raw.attrs.pop("dividend_observations"))
             source_revision = raw.attrs.get("source_revision_receipt", {})
             if source_revision.get("identity") == "CLOUD_APPEND_ONLY_SOURCE_V1":
                 # Keep authentic prior evidence for untouched quarantines and

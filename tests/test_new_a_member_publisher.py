@@ -557,7 +557,7 @@ class MemberPublisherTest(unittest.TestCase):
         replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
         self.assertEqual(replay, {**result, "same_generation_replay": True})
 
-    def test_same_owner_v9_reference_is_additive_and_preserves_prior_bytes_and_markers(self):
+    def test_same_owner_v10_reference_is_additive_and_preserves_prior_bytes_and_markers(self):
         self.ingest()
         owner_before = self.read_owner()
         member_before = read_member_marker(self.member)
@@ -568,7 +568,7 @@ class MemberPublisherTest(unittest.TestCase):
         old_identities = []
         for schema in ("NEW_A_MEMBER_REFERENCE_V2", "NEW_A_MEMBER_REFERENCE_V3",
                        "NEW_A_MEMBER_REFERENCE_V4", "NEW_A_MEMBER_REFERENCE_V5", "NEW_A_MEMBER_REFERENCE_V6",
-                       "NEW_A_MEMBER_REFERENCE_V7", "NEW_A_MEMBER_REFERENCE_V8"):
+                       "NEW_A_MEMBER_REFERENCE_V7", "NEW_A_MEMBER_REFERENCE_V8", "NEW_A_MEMBER_REFERENCE_V9"):
             with patch.object(member_reference_publication, "SCHEMA", schema):
                 member_reference_publication.import_member_reference(self.member, original, source(4), self.read_owner)
             old_identities.append(encode(source(4)) + "\n" + schema)
@@ -578,7 +578,7 @@ class MemberPublisherTest(unittest.TestCase):
                     for identity in old_identities]
         old_bytes = retained_older()
         updated = copy.deepcopy(original)
-        updated["variants"]["dashboard.defensive"] = "<section>Dividend +1200</section>"
+        updated["variants"]["dashboard.defensive"] = "<section>Dividend 0</section>"
         # A changed owner leaves a resumable staged namespace, never a READY marker.
         new_identity = encode(source(4)) + "\n" + REFERENCE_SCHEMA
         ready_sql = "SELECT json FROM private_projection_part WHERE identity=? AND kind='analytics' AND idx=?"
@@ -589,7 +589,7 @@ class MemberPublisherTest(unittest.TestCase):
         self.assertEqual(retained_older(), old_bytes)
         self.assertEqual(read_member_marker(self.member), member_before)
         result = member_reference_publication.import_member_reference(self.member, updated, source(4), self.read_owner)
-        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V9")
+        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V10")
         self.assertEqual(result["source"], source(4))
         self.assertEqual(retained_older(), old_bytes)
         self.assertEqual(self.read_owner(), owner_before)

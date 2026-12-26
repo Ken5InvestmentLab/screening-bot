@@ -2891,6 +2891,12 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "mode or inventory"):
                         review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))
 
+    def test_dividend_badge_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._DIVIDEND_BADGE_BASELINE, "12912e075ae0162c176b97a1d02731149320f374")
+        self._check_disclosure_source("_DIVIDEND_BADGE", review.DIVIDEND_BADGE_REVIEW_SCHEMA,
+                                      review._DIVIDEND_BADGE_PRODUCT_PATHS,
+                                      "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html")
+
     def test_dividend_label_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._DIVIDEND_LABEL_BASELINE, "e143fba0d29efda6e97452e778180ad561ecb9f8")
         self._check_disclosure_source("_DIVIDEND_LABEL", review.DIVIDEND_LABEL_REVIEW_SCHEMA,

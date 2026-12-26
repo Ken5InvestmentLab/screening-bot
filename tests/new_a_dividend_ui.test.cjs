@@ -39,13 +39,17 @@ test('an earlier entitlement renders only on the date cash is booked, including 
   assert.match(html, /12\.5円 × 100株/);
   assert.match(html, /権利付最終日<\/dt><dd>2026-03-27/);
   assert.doesNotMatch(html, /別の日|<銘柄>|data-member-fundamental|仮想開始価格/);
-  const legacy = currentMarkup([snapshot], [], { model: { ...model, dividends: undefined } });
   for (const item of [[], [model.dividends[1]]]) {
-    assert.equal(currentMarkup([snapshot], [], { model: { ...model, dividends: item } }), legacy);
+    const zero = currentMarkup([snapshot], [], { model: { ...model, dividends: item } });
+    assert.match(zero, /配当入金 <b>0件<\/b>/);
+    assert.doesNotMatch(zero, /data-reference-kind="DIVIDEND"|1,250円/);
   }
-  for (const patch of [{ resolved: false }, { period: ['2026-01-05', '2026-05-29'] }]) {
-    assert.doesNotMatch(currentMarkup([snapshot], [], { model: { ...model, ...patch } }), /配当入金|1,250円/);
+  for (const patch of [{ dividends: undefined }, { resolved: false }, { period: ['2026-01-05', '2026-05-29'] }]) {
+    const incomplete = currentMarkup([snapshot], [], { model: { ...model, ...patch } });
+    assert.match(incomplete, /配当入金 <b>未確定<\/b>/);
+    assert.doesNotMatch(incomplete, /data-reference-kind="DIVIDEND"|1,250円/);
   }
+  assert.match(currentMarkup([snapshot], [], { modelPending: true }), /配当入金 <b>計算中<\/b>/);
 });
 
 test('new holdings do not overwrite or inherit a dividend and each payment has its own card', () => {

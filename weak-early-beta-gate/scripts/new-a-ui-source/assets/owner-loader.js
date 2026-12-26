@@ -274,10 +274,11 @@
     +'<div><dt>権利付最終日</dt><dd>'+esc(payment.entitledOn)+'</dd></div></dl>'
     +'<div class="actions"><small class="note">現金資産に加算済み</small></div></div></article>'});
   }
+  const dividendReady=holdingReady&&Array.isArray(model.dividends);
   const totals=Object.entries(transitions).filter(([kind])=>
-   (kind!=='DIVIDEND'||counts.DIVIDEND>0)
-   &&(kind!=='FORCED_EXIT'||model?.source_limits?.restrictionExitActions?.length)).map(([kind,{label}])=>{
-   const total=kind.startsWith('HOLD_')&&!holdingReady?(modelPending?'計算中':'未確定'):counts[kind]+'件';
+   (kind!=='FORCED_EXIT'||model?.source_limits?.restrictionExitActions?.length)).map(([kind,{label}])=>{
+   const unresolved=kind==='DIVIDEND'?!dividendReady:kind.startsWith('HOLD_')&&!holdingReady;
+   const total=unresolved?(modelPending?'計算中':'未確定'):counts[kind]+'件';
    return '<li>'+transitionBadge(kind,label+' <b>'+total+'</b>')+'</li>';
   }).join('');
   const referenceLabels={ENTRY_CANDIDATE:'仮想保有開始候補',MONITOR_RESET:'監視条件リセット'};

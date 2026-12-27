@@ -51,7 +51,7 @@
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-      "sha256": "75adb3eda12a19dce7c4b057cef0b19549e9a11f5796bcf388925891437918de"
+      "sha256": "b135a28e913754364cd83962c43a58c840883f193c61343d275a87303ab09626"
     }
   },
   "saved_task_id": "premium-alert-snapshot-worker-1540",
@@ -71,26 +71,26 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "db26b7307665f92390e06c80c9571f921dbb142a",
-    "source_branch": "codex/issuer-xml-repair-20261225",
-    "sha256": "75adb3eda12a19dce7c4b057cef0b19549e9a11f5796bcf388925891437918de"
+    "source_commit": "776d9e7a06a7e8f8c8e7df47b141e804a9674099",
+    "source_branch": "experiment/fundamental-scoring-test",
+    "sha256": "b135a28e913754364cd83962c43a58c840883f193c61343d275a87303ab09626"
   },
   "current_premium_observation": {
     "schema": "PREMIUM_SOURCE_READONLY_OBSERVATION_V1",
-    "observed_at": "2026-12-23T11:25:00Z",
+    "observed_at": "2026-12-27T05:42:36Z",
     "branch": "experiment/fundamental-scoring-test",
-    "commit": "550cd5099ada956e9817b6506d26d462950abb59",
+    "commit": "776d9e7a06a7e8f8c8e7df47b141e804a9674099",
     "files": {
       "worker.mjs": "64ce18c8d9f2860fe7af860e6c9e801291f38da6062957277b670794a88abbf3",
-      "verified-untimed-disclosures.json": "7fac5bf52fce34c515dc0172fd563a1693792e441b8795838a01476a0a28f6c6",
+      "verified-untimed-disclosures.json": "61e1c9964237fd4a0276841296976e74adc5e7e4f979ee3fe860bb3ee04af39d",
       "AUTOMATION_PROMPT.md": "4d8a421b7b2bf933443698e3b263e81ce350436b7b6055e672912e3c4c127b15"
     },
     "working_files": {
       "worker.mjs": "64ce18c8d9f2860fe7af860e6c9e801291f38da6062957277b670794a88abbf3",
-      "verified-untimed-disclosures.json": "b2a98432847d249620b2d5bbc93690b60640fbc213515ef68c03d5466d29f809",
+      "verified-untimed-disclosures.json": "869236156aeb3e1ad770aca32ec466ac7b8589a69f7a196e64c6cfcad4c63285",
       "AUTOMATION_PROMPT.md": "e02982eb74f264cb6d138374986c068c4e7734228b5b403362732e18de0f6de8"
     },
-    "inventory_rows": 197,
+    "inventory_rows": 198,
     "working_inventory_rows": 223,
     "adopted_inventory_rows": 0,
     "historical_reviewed_premium_retained": true

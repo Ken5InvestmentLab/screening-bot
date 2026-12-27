@@ -90,6 +90,16 @@ class MemberReleaseSourceReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "existing tiered audience"):
                 self.inspect()
 
+    def test_research_procedure_rejects_unchanged_role_only_audience(self):
+        self.old_config["name"] = review.acceptance.SERVICE
+        self.old_config["d1_databases"].append(review.MEMBER_BINDING.copy())
+        self.old_config["vars"].update(CLOUD_MEMBER_VIEW_ENABLED="true", CLOUD_MEMBER_AUDIENCE="role_only")
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with patch.object(review, "_RESEARCH_PROCEDURE_BASELINE", BEFORE):
+            with self.assertRaisesRegex(ValueError, "existing tiered audience"):
+                self.inspect()
+
     def test_refuses_role_change_or_another_d1(self):
         self.new_config["vars"]["DISCORD_ALLOWED_ROLE_IDS"] = "different"
         with self.assertRaisesRegex(ValueError, "existing production"):
@@ -2890,6 +2900,19 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     self.git("commit", "-qm", "Rejected executable disclosure module")
                     with self.assertRaisesRegex(ValueError, "mode or inventory"):
                         review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))
+
+    def test_research_procedure_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._RESEARCH_PROCEDURE_BASELINE, "cf0e56bbf91a0d5a44d432c0171c05b4fa85ee88")
+        self.assertEqual(review._RESEARCH_PROCEDURE_PRODUCT_PATHS, {
+            "scripts/windows/cloud-premium-references/COPY_MANIFEST.json",
+            "scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
+            "scripts/windows/new-a-fundamental-stage.mjs",
+        })
+        self.assertEqual(review._RESEARCH_PROCEDURE_PRODUCT_SHA256,
+                         "c40ba069c6c606505f27b77deca1848fc8b5fd93847bd43a1555efc973097815")
+        self._check_disclosure_source("_RESEARCH_PROCEDURE", review.RESEARCH_PROCEDURE_REVIEW_SCHEMA,
+                                      review._RESEARCH_PROCEDURE_PRODUCT_PATHS,
+                                      "scripts/windows/new-a-fundamental-stage.mjs")
 
     def test_history_capacity_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._HISTORY_CAPACITY_BASELINE, "6237f2742e3ed5f61e153803aefd2a9326bf4f77")

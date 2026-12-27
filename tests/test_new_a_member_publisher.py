@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from weak_early_beta.new_a import member_publication, member_reference_publication
+from weak_early_beta.new_a import member_publication, member_publisher, member_reference_publication, publisher
 from weak_early_beta.new_a.member_reference_publication import DATA_VARIANTS, SCHEMA as REFERENCE_SCHEMA, VARIANTS, READY_INDEX
 from weak_early_beta.new_a.files import atomic_write, file_sha, private_root, read
 from weak_early_beta.new_a.member_publisher import import_member_projection, read_member_marker
@@ -42,6 +42,7 @@ def source(revision):
 def projection(
     folder, ready, *, alter=lambda parts: None,
     source_manifest_sha256="d" * 64, owner_readback_sha256="e" * 64, tiered=False, report=None,
+    report_count=1, report_files=None,
 ):
     folder.mkdir()
     tiered = tiered or report is not None
@@ -64,11 +65,22 @@ def projection(
             ]},
             {"kind": "history", "index": 2, "rows": []},
         ]
+    premium_pages = 1
     if report is not None:
-        body = encode(report)
-        report_hash = sha(body)
-        (folder / f"fundamental-{report_hash}.json").write_bytes(body.encode())
-        parts[0]["rows"][0]["fundamental_sha256"] = report_hash
+        rows = []
+        for index in range(report_count):
+            symbol = f"{index:04d}" if index else "123A"
+            body = encode({**report, "symbol": symbol} if index else report)
+            report_hash = sha(body)
+            path = folder / f"fundamental-{report_hash}.json"
+            if report_files is None:
+                path.write_bytes(body.encode())
+            else:
+                report_files[path] = body
+            rows.append({**parts[0]["rows"][0], "symbol": symbol, "fundamental_sha256": report_hash})
+        premium_pages = (report_count + 99) // 100
+        parts[1]["index"], parts[2]["index"] = premium_pages, premium_pages + 1
+        parts[:1] = [{"kind": "history", "index": i, "rows": rows[i * 100:i * 100 + 100]} for i in range(premium_pages)]
     alter(parts)
     descriptors = []
     for part in parts:
@@ -81,18 +93,18 @@ def projection(
         })
     manifest = encode({
         "schema": "NEW_A_SHARED_READONLY_VIEW_V" + ("3" if report is not None else "2" if tiered else "1"),
-        **({"fundamental_reports": 1} if report is not None else {}),
+        **({"fundamental_reports": report_count} if report is not None else {}),
         "audience": "AUTHENTICATED_TIERED_DISCORD_VIEW" if tiered else "EXISTING_DESIGNATED_DISCORD_ROLE",
         "basis": "SHARED_SIMULATION_DEFAULTS_NOT_OWNER_SETTINGS", "source": ready, "parts": descriptors,
-        **({"history_layout": {"premium_pages": 1, "completed_pages": 1}} if tiered else {}),
+        **({"history_layout": {"premium_pages": premium_pages, "completed_pages": 1}} if tiered else {}),
     })
     (folder / "manifest.json").write_bytes(manifest.encode())
     receipt = encode({
         "schema": "NEW_A_MEMBER_PROJECTION_OFFLINE_V" + ("3" if report is not None else "2" if tiered else "1"),
-        **({"fundamental_reports": 1} if report is not None else {}),
+        **({"fundamental_reports": report_count} if report is not None else {}),
         "source": ready,
         "source_manifest_sha256": source_manifest_sha256, "owner_readback_sha256": owner_readback_sha256,
-        "projection_manifest_sha256": sha(manifest), "history_rows": 1, "parts": len(parts), "activated": False,
+        "projection_manifest_sha256": sha(manifest), "history_rows": report_count, "parts": len(parts), "activated": False,
     })
     (folder / "receipt.json").write_bytes(receipt.encode())
     return sha(receipt)
@@ -228,15 +240,18 @@ class MemberPublisherTest(unittest.TestCase):
         self.assertEqual(result["status"], "activated")
         self.assertEqual(result["parts"], 7)
 
-    def test_verified_fundamentals_require_exact_premium_row_and_complete_sidecar_readback(self):
+    def report_fixture(self):
         self.member.db.executescript((GATE / "member-migrations/0005_new_a_member_fundamental_reports.sql").read_text(encoding="utf-8"))
-        report = {
+        return {
             "date": "2026-11-17", "symbol": "123A", "company_name": "テスト会社",
             "analysis_cutoff": "2026-11-17T12:00:00+09:00",
             "fields": [{"label": label, "text": "公開済み本文"} for label in (
                 "材料インパクト", "事業概要", "足元材料", "ファンダ要点", "注意点", "開示リンク", "Sources",
             )],
         }
+
+    def test_verified_fundamentals_require_exact_premium_row_and_complete_sidecar_readback(self):
+        report = self.report_fixture()
         with self.assertRaisesRegex(ValueError, "fundamental_shape"):
             folder = self.root / "other-episode"
             self.ingest(prepared=(folder, projection(folder, source(4), report={**report, "symbol": "123B"})))
@@ -265,6 +280,102 @@ class MemberPublisherTest(unittest.TestCase):
         self.member.query("UPDATE private_projection_fundamental SET json=json || ' '")
         with self.assertRaisesRegex(ValueError, "readback_fundamental_conflict"):
             self.ingest(prepared=prepared)
+
+    def test_fundamental_batch_size_counts_utf8_escaped_literals_and_file_separators(self):
+        reports = {f"{i:064x}": "日'?" for i in range(32)}
+        singles = list(member_publisher._fundamental_inserts("id", reports))
+        self.assertEqual([len(values) for _, values in singles], [3] * 32)
+        reports["f" * 64] = "x"
+        sql, values = next(member_publisher._fundamental_inserts("id", reports))
+        self.assertEqual(len(values), 96)
+        fill = 90_000 - member_publisher._check_sql_size(sql, values)
+        for i, key in enumerate(list(reports)[:32]):
+            reports[key] += "x" * (fill // 32 + (i < fill % 32))
+        first = next(member_publisher._fundamental_inserts("id", reports))
+        self.assertEqual(member_publisher._check_sql_size(*first), 90_000)
+        reports["0" * 64] += "x"
+        self.assertEqual(len(next(member_publisher._fundamental_inserts("id", reports))[1]), 93)
+        # 12 statements, 11 semicolons with newlines, one final semicolon.
+        sizes = [90_000] * 11 + [1024 * 1024 - 990_000 - 23]
+        statements = [("?", ("x" * (size - 2),)) for size in sizes]
+        self.assertEqual(len(member_publisher._write_batches(statements)), 1)
+        statements[-1] = ("?", ("x" * (sizes[-1] - 1),))
+        self.assertEqual(len(member_publisher._write_batches(statements)), 2)
+
+    def test_large_report_import_uses_bounded_files_and_reads_every_row(self):
+        report = self.report_fixture()
+        report["fields"][2]["text"] = "会社の'開示'「資料」?\n" * 108
+        folder = self.root / "large-reports"
+        # Exercise every pin and row check without creating thousands of files in CI.
+        sidecars = {}
+        pin = projection(folder, source(4), report=report, report_count=8129, report_files=sidecars)
+        read_file = member_publisher._read
+
+        def read_fixture(path, limit):
+            if path not in sidecars:
+                return read_file(path, limit)
+            raw = sidecars[path].encode()
+            self.assertLessEqual(len(raw), limit)
+            return raw, sidecars[path]
+
+        writes, reads = [], []
+
+        class MeasuredD1(FaultableD1):
+            def query(wrapped, sql, values=()):
+                rows = super().query(sql, values)
+                if sql.startswith("SELECT sha256,json"):
+                    reads.append(len(rows))
+                return rows
+
+            def batch(wrapped, statements):
+                self.assertLessEqual(len(statements), 32)
+                compiled = []
+                for sql, values in statements:
+                    segments = sql.split("?")
+                    self.assertEqual(len(segments), len(values) + 1)
+                    rendered = segments[0] + "".join(publisher.literal(v) + s for v, s in zip(values, segments[1:]))
+                    self.assertLessEqual(len(rendered.encode()), 90_000)
+                    compiled.append(rendered)
+                self.assertLessEqual(len((";\n".join(compiled) + ";").encode()), 1024 * 1024)
+                reading = compiled[0].startswith("SELECT")
+                allowed = publisher.is_read_only_select if reading else publisher._import_statement_allowed
+                self.assertTrue(all(allowed(sql) for sql in compiled))
+                results = [wrapped.db.query(sql) for sql in compiled]
+                if reading:
+                    self.assertLessEqual(len(json.dumps(results, ensure_ascii=False, indent=2).encode()), 1024 * 1024)
+                    reads.append(sum(map(len, results)))
+                else:
+                    writes.append(len(statements))
+                return results
+
+        wrapped = MeasuredD1(self.member)
+        with patch.object(member_publisher, "_read", read_fixture), self.member.db:
+            self.member.db.execute("BEGIN")
+            self.assertEqual(self.ingest(db=wrapped, prepared=(folder, pin))["status"], "activated")
+        self.assertEqual(sum(reads), 8129)
+        self.assertTrue(0 < len(writes) < 64 and 0 < len(reads) < 64)
+        self.assertEqual(wrapped.marker_writes, 1)
+
+    def test_grouped_readback_rejects_missing_or_conflicting_last_result_before_cas(self):
+        folder = self.root / "grouped-reports"
+        pin = projection(folder, source(4), report=self.report_fixture(), report_count=33)
+
+        class FaultyRead(FaultableD1):
+            def batch(wrapped, statements):
+                results = super().batch(statements)
+                if statements[0][0].startswith("SELECT"):
+                    if wrapped.drop:
+                        return results[:-1]
+                    results[-1][-1]["json"] += " "
+                return results
+
+        wrapped = FaultyRead(self.member)
+        for wrapped.drop in (True, False):
+            with self.assertRaisesRegex(ValueError, "readback_fundamental_conflict"):
+                self.ingest(db=wrapped, prepared=(folder, pin))
+        self.assertEqual(wrapped.marker_writes, 0)
+        self.assertIsNone(read_member_marker(self.member))
+        self.assertEqual(self.ingest(prepared=(folder, pin))["status"], "activated")
 
     def test_conflicting_existing_bytes_withhold_activation(self):
         staged = self.ingest(activate=False)

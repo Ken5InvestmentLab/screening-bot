@@ -80,6 +80,27 @@ class NewAFundamentalTests(unittest.TestCase):
         })
         self.target_day = day
 
+    def test_presentation_packing_keeps_eight_thousand_reports_and_does_not_rewrite_base(self):
+        from weak_early_beta.new_a import fundamentals as f
+        from weak_early_beta.new_a.publisher import PRESENTATION_PART_BYTES
+
+        original = file_sha(self.base / 'manifest.json')
+        rows = [dict(self.row, identity='item-' + str(i)) for i in range(8129)]
+        reports = {row['identity']: dict(symbol=row['symbol'], signalDate=row['signalDate'],
+                                         analysisCutoff=self.cutoff, content='抽出時点' * 150)
+                   for row in rows}
+        manifest, receipt = f._manifest(self.base)
+        folder, version = f._bundle(self.base, manifest, receipt, self.target, rows, reports)
+        packed, new_receipt = f._manifest(folder)
+        parts = packed['collections']['presentation']
+        self.assertTrue(all(65536 < part['bytes'] <= PRESENTATION_PART_BYTES for part in parts[:-1]))
+        self.assertLess(len(parts), 250)
+        self.assertEqual(f._rows(folder, packed), rows)
+        self.assertTrue(all(row['fundamental'] == reports[row['identity']] for row in rows))
+        self.assertEqual(packed['daily_snapshot_sha256'], receipt['daily_snapshot_sha256'])
+        self.assertEqual(file_sha(self.base / 'manifest.json'), original)
+        self.assertEqual(f._bundle(folder, packed, new_receipt, self.target, rows, reports), (folder, version))
+
     def prepare(self):
         return stage(self.repo, self.runtime, self.target_day, self.start, "prepare", self.cutoff)
 

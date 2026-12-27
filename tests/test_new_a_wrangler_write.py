@@ -136,6 +136,49 @@ class PublicationOnLocalImport(unittest.TestCase):
  def save_manifest(self,folder,manifest):
   raw=encode(manifest);(folder/'manifest.json').write_text(raw,'utf8');atomic_write(folder/'receipt.json',{'manifest_sha256':p.hash_text(raw)})
  def counts(self):return [self.model.db.execute('SELECT count(*) FROM '+table).fetchone()[0] for table in ['new_a_private_datasets','new_a_private_parts']]
+ def test_large_history_preserves_exact_manifest_and_all_reused_parts(self):
+  # Test both an initially large deployment and the following small day.
+  # An apostrophe and token-like content must survive SQL file import verbatim.
+  for folder in (self.folder,self.second):
+   m=json.loads((folder/'manifest.json').read_bytes())
+   m['input_header']={'calendar':['2024-01-01']*1010,'note':"a'b^0~1 |2","limits":"あ"*3700}
+   for i in range(1,507):
+    name='presentation-%03d.json'%i
+    raw=encode([{'test':i,'label':"資料・O'Reilly" if i!=1 else '実績'*13000}])
+    (folder/name).write_bytes(raw.encode())
+    m['collections']['presentation'].append(dict(name=name,sha256=p.hash_text(raw),rows=1,bytes=len(raw.encode())))
+   self.save_manifest(folder,m)
+  before=p.publish_bundle(self.db,self.folder,expected_revision=0)
+  first_count=self.counts()
+  self.assertEqual(first_count,[1,512])
+  p.publish_bundle(self.db,self.second,expected_revision=1)
+  current=p.pointer(self.db)
+  second,real=p.verify_dataset(self.db,current['dataset_id'])
+  self.assertEqual(self.counts(),[2,518])
+  self.assertGreater(len(current['manifest_json'].encode()),88000)
+  self.assertEqual(current['manifest_json'],encode(real))
+  self.assertEqual(p.logical_manifest(real),m)
+  self.assertEqual(second['manifest_sha256'],p.hash_text(encode(real)))
+  self.assertEqual({d.get('dataset_id') for d in real['collections']['presentation'][1:]},{before['dataset_id']})
+  self.assertTrue(p.publish_bundle(self.db,self.second,expected_revision=2)['same_dataset_replay'])
+ def test_large_nonrepeating_sql_rejected_before_staging(self):
+  m=json.loads((self.folder/'manifest.json').read_bytes())
+  m['extra']="あ'"*30000
+  self.save_manifest(self.folder,m)
+  with self.assertRaisesRegex(ValueError,'manifest SQL budget'):
+   p.stage_bundle(self.db,self.folder,expected_revision=0)
+  self.assertEqual(self.counts(),[0,0])
+ def test_larger_parts_are_only_for_presentation(self):
+  m=json.loads((self.folder/'manifest.json').read_bytes())
+  for descriptor in p.descriptors(m):
+   orig=descriptor['bytes']
+   bound=84000 if descriptor['name'].startswith('presentation-') else 65536
+   descriptor['bytes']=bound
+   p.validate_manifest(m,prepared=True)
+   descriptor['bytes']=bound+1
+   with self.assertRaisesRegex(ValueError,'private descriptor'):
+    p.validate_manifest(m,prepared=True)
+   descriptor['bytes']=orig
  def test_publish_immutable_parts_ready_then_pointer_and_replay_without_duplicates(self):
   first=p.publish_bundle(self.db,self.folder,expected_revision=0);counts=self.counts();imports=self.model.imports
   again=p.publish_bundle(self.db,self.folder,expected_revision=1)

@@ -29,6 +29,7 @@ _FUNDAMENTAL_FIELDS = ("材料インパクト", "事業概要", "足元材料", 
 _ANALYSIS_TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)")
 _BATCH_SIZE = 32
 _SQL_STATEMENT_LIMIT = 90_000  # WranglerD1 serializes parameters into SQL.
+_SQL_BATCH_LIMIT = 1024 * 1024
 _MANIFEST = "SELECT digest,json FROM private_projection_manifest WHERE identity=?"
 _MARKER = "SELECT identity,digest FROM private_projection_ready WHERE singleton=1"
 _INSERT_MANIFEST = """
@@ -40,7 +41,7 @@ _INSERT_PART = """
     ON CONFLICT(identity,kind,idx) DO NOTHING
 """
 _INSERT_FUNDAMENTAL = """
-    INSERT INTO private_projection_fundamental (identity,sha256,json) VALUES (?,?,?)
+    INSERT INTO private_projection_fundamental (identity,sha256,json) VALUES {rows}
     ON CONFLICT(identity,sha256) DO NOTHING
 """
 _STAGED = """
@@ -353,6 +354,60 @@ def _batches(values):
 def _check_sql_size(sql, values):
     size = len(sql.encode()) - sql.count("?") + sum(len(literal(value).encode()) for value in values)
     _require(size <= _SQL_STATEMENT_LIMIT, "member_projection_sql_statement_budget")
+    return size
+
+
+def _bounded_batches(items, measure, budget, max_count=_BATCH_SIZE):
+    group, used = [], 0
+    for item in items:
+        size = measure(item)
+        _require(size <= budget, "member_projection_batch_budget")
+        if len(group) == max_count or used + size > budget:
+            yield group
+            group, used = [], 0
+        group.append(item)
+        used += size
+    if group:
+        yield group
+
+
+def _write_batches(statements):
+    # Preflight the entire immutable stage. Wrangler joins with ";\n" and ends with ";".
+    return list(_bounded_batches(statements, lambda item: _check_sql_size(*item) + 2, _SQL_BATCH_LIMIT + 1))
+
+
+def _fundamental_inserts(identity, reports):
+    row_sql = "(?,?,?)"
+    rows = ((identity, sha, report) for sha, report in reports.items())
+    # Count a comma per row, crediting the absent last comma once.
+    budget = _SQL_STATEMENT_LIMIT - len(_INSERT_FUNDAMENTAL.format(rows="").encode()) + 1
+    row_limit = 1 if len(reports) <= _BATCH_SIZE else _BATCH_SIZE
+    for group in _bounded_batches(rows, lambda row: _check_sql_size(row_sql, row) + 1, budget, row_limit):
+        sql = _INSERT_FUNDAMENTAL.format(rows=",".join(row_sql for _ in group))
+        yield sql, tuple(value for row in group for value in row)
+
+
+def _read_fundamental_groups(member_db, identity, reports):
+    # Keep each SELECT at 32 keys. Allow for JSON escaping, indentation and
+    # result metadata when combining SELECTs through the primary read bridge.
+    def row_bytes(sha):
+        return len(json.dumps({"sha256": sha, "json": reports[sha]}, ensure_ascii=False).encode()) + 32
+
+    blocks = _bounded_batches(reports, row_bytes, _SQL_BATCH_LIMIT - 64 * 1024, _BATCH_SIZE ** 2)
+    if len(reports) <= _BATCH_SIZE:
+        blocks = [list(reports)]
+    for block in blocks:
+        groups = list(_batches(block))
+        statements = []
+        for group in groups:
+            placeholders = ",".join("?" for _ in group)
+            statements.append((
+                f"SELECT sha256,json FROM private_projection_fundamental WHERE identity=? AND sha256 IN ({placeholders})",
+                (identity, *group),
+            ))
+        results = [member_db.query(*statements[0])] if len(groups) == 1 else member_db.batch(statements)
+        _require(len(results) == len(groups), "member_projection_readback_fundamental_conflict")
+        yield from zip(groups, results)
 
 
 def _verify_manifest(member_db, identity, digest, text):
@@ -383,12 +438,7 @@ def _verify_staged(member_db, identity, digest, text, parts, reports):
             "SELECT COUNT(*) AS total FROM private_projection_fundamental WHERE identity=?", (identity,),
         )
         _require(count == [{"total": len(reports)}], "member_projection_readback_fundamental_inventory")
-        for group in _batches(list(reports)):
-            placeholders = ",".join("?" for _ in group)
-            rows = member_db.query(
-                f"SELECT sha256,json FROM private_projection_fundamental WHERE identity=? AND sha256 IN ({placeholders})",
-                (identity, *group),
-            )
+        for group, rows in _read_fundamental_groups(member_db, identity, reports):
             _require(
                 len(rows) == len(group) and all(_keys(row, ("sha256", "json")) for row in rows)
                 and {row["sha256"]: row["json"] for row in rows} == {sha: reports[sha] for sha in group},
@@ -417,10 +467,9 @@ def import_member_projection(
 
     stage = (_INSERT_MANIFEST, (identity, digest, text))
     statements = [(_INSERT_PART, (identity, *key, part)) for key, part in parts.items()]
-    statements.extend((_INSERT_FUNDAMENTAL, (identity, sha, report)) for sha, report in reports.items())
+    statements.extend(_fundamental_inserts(identity, reports))
     _check_sql_size(*stage)
-    for statement in statements:
-        _check_sql_size(*statement)
+    batches = _write_batches(statements)
     check_owner()
     current = read_member_marker(member_db)
     replay = current == target
@@ -430,7 +479,7 @@ def import_member_projection(
             _require(_json(current["identity"])["revision"] < source["revision"], "member_projection_revision_conflict")
         member_db.query(*stage)
         _verify_manifest(member_db, identity, digest, text)
-        for group in _batches(statements):
+        for group in batches:
             try:
                 member_db.batch(group)
             except RemoteD1Error as error:

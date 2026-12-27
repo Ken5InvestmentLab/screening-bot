@@ -13,7 +13,7 @@ import tempfile
 from ..historical_fundamentals import FIELD_ORDER, _fields, validate_forward_reports
 from .files import atomic_write, digest, encode, file_sha, private_root, read
 from .publication import validate_for_owner_read
-from .publisher import descriptors, validate_manifest
+from .publisher import PRESENTATION_PART_BYTES, descriptors, validate_manifest
 
 JST = dt.timezone(dt.timedelta(hours=9))
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -436,6 +436,12 @@ def _bundle(base, manifest, receipt, target, rows, analyses, *, correction_root=
     if not changed:
         return base, manifest["source_version"]
     source_version = digest([manifest["source_version"], analyses, "editorial", digest(corrections)]) if corrections else digest([manifest["source_version"], analyses])
+    # Preserve existing small bundles and their immutable names. A long history
+    # needs fewer descriptors so the next daily update also fits the index.
+    part_limit = 65_536
+    if sum(row.get("fundamental") is not None for row in rows) >= 2_000:
+        part_limit = PRESENTATION_PART_BYTES
+        source_version = digest([source_version, "presentation-packing-v1", part_limit])
     output = target / ("bundle-fundamental-" + source_version)
     # Rebuild via a staging directory. Never rewrite the detection bundle or its snapshot.
     with tempfile.TemporaryDirectory(prefix="fundamental-bundle-", dir=target) as workspace:
@@ -462,7 +468,7 @@ def _bundle(base, manifest, receipt, target, rows, analyses, *, correction_root=
         for row in rows:
             row_size = len(encode(row).encode()) + 1
             _check(row_size + 2 <= 65536, "oversized fundamental presentation row")
-            if size + row_size > 65536:
+            if size + row_size > part_limit:
                 flush()
                 batch = []
                 size = 2

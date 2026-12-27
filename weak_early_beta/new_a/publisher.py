@@ -283,6 +283,13 @@ class WranglerD1:
   finally:Path(name).unlink(missing_ok=True)
  def close(self):pass
 def descriptors(manifest):return [*manifest['quotes'],*[d for values in manifest['collections'].values() for d in values]]
+# Both the existing database schema and its readers allow 196608 bytes per
+# part. Keep ample room for SQL quoting. Price / intent data stays unchanged.
+PRESENTATION_PART_BYTES = 84_000
+
+def _part_limit(name):
+ return PRESENTATION_PART_BYTES if name.startswith('presentation-') else 65_536
+
 def validate_manifest(manifest,*,prepared=False):
  if manifest.get('schema')!='A_BROWSER_PRIVATE_INPUT_V1' or manifest.get('audience')!='EXISTING_CLOUD_OWNER_ONLY' or manifest.get('strategy')!='A_BASE' or not re.fullmatch('[a-f0-9]{64}',manifest.get('source_version','')):raise ValueError('private manifest contract invalid')
  kinds={'episodes','intents','watches','presentation','current_daily'}
@@ -290,7 +297,7 @@ def validate_manifest(manifest,*,prepared=False):
  values=descriptors(manifest)
  if len(values)>512 or len({d.get('name') for d in values})!=len(values):raise ValueError('private manifest count invalid')
  for d in values:
-  if not re.fullmatch(r'(episodes|intents|watches|presentation|current_daily|quotes)-\d{3}\.json',str(d.get('name',''))) or not isinstance(d.get('bytes'),int) or not 2<=d['bytes']<=65536 or not isinstance(d.get('rows'),int) or d['rows']<0 or not re.fullmatch('[a-f0-9]{64}',str(d.get('sha256',''))):raise ValueError('private descriptor invalid')
+  if not re.fullmatch(r'(episodes|intents|watches|presentation|current_daily|quotes)-\d{3}\.json',str(d.get('name',''))) or not isinstance(d.get('bytes'),int) or not 2<=d['bytes']<=_part_limit(d['name']) or not isinstance(d.get('rows'),int) or d['rows']<0 or not re.fullmatch('[a-f0-9]{64}',str(d.get('sha256',''))):raise ValueError('private descriptor invalid')
   if 'dataset_id' in d and (prepared or not re.fullmatch('a-[a-f0-9]{24}',str(d['dataset_id']))):raise ValueError('private descriptor storage invalid')
  return manifest
 def logical_manifest(manifest):
@@ -311,8 +318,9 @@ def verify_dataset(db,dataset_id):
   if storage!=dataset_id:
    parent=db.query('SELECT status FROM new_a_private_datasets WHERE dataset_id=?',(storage,))
    if not parent or parent[0]['status']!='READY':raise ValueError('shared part dataset not ready')
-  for offset in range(0,len(names),8):
-   batch=names[offset:offset+8];marks=','.join('?' for _ in batch)
+  # Limit the owner readback to 32 * 84 kB. Check every stored byte below.
+  for offset in range(0,len(names),32):
+   batch=names[offset:offset+32];marks=','.join('?' for _ in batch)
    for part in db.query('SELECT name,payload_json,sha256,byte_length FROM new_a_private_parts WHERE dataset_id=? AND name IN ('+marks+')',(storage,*batch)):loaded[(storage,part['name'])]=part
  for d in descriptors(m):
   if d['name'] in seen or not re.fullmatch(r'(episodes|intents|watches|presentation|current_daily|quotes)-\d{3}\.json',d['name']):raise ValueError('private part identity invalid')
@@ -322,6 +330,42 @@ def verify_dataset(db,dataset_id):
   raw=part['payload_json']
   if hash_text(raw)!=d['sha256'] or part['sha256']!=d['sha256'] or len(raw.encode())!=d['bytes'] or part['byte_length']!=d['bytes'] or len(json.loads(raw))!=d['rows']:raise ValueError('private part mismatch')
  return row,m
+def _manifest_insert(dataset_id,source,text,sha,now):
+ """Keep the original manifest and its hash intact, including reused part IDs.
+
+ For a large history, send repeated JSON keys once and expand them inside
+ the same INSERT. No auxiliary table, second write, or change of reader.
+ The uncompressed manifest is checked again by verify_dataset before READY.
+ """
+ expression = '?'
+ params = [text]
+ if len(text.encode()) + text.count("'") > 87_000:
+  marker = next((c for c in '^~|@#$%' if c not in text), None)
+  if marker is None:
+   raise ValueError('manifest SQL budget exceeded')
+  # Only fixed literals, containing no marker, can be expanded. Avoid SQL
+  # substitutions based on untrusted input, and bind every value as data.
+  tokens = ('{"bytes":', ',"dataset_id":"a-', ',"name":"presentation-',
+            ',"name":"quotes-', '.json","rows":', ',"sha256":"', '"202')
+  for index, token in enumerate(tokens):
+   if params[0].count(token) < 8:
+    continue
+   key = marker + str(index)
+   params[0] = params[0].replace(token,key)
+   params.extend((key,token))
+   expression = 'replace(' + expression + ',?,?)'
+  expanded = params[0]
+  for key, token in zip(params[1::2],params[2::2]):
+   expanded = expanded.replace(key,token)
+  if expanded != text:
+   raise ValueError('manifest transport differs')
+ sql = ('INSERT INTO new_a_private_datasets VALUES (?,?,' + expression +
+        ',?,?,?) ON CONFLICT(dataset_id) DO NOTHING')
+ values = (dataset_id,source,*params,sha,'STAGING',now)
+ if len(sql.encode()) - len(values) + sum(len(literal(v).encode()) for v in values) > 88_000:
+  raise ValueError('manifest SQL budget exceeded')
+ return sql,values
+
 def stage_bundle(db,folder,*,expected_revision=None,now=None):
  folder=Path(folder);incoming=(folder/'manifest.json').read_text(encoding='utf8');manifest=validate_manifest(json.loads(incoming),prepared=True);receipt=read(folder/'receipt.json')
  if hash_text(incoming)!=receipt['manifest_sha256'] or manifest.get('strategy')!='A_BASE' or manifest.get('audience')!='EXISTING_CLOUD_OWNER_ONLY':raise ValueError('bundle receipt mismatch')
@@ -334,15 +378,15 @@ def stage_bundle(db,folder,*,expected_revision=None,now=None):
  existing={d['name']:d for d in descriptors(previous)} if previous else {}
  for d in descriptors(manifest):
   p=folder/d['name'];raw=p.read_text(encoding='utf8')
-  if hash_text(raw)!=d['sha256'] or len(raw.encode())!=d['bytes'] or len(json.loads(raw))!=d['rows'] or d['bytes']>65536:raise ValueError('prepared part mismatch')
+  if hash_text(raw)!=d['sha256'] or len(raw.encode())!=d['bytes'] or len(json.loads(raw))!=d['rows'] or d['bytes']>_part_limit(d['name']):raise ValueError('prepared part mismatch')
   old=existing.get(d['name'])
   if old and (old['sha256'],old['bytes'],old['rows'])==(d['sha256'],d['bytes'],d['rows']):d['dataset_id']=old.get('dataset_id',active['dataset_id'])
  text=encode(manifest);manifest_sha=hash_text(text);dataset_id='a-'+manifest_sha[:24];now=now or datetime.datetime.now(datetime.timezone.utc).isoformat()
  # SQLリテラル化後も100KB公式上限の内側に収める。投入前に全件検査する。
- if len((literal(text)+dataset_id).encode())>88000:raise ValueError('manifest SQL budget exceeded')
+ statement=_manifest_insert(dataset_id,manifest['source_version'],text,manifest_sha,now)
  for d in descriptors(manifest):
   if 'dataset_id' not in d and len(literal((folder/d['name']).read_text(encoding='utf8')).encode())>88000:raise ValueError('part SQL budget exceeded')
- db.query('INSERT INTO new_a_private_datasets VALUES (?,?,?,?,?,?) ON CONFLICT(dataset_id) DO NOTHING',(dataset_id,manifest['source_version'],text,manifest_sha,'STAGING',now))
+ db.query(*statement)
  prior=db.query('SELECT manifest_sha256 FROM new_a_private_datasets WHERE dataset_id=?',(dataset_id,))
  if not prior or prior[0]['manifest_sha256']!=manifest_sha:raise ValueError('immutable dataset conflict')
  statements=[]

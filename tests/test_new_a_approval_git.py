@@ -105,6 +105,19 @@ class ApprovalGitTests(unittest.TestCase):
                 self.git('replace', self.original, 'HEAD')
         self.assertIsNone(reader._ACTIVE.get())
 
+    def test_non_checkout_still_uses_the_validator_and_propagates_denial(self):
+        from weak_early_beta.new_a import run
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            value = {'owner_acceptance': {'continuing_acceptance': {'sha256': 'b' * 64}}}
+            (repo/'activation.json').write_text(json.dumps(value), encoding='utf8')
+            with patch.object(reader, 'approval_blobs', side_effect=AssertionError('not a checkout')), \
+                    patch('weak_early_beta.new_a.acceptance.validate_activation', side_effect=ValueError('revoked')) as validate:
+                with self.assertRaisesRegex(ValueError, 'revoked'):
+                    run.require_activation(repo, repo)
+                validate.assert_called_once_with(value, repo)
+
     def test_cli_rechecks_each_activation_and_rejects_a_later_denial(self):
         from weak_early_beta.new_a import run
         import json
@@ -125,6 +138,20 @@ class ApprovalGitTests(unittest.TestCase):
                 run.require_activation(self.repo, self.repo)
         self.assertEqual(len(observed), 2)
         self.assertIsNone(reader._ACTIVE.get())
+
+    def test_recovery_propagates_activation_revocation_before_head_selection(self):
+        from weak_early_beta.new_a import continuing_acceptance as ca, fundamental_backlog as fb
+        from weak_early_beta.new_a.files import atomic_write, private_root
+        application = '1' * 64
+        value = {'owner_acceptance': {'application_id': application}}
+        atomic_write(private_root(self.repo)/'activation.json', value)
+        completed = ca.root(self.repo)/'applications'/application/'completed.json'
+        atomic_write(completed, {'schema': ca.MEMBER_ORDINARY_APPLICATION_SCHEMA})
+        with patch('weak_early_beta.new_a.acceptance.validate_activation', side_effect=ValueError('revoked')) as validate, \
+                patch.object(fb, '_clean_head', side_effect=AssertionError('revoked release selected')):
+            with self.assertRaisesRegex(ValueError, 'revoked'):
+                fb._authority(self.repo)
+            validate.assert_called_once_with(value, self.repo.resolve())
 
     def test_authority_revalidates_release_once_and_checks_current_head(self):
         from weak_early_beta.new_a import fundamental_backlog as fb

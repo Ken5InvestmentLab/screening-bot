@@ -3014,7 +3014,7 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self.assertEqual(review.RETAINED_RUNTIME_REVIEW_SCHEMA,
                          "NEW_A_MEMBER_RETAINED_RUNTIME_SUCCESSOR_SOURCE_REVIEW_V1")
         self.assertEqual(review._RETAINED_RUNTIME_PRODUCT_SHA256,
-                         'bf885467f5d9efa812ad1ed3dd7ccbe9541d96b0653477161f90d88e25b04dc0')
+                         '15637274a26f2f661710609c314de293b7a84ecbb063ca1368f80e1e7d8dddb9')
         self._check_disclosure_source("_RETAINED_RUNTIME", review.RETAINED_RUNTIME_REVIEW_SCHEMA,
                                       review._RETAINED_RUNTIME_PRODUCT_PATHS,
                                       "weak_early_beta/new_a/notification_fundamentals.py")

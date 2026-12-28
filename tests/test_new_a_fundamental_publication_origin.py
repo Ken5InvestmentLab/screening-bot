@@ -420,6 +420,22 @@ class DispatchTests(unittest.TestCase):
                 'check(_primary(repo, ctx["root"], read(ctx["root"] / "latest-run.json"), config) == lease["primary"],\n'
                 '      "current owner/member primary changed")')
 
+        # Require the exact single verification path, then reconstruct the prior
+        # redundant call. The historical whole-module fingerprint remains fixed.
+        restore(candidate.body, 'one full approved recovery source check',
+                'def _authority(repo):\n'
+                '    source = approved_recovery_source(repo)\n'
+                '    _clean_head(repo, source)\n'
+                '    return source',
+                'def _authority(repo):\n'
+                '    from .run import require_activation\n'
+                '    from .approval_git import approval_blobs\n'
+                '    with approval_blobs(repo):\n'
+                '        require_activation(private_root(repo), repo)\n'
+                '        source = approved_recovery_source(repo)\n'
+                '        _clean_head(repo, source)\n'
+                '        return source')
+
         # Reconstruct the original final-name check only if it was moved before reading the file.
         logs, = (node for node in functions['finish'].body if isinstance(node, ast.For)
                  and ast.dump(node.iter) == ast.dump(expression('legacy_logs')))

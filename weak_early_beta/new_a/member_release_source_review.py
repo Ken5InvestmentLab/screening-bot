@@ -1415,13 +1415,14 @@ _RETAINED_RUNTIME_PRODUCT_PATHS = frozenset({
     'scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs',
     'scripts/windows/weak-early-beta-fundamental-runner.mjs',
     'tests/test_new_a_approval_git.py',
+    'tests/test_new_a_fundamental_publication_origin.py',
     'tests/test_new_a_notification_fundamentals.py',
     'weak_early_beta/new_a/approval_git.py',
     'weak_early_beta/new_a/fundamental_backlog.py',
     'weak_early_beta/new_a/notification_fundamentals.py',
     'weak_early_beta/new_a/run.py',
 })
-_RETAINED_RUNTIME_PRODUCT_SHA256 = 'bf885467f5d9efa812ad1ed3dd7ccbe9541d96b0653477161f90d88e25b04dc0'
+_RETAINED_RUNTIME_PRODUCT_SHA256 = '15637274a26f2f661710609c314de293b7a84ecbb063ca1368f80e1e7d8dddb9'
 
 _VISIBLE_BY_BASELINE = '479e324ccef0ead1322dd8fc9d1b95c59c9b4ff2'
 _VISIBLE_BY_PRODUCT_PATHS = frozenset({

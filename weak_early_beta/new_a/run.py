@@ -42,7 +42,9 @@ def require_activation(root,repo):
  from .acceptance import validate_activation
  from .approval_git import approval_blobs
  value=read(Path(root)/'activation.json')
- if value.get('owner_acceptance',{}).get('continuing_acceptance') is not None:
+ # The acceleration is optional. A directory without Git metadata must
+ # still reach the original validator, including its revocation checks.
+ if (Path(repo)/'.git').exists() and value.get('owner_acceptance',{}).get('continuing_acceptance') is not None:
   with approval_blobs(repo):
    return validate_activation(value,repo)
  return validate_activation(value,repo)

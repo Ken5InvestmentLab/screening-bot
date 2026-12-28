@@ -54,6 +54,16 @@ if (forwardAnalysis) {
 if (saveOnly && cutoff !== claimCutoff) {
   throw new Error('HTML snapshot analysisCutoff must match claim.receivedAt');
 }
+// Structural check only. The shared full-batch host subsequently verifies
+// the independent capture and fresh issuer files. Never use this form for
+// non-dry-run saves, normal Discord delivery or retrospective publication.
+const reviewUrl = 'https://www.look-holdings.jp/irinfo/monthly/pdf/261210.pdf';
+const reviewLabel = '2026-12-10付 月次売上概況（11月度）〔12月26日までに公開確認・掲載日不明〕(時刻記載なし)';
+const hasReviewedBound = item => item?.url === reviewUrl || (item != null && Object.hasOwn(item, 'verifiedVisibleBy'));
+if (Array.isArray(report.disclosures) && report.disclosures.some(hasReviewedBound)
+    && (!forwardAnalysis || !saveOnly || !process.argv.includes('--dry-run'))) {
+  throw new Error('reviewed public availability requires a forward HTML dry-run');
+}
 const allText = JSON.stringify(report);
 if (!forwardAnalysis) {
   for (const date of allText.match(/\b20\d{2}-\d{2}-\d{2}\b/g) || []) {
@@ -96,6 +106,31 @@ if (cutoff === claimCutoff) {
     const cutoffDay = jstDate(analysisInstant.milliseconds);
     for (const disclosure of report.disclosures) {
       if (disclosure?.contentReviewed !== true) throw new Error('selected forward disclosure requires contentReviewed');
+      if (hasReviewedBound(disclosure)) {
+        const visible = disclosure.verifiedVisibleBy;
+        if (report.symbolCode !== '8029' || report.symbolName !== 'ルックホールディングス'
+            || claim.symbolName !== report.symbolName || disclosure.url !== reviewUrl
+            || disclosure.title !== '月次売上概況（11月度）' || disclosure.documentDate !== '2026-12-10'
+            || Object.hasOwn(disclosure, 'publishedAt') || Object.hasOwn(disclosure, 'publishedAtPrecision')
+            || disclosure.publicationDateKnown !== false || disclosure.publicationTimeKnown !== false
+            || disclosure.reviewedPageCount !== 1 || disclosure.totalPageCount !== 1
+            || disclosure.contentSha256 !== 'e5e88daa31917f720d675c34b269dc742d49ce8d76585b30cc8bce1a9dffe5ae'
+            || !isDeepStrictEqual(visible, {
+              format: 'issuer-reviewed-public-by-v1', acquiredUtcDay: '2026-12-25',
+              exclusiveUpperBoundUtc: '2026-12-26T00:00:00.000Z', latestDayJst: '2026-12-26',
+              materialSha256: 'bfccd72fc100b672c1c591d180ecc42842983721d6bfe1d3e378b134498c0618',
+              historicalPdfSha256: null,
+              captureSha256: '4e2cb8c1be88933609a8aa268434239e5ba976b1d32cd6ff02130532aa94d4bd',
+            })
+            || visible.latestDayJst >= cutoffDay || cutoffDay > '2027-01-24'
+            || Date.parse(visible.exclusiveUpperBoundUtc) > analysisInstant.milliseconds
+            || report.disclosures.filter(hasReviewedBound).length !== 1
+            || disclosureLines.filter(line => line.includes(reviewUrl)).length !== 1) {
+          throw new Error('reviewed public availability must match the issuer, prior-day proof and exact document');
+        }
+        publicationReceipts.set(reviewUrl, { visibleBy: true });
+        continue;
+      }
       const publishedAt = String(disclosure?.publishedAt || '').trim();
       const dateOnly = disclosure?.publishedAtPrecision === 'date_only';
       let publicationDay;
@@ -111,6 +146,11 @@ if (cutoff === claimCutoff) {
     }
   }
   for (const line of disclosureLines) {
+    if (forwardAnalysis && line === '[' + reviewLabel + '](' + reviewUrl + ')' && publicationReceipts.get(reviewUrl)?.visibleBy) {
+      disclosureUrls.add(reviewUrl);
+      continue;
+    }
+    if (line.includes(reviewUrl)) throw new Error('reviewed public availability label is missing or changed');
     const datedLink = line.match(/^\s*・?\s*\[(\d{4}-\d{2}-\d{2})\s+.+\]\((https:\/\/[^)]+)\)\s*$/);
     if (forwardAnalysis && datedLink) {
       disclosureUrls.add(datedLink[2]);

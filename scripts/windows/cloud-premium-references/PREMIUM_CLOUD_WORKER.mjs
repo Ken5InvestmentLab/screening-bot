@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { loadBrowserSourceReadback } from "./browser-source-readback.mjs";
-import { loadIssuerDateEvidence, resolveIssuerDateEvidence } from "./issuer-date-evidence.mjs";
+import { loadIssuerDateEvidence, resolveIssuerDateEvidence, requiresVisibleByProof } from "./issuer-date-evidence.mjs";
 
 const WORKER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(WORKER_DIR, "..");
@@ -1398,7 +1398,8 @@ function assertDisclosureLinksAreDirectDisclosures(alertId, fieldMap, report = {
     if (!isDirectDisclosureLinkUrl(url) && !issuerDateEvidence?.allowsDetail?.(report, label, url)) {
       throw new Error(`report ${alertId} disclosure link must be a direct disclosure URL: ${label}`);
     }
-    if (!isTimestampedDisclosureLabel(label, url, report.symbolCode) && !issuerDateEvidence?.allows(report, label, url)) {
+    if ((requiresVisibleByProof(report, url) || !isTimestampedDisclosureLabel(label, url, report.symbolCode))
+      && !issuerDateEvidence?.allows(report, label, url)) {
       throw new Error(`report ${alertId} disclosure link label must be "YYYY-MM-DD 開示タイトル(hh:mm)" or "(hh:mm JST)"; date-only labels require a verified individual disclosure: ${label}`);
     }
   }

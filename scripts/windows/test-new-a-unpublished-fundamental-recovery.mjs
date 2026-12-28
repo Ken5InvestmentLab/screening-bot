@@ -108,3 +108,37 @@ test('task entry automatically selects the retained recovery host without daily 
  const older={...f.daily,date:'2026-11-18'};
  assert.equal(route.newATaskPlan('cloud-3',f.date,older,recoveryPlan).action,'recover-unpublished-fundamentals');
 });
+
+test('the unpublished host forwards a reviewed issuer packet only with a pinned retained draft', async t => {
+  const f = fixture(t), packet = path.join(f.repo, 'packet.json'), seed = path.join(f.repo, 'seed.json');
+  write(packet, {issuer:'synthetic'}); write(seed, {claims:1});
+  const evidence = {path:packet, sha256:hash(fs.readFileSync(packet))};
+  const result = await recoverUnpublishedDay({...f.options, issuerDateEvidence:evidence,
+    researchInput:seed, researchInputSha256:hash(fs.readFileSync(seed)),
+    recover:async (options, arbitration) => {
+      assert.deepEqual(options.issuerDateEvidence, evidence);
+      assert(Object.isFrozen(options.issuerDateEvidence));
+      assert.equal(options.verifyRetainedOnly, true);
+      assert.equal(options.researchInput, seed);
+      return f.options.recover(options, arbitration);
+    }});
+  assert.equal(result.ok,true);
+  assert.deepEqual(f.calls, ['research','delivery']);
+});
+
+test('incomplete, stale or claim-owned issuer files cannot start a retained lease', async t => {
+  const f=fixture(t), packet=path.join(f.repo,'packet.json'), seed=path.join(f.repo,'seed.json');
+  write(packet, {issuer:'synthetic'}); write(seed, {claims:1});
+  const evidence={path:packet,sha256:hash(fs.readFileSync(packet))};
+  const opts={...f.options,researchInput:seed,researchInputSha256:hash(fs.readFileSync(seed))};
+  for (const invalid of [{path:packet}, {sha256:evidence.sha256}, {path:'relative',sha256:evidence.sha256},
+    {path:packet,sha256:'0'.repeat(64)}, {path:f.claimPath,sha256:hash(f.original)}]) {
+    await assert.rejects(recoverUnpublishedDay({...opts,issuerDateEvidence:invalid}), /Issuer evidence/);
+  }
+  await assert.rejects(recoverUnpublishedDay({...f.options,issuerDateEvidence:evidence}), /retained research seed/);
+  await assert.rejects(recoverUnpublishedDay({...opts,researchInputSha256:'0'.repeat(64),issuerDateEvidence:evidence}),
+    /retained research seed/);
+  assert(!fs.existsSync(path.join(f.runtime,'task-entry.lock')));
+  assert.deepEqual(f.calls,[]);
+  assert(fs.readFileSync(f.claimPath).equals(f.original));
+});

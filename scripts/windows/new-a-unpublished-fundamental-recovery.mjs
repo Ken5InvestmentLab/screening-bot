@@ -15,7 +15,7 @@ const check = (ok, why) => { if (!ok) throw Error(why); };
 
 export async function recoverUnpublishedDay({repo, entryInvocation=null, runStep,
   recover= recoverUnderArbitration, loadEnvironment=loadFundamentalEnvironment,
-  researchInput=null, researchInputSha256=null}) {
+  researchInput=null, researchInputSha256=null, issuerDateEvidence=null}) {
   repo = fs.realpathSync(repo);
   const config = read(path.join(repo, '.cache/weak_early_beta/daily-runner.config.json'));
   const runtime = fs.realpathSync(config.runtimeDir), root = path.join(repo, '.cache/weak_early_beta/new-a-private');
@@ -57,7 +57,26 @@ export async function recoverUnpublishedDay({repo, entryInvocation=null, runStep
     let admission;
     const positive = path.join(root, 'fundamentals/verified', daily.date + '.json');
     if (!fs.existsSync(positive)) {
+      // Retained-only continuation accepts an optional external evidence file.
+      // Check both pins before admission. The normal host rechecks the file and
+      // its individual originals throughout validation and registration.
+      if (issuerDateEvidence !== null) {
+        const {path:file,sha256} = issuerDateEvidence;
+        check(typeof researchInput === 'string' && path.isAbsolute(researchInput)
+          && /^[a-f0-9]{64}$/.test(researchInputSha256 || '')
+          && hash(fs.readFileSync(researchInput)) === researchInputSha256,
+          'Issuer evidence requires the exact retained research seed');
+        check(typeof file === 'string' && path.isAbsolute(file) && /^[a-f0-9]{64}$/.test(sha256 || ''),
+          'Issuer evidence requires both absolute path and fixed SHA256');
+        const resolved = path.resolve(file), stat = fs.lstatSync(resolved);
+        check(fs.realpathSync(resolved) === resolved && stat.isFile() && !stat.isSymbolicLink()
+          && stat.size > 0 && stat.size <= 1024 * 1024
+          && !resolved.startsWith(path.dirname(claimPath) + path.sep)
+          && hash(fs.readFileSync(resolved)) === sha256, 'Issuer evidence changed or is not an external regular file');
+        issuerDateEvidence = Object.freeze({path:resolved,sha256});
+      }
       const researched = await recover({repo, claimPath, origin, originSha256, runStep:step, loadEnvironment,
+        ...(issuerDateEvidence === null ? {} : {issuerDateEvidence}),
         ...(researchInput === null && researchInputSha256 === null ? {} : {
           researchInput, researchInputSha256, verifyRetainedOnly:true,
         })}, arbitration);
@@ -105,8 +124,12 @@ export async function recoverUnpublishedDay({repo, entryInvocation=null, runStep
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const {values} = parseArgs({options:{'entry-invocation':{type:'string'},
+    'issuer-date-evidence':{type:'string'}, 'issuer-date-evidence-sha256':{type:'string'},
     'research-input':{type:'string'}, 'research-input-sha256':{type:'string'}}});
-  recoverUnpublishedDay({repo:path.resolve(import.meta.dirname,'../..'),entryInvocation:values['entry-invocation'] ?? null,
+  const issuerDateEvidence = values['issuer-date-evidence'] === undefined
+    && values['issuer-date-evidence-sha256'] === undefined ? null
+    : {path:values['issuer-date-evidence'],sha256:values['issuer-date-evidence-sha256']};
+  recoverUnpublishedDay({repo:path.resolve(import.meta.dirname,'../..'),entryInvocation:values['entry-invocation'] ?? null, issuerDateEvidence,
     researchInput:values['research-input'] ?? null, researchInputSha256:values['research-input-sha256'] ?? null})
     .then(value => console.log(JSON.stringify(value)))
     .catch(error => {console.error(error.message);process.exitCode=1;});

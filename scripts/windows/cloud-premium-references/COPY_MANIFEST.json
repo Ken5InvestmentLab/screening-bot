@@ -1,8 +1,8 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "38ec0b3a92a4808c11bb20fd828d27e68cba42ed",
-  "source_branch": "codex/issuer-html-repair-20261228",
+  "source_commit": "2e0d507e8ab9cc384a3f1822c4973ca9e7a00eb1",
+  "source_branch": "codex/issuer-presence-repair-20261228",
   "reviewed_premium": {
     "branch": "experiment/fundamental-scoring-test",
     "commit": "dc25894392f5be658fd52b20dda1b11873d66c7c",
@@ -27,7 +27,7 @@
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
-      "sha256": "f5c0a60bc1e6d0f7ed795eb3ed10c14ba863982f3dd392b54eb19ddcfebfe6b0"
+      "sha256": "1dab44b23eadd07631db217c25cc66f70884c673caad83d95c9bc1569d921d7b"
     },
     "AUTOMATION_PROMPT.md": {
       "source_path": "premium_worker/AUTOMATION_PROMPT.md",
@@ -47,11 +47,11 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "ccfb40630ee3cbcfe4405b7ffb1c519cfa139c5ca8093cd2f8449b5893b3c47f"
+      "sha256": "557f12347be5ccb96571bbf3723d680eeefe81c537ebd93a0495615c975057a1"
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-      "sha256": "7a0c042e7f5723f236cfded6de57c5174e1050fb260f2faa8bd547ec656a4e32"
+      "sha256": "ad4a7c04ced945e0375b6e05f761264b97dfee9d2f08afacd452eef28226b479"
     },
     "issuer-html-evidence.mjs": {
       "source_path": "premium_worker/issuer-html-evidence.mjs",
@@ -75,9 +75,9 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "38ec0b3a92a4808c11bb20fd828d27e68cba42ed",
-    "source_branch": "codex/issuer-html-repair-20261228",
-    "sha256": "7a0c042e7f5723f236cfded6de57c5174e1050fb260f2faa8bd547ec656a4e32"
+    "source_commit": "2e0d507e8ab9cc384a3f1822c4973ca9e7a00eb1",
+    "source_branch": "codex/issuer-presence-repair-20261228",
+    "sha256": "ad4a7c04ced945e0375b6e05f761264b97dfee9d2f08afacd452eef28226b479"
   },
   "current_premium_observation": {
     "schema": "PREMIUM_SOURCE_READONLY_OBSERVATION_V1",

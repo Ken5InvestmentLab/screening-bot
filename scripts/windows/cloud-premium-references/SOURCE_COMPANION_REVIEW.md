@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `38ec0b3a92a4808c11bb20fd828d27e68cba42ed`. Worker SHA-256:
-`f5c0a60bc1e6d0f7ed795eb3ed10c14ba863982f3dd392b54eb19ddcfebfe6b0`. The prompt, quality examples and
+Premium worker from `2e0d507e8ab9cc384a3f1822c4973ca9e7a00eb1`. Worker SHA-256:
+`1dab44b23eadd07631db217c25cc66f70884c673caad83d95c9bc1569d921d7b`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -236,5 +236,23 @@ body/date changes fail even if a caller changes its reported hash.
 
 The dl row adapter keeps a unique dated row, unique dt field and exact reviewed
 dd anchor. It does not infer dates from filenames, PDF metadata, target periods
-or HTTP headers. An unresolved original with no dated publication record stays
-HELD. Essential evidence and known clocks are never deleted to pass validation.
+or HTTP headers. An original without either an official publication record or a separately
+reviewed public availability bound stays HELD. Essential evidence and known clocks are never deleted to pass validation.
+
+## Reviewed prior availability of the 8029 November 2026 sales PDF
+
+The official monthly row identifies the original, but gives no publication
+date. The printed document date is December 10. A separate cache-only
+acquisition of that same public URL provides all 1,580 non-whitespace characters
+of page one, including every table, as captured on December 25 UTC. The
+provider only resolves the UTC day. We use the end of that interval, strictly
+before December 26 at 09:00 JST, as a bound. Neither that observation nor the
+provider's estimated date is used as publishedAt. The historical PDF file
+hash is unknown. The current raw PDF hash and its full extraction are checked
+separately. The external host packet stays outside the report and repository.
+
+Only this reviewed URL, issuing company, library and document may use the
+new proof. A changed library, incomplete text, different raw PDF, missing
+host packet, asserted publication date, wrong issuer or an acquisition
+overlapping the cutoff JST day is rejected. The existing dated-row process
+and actual publication clocks remain in force for other disclosures.

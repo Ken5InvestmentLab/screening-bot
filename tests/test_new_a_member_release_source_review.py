@@ -3009,6 +3009,17 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
 
+    def test_prior_visibility_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._VISIBLE_BY_BASELINE, '479e324ccef0ead1322dd8fc9d1b95c59c9b4ff2')
+        self.assertEqual(review.VISIBLE_BY_REVIEW_SCHEMA, 'NEW_A_MEMBER_VISIBLE_BY_SUCCESSOR_SOURCE_REVIEW_V1')
+        self.assertEqual(review._VISIBLE_BY_ADDITIONS, {
+            'scripts/windows/test-issuer-visible-by.mjs', 'tests/test_new_a_visible_by.py',
+        })
+        self._check_disclosure_source('_VISIBLE_BY', review.VISIBLE_BY_REVIEW_SCHEMA,
+                                      review._VISIBLE_BY_PRODUCT_PATHS,
+                                      'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs',
+                                      additions=review._VISIBLE_BY_ADDITIONS)
+
     def test_individual_html_publication_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._INDIVIDUAL_HTML_PUBLICATION_BASELINE,
                          '85c4a8bcc71a688f019b8e6e7c962d718b07ce1e')

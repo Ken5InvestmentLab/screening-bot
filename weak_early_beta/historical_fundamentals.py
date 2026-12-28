@@ -140,6 +140,55 @@ def validate_forward_reports(claim: dict, reports: list[dict], *, html_only: boo
     return [validate_forward_report(report, lookup[report_id], html_only=html_only) for report, report_id in zip(reports, report_ids)]
 
 
+_VISIBLE_BY_ORIGINAL = "https://www.look-holdings.jp/irinfo/monthly/pdf/261210.pdf"
+
+
+def _check_reviewed_visibility(item: dict, report: dict, cutoff: pd.Timestamp, links: str) -> None:
+    """Check the forward-only projection. Host revalidation of the actual packet is separately mandatory."""
+    expected = {
+        "title": "月次売上概況（11月度）",
+        "url": _VISIBLE_BY_ORIGINAL,
+        "contentReviewed": True,
+        "contentSha256": "e5e88daa31917f720d675c34b269dc742d49ce8d76585b30cc8bce1a9dffe5ae",
+        "reviewedPageCount": 1,
+        "totalPageCount": 1,
+        "publicationSourceUrl": "https://www.look-holdings.jp/irinfo/monthly/",
+        "issuerIdentityProfile": {
+            "url": "https://www.look-holdings.jp/company/profile.html",
+            "formalName": "株式会社ルックホールディングス",
+        },
+        "documentDate": "2026-12-10",
+        "publicationDateKnown": False,
+        "publicationTimeKnown": False,
+        "verifiedVisibleBy": {
+            "format": "issuer-reviewed-public-by-v1",
+            "acquiredUtcDay": "2026-12-25",
+            "exclusiveUpperBoundUtc": "2026-12-26T00:00:00.000Z",
+            "latestDayJst": "2026-12-26",
+            "materialSha256": "bfccd72fc100b672c1c591d180ecc42842983721d6bfe1d3e378b134498c0618",
+            "historicalPdfSha256": None,
+            "captureSha256": "4e2cb8c1be88933609a8aa268434239e5ba976b1d32cd6ff02130532aa94d4bd",
+        },
+    }
+    label = "2026-12-10付 月次売上概況（11月度）〔12月26日までに公開確認・掲載日不明〕(時刻記載なし)"
+    # Compare the serialized types too: Python otherwise equates True with 1.
+    if (json.dumps(item, sort_keys=True) != json.dumps(expected, sort_keys=True)
+            or report.get("symbolCode") != "8029" or report.get("symbolName") != "ルックホールディングス"
+            or links.count(_VISIBLE_BY_ORIGINAL) != 1
+            or f"[{label}]({_VISIBLE_BY_ORIGINAL})" not in links.splitlines()
+            or sum(isinstance(d, dict) and d.get("url") == _VISIBLE_BY_ORIGINAL
+                   for d in report["disclosures"]) != 1):
+        raise ValueError("unreviewed public availability, issuer, original, precision or label")
+    bound = item["verifiedVisibleBy"]
+    upper = pd.Timestamp(bound["acquiredUtcDay"], tz="UTC") + pd.Timedelta(days=1)
+    last_day = (upper - pd.Timedelta(nanoseconds=1)).tz_convert("Asia/Tokyo").date()
+    cutoff_day = cutoff.tz_convert("Asia/Tokyo").date()
+    if (upper != pd.Timestamp(bound["exclusiveUpperBoundUtc"]) or upper > cutoff
+            or last_day.isoformat() != bound["latestDayJst"] or last_day >= cutoff_day
+            or cutoff_day.isoformat() > "2027-01-24"):
+        raise ValueError("the full UTC observation window must predate the JST cutoff day within review validity")
+
+
 def _validate_report(report: dict, expected_cutoff: str, *, forward: bool, html_only: bool = False) -> str:
     """Share field/evidence checks without widening the historical entry point."""
     signal_date = _iso_date(report["signalDate"])
@@ -190,6 +239,11 @@ def _validate_report(report: dict, expected_cutoff: str, *, forward: bool, html_
     for disclosure in disclosures:
         if not isinstance(disclosure, dict):
             raise ValueError("disclosures must contain objects")
+        if "verifiedVisibleBy" in disclosure or disclosure.get("url") == _VISIBLE_BY_ORIGINAL:
+            if not forward or not html_only:
+                raise ValueError("the reviewed public availability bound is restricted to the forward HTML workflow")
+            _check_reviewed_visibility(disclosure, report, cutoff, disclosure_links)
+            continue
         required = ("title", "publishedAt", "url")
         if any(not str(disclosure.get(key, "")).strip() for key in required):
             raise ValueError(f"disclosure requires title, publishedAt, and url: {disclosure}")

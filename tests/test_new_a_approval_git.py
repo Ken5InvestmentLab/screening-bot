@@ -4,6 +4,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from weak_early_beta.new_a import approval_git as reader
 
 from weak_early_beta.new_a.approval_git import approval_blobs, approval_git
 
@@ -50,3 +53,89 @@ class ApprovalGitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "replacement refs changed"):
             with approval_blobs(self.repo):
                 self.git("replace", self.original, "HEAD")
+
+    def test_prefetched_commands_keep_the_exact_git_output_and_consume_it_once(self):
+        after = self.git('rev-parse', 'HEAD').strip().decode()
+        commands = [('merge-base', self.original, after), reader.path_delta(self.original, after),
+                    reader.review_delta(self.original, after)]
+        expected = [self.git(*args) for args in commands]
+        with approval_blobs(self.repo):
+            reader.prefetch_review(self.repo, self.original, after)
+            reader.prefetch_review(self.repo, self.original, after)
+            self.assertEqual(set(reader._ACTIVE.get()[3]), set(commands))
+            for cmd, original in zip(reversed(commands), reversed(expected)):
+                self.assertEqual(approval_git(self.repo, *cmd), original)
+            self.assertFalse(reader._ACTIVE.get()[3])
+            self.assertEqual(approval_git(self.repo, 'rev-parse', 'HEAD').strip().decode(), after)
+        self.assertIsNone(reader._ACTIVE.get())
+
+    def test_prefetch_is_local_scoped_and_never_treats_refs_as_fixed_commits(self):
+        after = self.git('rev-parse', 'HEAD').strip().decode()
+        with approval_blobs(self.repo):
+            reader.prefetch_review(self.repo.parent, self.original, after)
+            for name in ('HEAD', after[:9], '--help', '', None):
+                reader.prefetch_review(self.repo, self.original, name)
+                reader.prefetch_review(self.repo, name, after)
+            self.assertFalse(reader._ACTIVE.get()[3])
+        self.git('replace', self.original, 'HEAD')
+        with approval_blobs(self.repo):
+            reader.prefetch_review(self.repo, self.original, after)
+            self.assertIsNone(reader._ACTIVE.get())
+
+    def test_failed_prefetch_retries_the_ordinary_read_and_a_real_failure_still_fails(self):
+        after = self.git('rev-parse', 'HEAD').strip().decode()
+        expected = self.git('merge-base', self.original, after)
+        actual = subprocess.check_output
+        def read(command, **kw):
+            if kw.get('env', {}).get('GIT_NO_LAZY_FETCH') == '1':
+                raise subprocess.CalledProcessError(128, command)
+            return actual(command, **kw)
+        with patch.object(reader.subprocess, 'check_output', side_effect=read), approval_blobs(self.repo):
+            reader.prefetch_review(self.repo, self.original, after)
+            self.assertEqual(approval_git(self.repo, 'merge-base', self.original, after), expected)
+            reader.prefetch_review(self.repo, self.original, '0' * 40)
+            with self.assertRaises(subprocess.CalledProcessError):
+                approval_git(self.repo, 'merge-base', self.original, '0' * 40)
+
+    def test_replacements_racing_with_prefetch_invalidate_the_whole_verification(self):
+        after = self.git('rev-parse', 'HEAD').strip().decode()
+        with self.assertRaisesRegex(ValueError, 'replacement refs changed'):
+            with approval_blobs(self.repo):
+                reader.prefetch_review(self.repo, self.original, after)
+                self.git('replace', self.original, 'HEAD')
+        self.assertIsNone(reader._ACTIVE.get())
+
+    def test_cli_rechecks_each_activation_and_rejects_a_later_denial(self):
+        from weak_early_beta.new_a import run
+        import json
+        path = self.repo / 'activation.json'
+        value = {'owner_acceptance': {'continuing_acceptance': {'sha256': 'a' * 64}}}
+        path.write_text(json.dumps(value), encoding='utf8')
+        observed = []
+        def validate(data, repo):
+            self.assertIsNotNone(reader._ACTIVE.get())
+            observed.append(data)
+            if data.get('revoked'):
+                raise ValueError('revoked')
+            return data
+        with patch('weak_early_beta.new_a.acceptance.validate_activation', side_effect=validate):
+            self.assertEqual(run.require_activation(self.repo, self.repo), value)
+            path.write_text(json.dumps(dict(value, revoked=True)), encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'revoked'):
+                run.require_activation(self.repo, self.repo)
+        self.assertEqual(len(observed), 2)
+        self.assertIsNone(reader._ACTIVE.get())
+
+    def test_authority_revalidates_release_once_and_checks_current_head(self):
+        from weak_early_beta.new_a import fundamental_backlog as fb
+        release = {'source_commit': self.git('rev-parse','HEAD').strip().decode()}
+        with patch('weak_early_beta.new_a.continuing_transition.ordinary_runtime_release',
+                   side_effect=[release, None, release]) as resolve:
+            self.assertEqual(fb._authority(self.repo), release['source_commit'])
+            self.assertEqual(resolve.call_count, 1)
+            with self.assertRaisesRegex(ValueError, 'selected approved source'):
+                fb._authority(self.repo)
+            (self.repo/'untracked.txt').write_text('changed',encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'clean checkout changed'):
+                fb._authority(self.repo)
+        self.assertEqual(resolve.call_count, 3)

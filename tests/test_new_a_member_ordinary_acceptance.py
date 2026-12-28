@@ -1628,6 +1628,11 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self._assert_same_build_handover(member.EIR_INSTALLATION_REVIEW_SCHEMA,
                                         member.XML_PUBLICATION_REVIEW_SCHEMA)
 
+    def test_retained_runtime_same_build_handover(self):
+        self.assertEqual(member.RETAINED_RUNTIME_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_RETAINED_RUNTIME_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._assert_same_build_handover(member.VISIBLE_BY_REVIEW_SCHEMA, member.RETAINED_RUNTIME_REVIEW_SCHEMA)
+
     def test_prior_visibility_same_build_handover(self):
         self.assertEqual(member.VISIBLE_BY_REVIEW_SCHEMA, 'NEW_A_MEMBER_VISIBLE_BY_SUCCESSOR_SOURCE_REVIEW_V1')
         self._assert_same_build_handover(member.INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA,

@@ -149,7 +149,7 @@ function loadFundamentalEnvironment(config, source = process.env) {
   return env;
 }
 
-async function command(exe, args, { cwd, env, log, input = '', timeoutMs = 12_000_000 }) {
+async function command(exe, args, { cwd, env, log, input = '', timeoutMs = 12_000_000, waitForOwnedExit = false }) {
   fs.mkdirSync(path.dirname(log), { recursive: true });
   const stdout = fs.openSync(`${log}.stdout`, 'w');
   const stderr = fs.openSync(`${log}.stderr`, 'w');
@@ -159,6 +159,13 @@ async function command(exe, args, { cwd, env, log, input = '', timeoutMs = 12_00
         cwd, env, windowsHide: true, stdio: ['pipe', stdout, stderr],
       });
       const timer = setTimeout(() => {
+        // An admitted child can already hold a lease, have written an immutable
+        // receipt or have sent a batch. Its own request deadlines still apply.
+        if (waitForOwnedExit) {
+          process.emitWarning('Retained Cloud operation still running. Waiting for its original exit.',
+            {code:'CLOUD_RETAINED_CHILD_RUNNING'});
+          return;
+        }
         if (process.platform === 'win32') {
           spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
             windowsHide: true, stdio: 'ignore',

@@ -3009,6 +3009,16 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
 
+    def test_retained_runtime_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._RETAINED_RUNTIME_BASELINE, '6f62338b3023997d681c76d09101dc8d78c61dc1')
+        self.assertEqual(review.RETAINED_RUNTIME_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_RETAINED_RUNTIME_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._RETAINED_RUNTIME_PRODUCT_SHA256,
+                         'bf885467f5d9efa812ad1ed3dd7ccbe9541d96b0653477161f90d88e25b04dc0')
+        self._check_disclosure_source("_RETAINED_RUNTIME", review.RETAINED_RUNTIME_REVIEW_SCHEMA,
+                                      review._RETAINED_RUNTIME_PRODUCT_PATHS,
+                                      "weak_early_beta/new_a/notification_fundamentals.py")
+
     def test_prior_visibility_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._VISIBLE_BY_BASELINE, '479e324ccef0ead1322dd8fc9d1b95c59c9b4ff2')
         self.assertEqual(review.VISIBLE_BY_REVIEW_SCHEMA, 'NEW_A_MEMBER_VISIBLE_BY_SUCCESSOR_SOURCE_REVIEW_V1')

@@ -83,7 +83,7 @@ export async function recoverUnderArbitration({repo, claimPath, origin=null, ori
     args.push('--origin', origin, '--origin-sha256', originSha256);
   }
   const prepared = JSON.parse((await step(config.pythonPath, args,
-    {cwd:repo, env, capture:true, timeoutMs:300000, log:admissionLog})).stdout);
+    {cwd:repo, env, capture:true, waitForOwnedExit:true, timeoutMs:300000, log:admissionLog})).stdout);
   const lock = path.join(runtime, 'fundamental-recovery.lock');
   check(prepared.schema === SCHEMA && /^[a-f0-9]{64}$/.test(prepared.leaseSha256 || '')
     && hash(fs.readFileSync(lock)) === prepared.leaseSha256, 'Admission did not create the exact retained lease');
@@ -157,7 +157,7 @@ export async function recoverUnderArbitration({repo, claimPath, origin=null, ori
     finishAttempted = true;
     const finished = JSON.parse((await guardedStep(config.pythonPath, [...baseArgs, 'finish', '--runtime', runtime,
       '--lease-sha256', leaseHash, '--reports-sha256', reportHash],
-    {cwd:repo, env, capture:true, timeoutMs:300000, log:path.join(work, 'finish')})).stdout);
+    {cwd:repo, env, capture:true, waitForOwnedExit:true, timeoutMs:300000, log:path.join(work, 'finish')})).stdout);
     check(finished.schema === SCHEMA && finished.ok === true && finished.status === 'VERIFIED_NOT_PUBLISHED'
       && finished.imported === prepared.claimedCount && finished.posted === 0
       && finished.productionPublished === false && finished.detectionExecuted === false,
@@ -174,7 +174,7 @@ export async function recoverUnderArbitration({repo, claimPath, origin=null, ori
     check(!finishAttempted || finishConfirmed,
       'The local finish outcome is unknown; preserve both leases and reconcile the same validated bytes without reanalysis');
     await step(config.pythonPath, [...baseArgs, 'close', '--runtime', runtime, '--lease-sha256', leaseHash],
-      {cwd:repo, env, capture:true, timeoutMs:60000, log:path.join(work, 'close')});
+      {cwd:repo, env, capture:true, waitForOwnedExit:true, timeoutMs:60000, log:path.join(work, 'close')});
   }
 }
 

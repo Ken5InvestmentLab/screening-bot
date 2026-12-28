@@ -1,7 +1,6 @@
 """Read-only, current-generation research gate for new Discord notifications."""
 
 from copy import deepcopy
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -16,6 +15,7 @@ from .publisher import WranglerD1, hash_text, logical_manifest
 
 SCHEMA = "NEW_A_NOTIFICATION_FUNDAMENTALS_V1"
 WAITING = "WAITING_FOR_FUNDAMENTALS"
+_REPORT_BATCH = 16  # 1往復あたり最大16本文と16履歴ページ
 
 
 def require(ok):
@@ -55,13 +55,16 @@ def _member_reports(db, marker, source, published):
     require(marker is not None and json.loads(marker["identity"]) == source)
     rows = db.query("SELECT digest,json FROM private_projection_manifest WHERE identity=?", (marker["identity"],))
     require(len(rows) == 1 and rows[0]["digest"] == marker["digest"]
-            and hash_text(rows[0]["json"]) == marker["digest"])
+            and isinstance(rows[0]["json"], str) and hash_text(rows[0]["json"]) == marker["digest"])
     manifest = json.loads(rows[0]["json"])
-    require(manifest.get("schema") == "NEW_A_SHARED_READONLY_VIEW_V3"
+    require(isinstance(manifest, dict) and manifest.get("schema") == "NEW_A_SHARED_READONLY_VIEW_V3"
             and manifest.get("source") == source
             and manifest.get("audience") == "AUTHENTICATED_TIERED_DISCORD_VIEW")
     premium_pages = manifest["history_layout"]["premium_pages"]
     require(type(premium_pages) is int and 1 <= premium_pages <= 200)
+    # 当日分だけを照合。本文と履歴を別々に読み、同じ履歴ページの重複取得を避ける。
+    day = source["as_of"]
+    reports = {}
     for row in published.values():
         report = row["fundamental"]
         name = row.get("companyName")
@@ -70,28 +73,47 @@ def _member_reports(db, marker, source, published):
         member = {"date": row["signalDate"], "symbol": row["symbol"], "company_name": name,
                   "analysis_cutoff": report["analysisCutoff"], "fields": report["fields"]}
         raw = json.dumps(member, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-        sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-        saved = db.query("SELECT sha256,json FROM private_projection_fundamental WHERE identity=? AND sha256=?",
-                         (marker["identity"], sha))
-        require(len(saved) == 1 and saved[0]["sha256"] == sha and saved[0]["json"] == raw)
-        _fundamental_shape(json.loads(raw), (row["signalDate"], row["symbol"]))
-        # A staged orphan report is not proof that the active member view links it.
-        linked = db.query(
-            "SELECT idx,json FROM private_projection_part p WHERE identity=? AND kind='history' AND idx<? "
-            "AND EXISTS (SELECT 1 FROM json_each(p.json,'$.rows') r "
-            "WHERE json_extract(r.value,'$.date')=? AND json_extract(r.value,'$.symbol')=?)",
-            (marker["identity"], premium_pages, row["signalDate"], row["symbol"]),
-        )
-        require(len(linked) == 1)
-        descriptor = [d for d in manifest["parts"] if d["kind"] == "history" and d["index"] == linked[0]["idx"]]
-        require(len(descriptor) == 1)
-        descriptor = descriptor[0]
-        text = linked[0]["json"]
-        part = json.loads(text)
-        require(hash_text(text) == descriptor["sha256"] and len(text.encode("utf-8")) == descriptor["bytes"])
-        _public_part_shape(part, "history", linked[0]["idx"], descriptor["rows"], source["as_of"], "history", True)
-        matching = [r for r in part["rows"] if (r.get("date"), r.get("symbol")) == (row["signalDate"], row["symbol"])]
-        require(len(matching) == 1 and matching[0].get("fundamental_sha256") == sha)
+        _fundamental_shape(json.loads(raw), (day, row["symbol"]))
+        require(row["symbol"] not in reports)
+        reports[row["symbol"]] = (hash_text(raw), raw)
+
+    symbols = list(reports)
+    for offset in range(0, len(symbols), _REPORT_BATCH):
+        group = symbols[offset:offset + _REPORT_BATCH]
+        marks = ",".join("?" for _ in group)
+        expected = sorted(reports[symbol] for symbol in group)
+        saved, linked = db.batch([
+            ("SELECT sha256,json FROM private_projection_fundamental WHERE identity=? "
+             f"AND sha256 IN ({marks}) ORDER BY sha256",
+             (marker["identity"], *(sha for sha, _ in expected))),
+            ("SELECT idx,json,COUNT(*) OVER () AS page_count FROM private_projection_part p "
+             "WHERE identity=? AND kind='history' AND idx<? "
+             "AND EXISTS (SELECT 1 FROM json_each(p.json,'$.rows') r "
+             f"WHERE json_extract(r.value,'$.date')=? AND json_extract(r.value,'$.symbol') IN ({marks})) "
+             "ORDER BY idx LIMIT ?", (marker["identity"], premium_pages, day, *group, len(group))),
+        ])
+        require(saved == [{"sha256": sha, "json": raw} for sha, raw in expected])
+        # 取得上限を超えた重複ページも件数で検出し、各ページは対象外の行まで照合する。
+        require(1 <= len(linked) <= len(group))
+        seen = []
+        previous = -1
+        for page in linked:
+            idx = page["idx"]
+            require(type(idx) is int and previous < idx < premium_pages
+                    and type(page["page_count"]) is int and page["page_count"] == len(linked))
+            previous = idx
+            descriptors = [d for d in manifest["parts"] if d["kind"] == "history" and d["index"] == idx]
+            require(len(descriptors) == 1)
+            descriptor = descriptors[0]
+            text = page["json"]
+            require(isinstance(text, str) and hash_text(text) == descriptor["sha256"]
+                    and len(text.encode("utf-8")) == descriptor["bytes"])
+            part = json.loads(text)
+            _public_part_shape(part, "history", idx, descriptor["rows"], day, "history", True)
+            matching = [r for r in part["rows"] if r["date"] == day and r["symbol"] in group]
+            require(matching and all(r.get("fundamental_sha256") == reports[r["symbol"]][0] for r in matching))
+            seen.extend(r["symbol"] for r in matching)
+        require(sorted(seen) == sorted(group))
 
 
 def _verified(root, *, date, run, snapshot, publication, progress, owner_db=None, member_db=None):

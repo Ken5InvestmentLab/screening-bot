@@ -44,7 +44,7 @@ export async function recoverLateNotifications({repo,entryInvocation=null,runSte
   const invoke=async(name,flags)=>{
    owned();
    const value=JSON.parse((await step(config.pythonPath,['-B','-m','weak_early_beta.new_a.cli','notify','--date',prior.date,'--late',...flags],
-    {cwd:repo,env,capture:true,timeoutMs:15*60_000,log:path.join(directory,name)})).stdout);
+    {cwd:repo,env,capture:true,waitForOwnedExit:true,timeoutMs:15*60_000,log:path.join(directory,name)})).stdout);
    check(value.date===prior.date&&value.snapshot_sha256===run.snapshot_sha256&&value.status!=='WAITING_FOR_FUNDAMENTALS','Late notification is not fully verified');
    return value;
   };

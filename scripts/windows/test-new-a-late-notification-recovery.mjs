@@ -17,7 +17,7 @@ function fixture(t){
  const prior={identity:'NEW_A_UNPUBLISHED_FUNDAMENTAL_DELIVERY_V1',date,ok:false,status:'PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD',analysisComplete:true,productionPublished:true,notificationsSent:0,origin_file:path.join(runtime,'original/result.json'),origin_sha256:'c'.repeat(64),new_a:{entry:'new-a-verified-daily-v1',strategy:'A_BASE',owner_publication_verified:true,snapshot_sha256:'b'.repeat(64)}};
  write(path.join(repo,'.cache/weak_early_beta/daily-runner.config.json'),config);write(path.join(runtime,'daily-latest.json'),prior);write(path.join(root,'latest-run.json'),{latest_session:date,snapshot_sha256:'b'.repeat(64)});
  const calls=[];let sent=false;
- const runStep=async(exe,args)=>{assert.equal(exe,config.pythonPath);assert(args.includes('weak_early_beta.new_a.cli'));assert(args.includes('--late'));assert(args.includes('notify'));
+ const runStep=async(exe,args,opts)=>{assert.equal(opts.waitForOwnedExit,true);assert.equal(exe,config.pythonPath);assert(args.includes('weak_early_beta.new_a.cli'));assert(args.includes('--late'));assert(args.includes('notify'));
   const action=args.includes('--reconcile-only')?'GET':args.includes('--dry-run')?'preview':'POST';calls.push(action);if(action==='POST'){assert(!sent);sent=true;}
   return{stdout:JSON.stringify({date,snapshot_sha256:'b'.repeat(64),external_sends:action==='POST'?1:0,pending_discord_messages:sent?0:1})};};
  return{repo,runtime,config,prior,date,calls,runStep};

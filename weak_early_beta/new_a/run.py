@@ -40,7 +40,12 @@ def execute_packet(root,packet,*,files=None,manifest=None,company_names=None,set
  atomic_write(root/'latest-run.json',receipt);return receipt
 def require_activation(root,repo):
  from .acceptance import validate_activation
- return validate_activation(read(Path(root)/'activation.json'),repo)
+ from .approval_git import approval_blobs
+ value=read(Path(root)/'activation.json')
+ if value.get('owner_acceptance',{}).get('continuing_acceptance') is not None:
+  with approval_blobs(repo):
+   return validate_activation(value,repo)
+ return validate_activation(value,repo)
 def command_daily(args,*,source_provider=None,root=None):
  repo=Path(__file__).resolve().parents[2];root=Path(root) if root else private_root(repo);isolated=bool(getattr(args,'new_a_isolated',False));manifest,files=verify_bootstrap(root);verify_code_contract(manifest)
  if not isolated:require_activation(root,repo)

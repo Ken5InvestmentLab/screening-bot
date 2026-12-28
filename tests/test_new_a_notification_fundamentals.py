@@ -204,6 +204,89 @@ class NotificationFundamentals(unittest.TestCase):
         self.member.query("DELETE FROM private_projection_part WHERE identity=?", (self.identity,))
         self.held()
 
+    def group_fixture(self, count, page_size=7, amend=None):
+        published, links, bodies = {}, [], []
+        template = json.loads(self.report_json)
+        for i in range(count):
+            symbol = f"{1000 + i:04}"
+            identity = f"{symbol}|{self.day}|test-episode"
+            report = dict(self.published["fundamental"], symbol=symbol, identity=f"{self.day}|{symbol}")
+            published[identity] = dict(self.published, symbol=symbol, identity=identity, fundamental=report)
+            raw = js(dict(template, symbol=symbol))
+            sha = hash_text(raw)
+            bodies.append((self.identity, sha, raw))
+            links.append({"date": self.day, "symbol": symbol, "state": "WATCHING", "fundamental_sha256": sha})
+        if amend:
+            amend(links)
+        manifest = json.loads(self.member_manifest)
+        manifest["parts"] = []
+        self.member.db.execute("BEGIN")
+        self.member.db.executemany("INSERT OR REPLACE INTO private_projection_fundamental VALUES(?,?,?)", bodies)
+        for idx, start in enumerate(range(0, len(links), page_size)):
+            rows = links[start:start + page_size]
+            text = js({"kind": "history", "index": idx, "rows": rows})
+            manifest["parts"].append({"kind": "history", "index": idx, "rows": len(rows),
+                                      "bytes": len(text.encode()), "sha256": hash_text(text)})
+            self.member.query("INSERT OR REPLACE INTO private_projection_part VALUES(?,'history',?,?)",
+                              (self.identity, idx, text))
+        manifest["history_layout"]["premium_pages"] = len(manifest["parts"])
+        digest = hash_text(js(manifest))
+        self.member.query("UPDATE private_projection_manifest SET digest=?,json=? WHERE identity=?",
+                          (digest, js(manifest), self.identity))
+        self.member.db.commit()
+        return {"identity": self.identity, "digest": digest}, published
+
+    def test_grouped_reports_check_every_page_with_bounded_selects(self):
+        for count, batches in ((12, 1), (257, 17)):
+            marker, published = self.group_fixture(count)
+            with self.subTest(count=count), patch.object(self.member, "batch", wraps=self.member.batch) as batch:
+                gate._member_reports(self.member, marker, self.source, published)
+                self.assertEqual(batch.call_count, batches)
+                for call in batch.call_args_list:
+                    body, pages = call.args[0]
+                    self.assertLessEqual(len(body[1]), 17)
+                    self.assertLessEqual(len(pages[1]), 20)
+                self.member.query("UPDATE private_projection_fundamental SET json='{}' "
+                                  "WHERE identity=? AND json_extract(json,'$.symbol')=?",
+                                  (self.identity, str(1000 + count - 1)))
+                with self.assertRaises(ValueError):
+                    gate._member_reports(self.member, marker, self.source, published)
+
+    def test_missing_reordered_and_conflicting_results_cannot_pass(self):
+        marker, published = self.group_fixture(12, 4)
+        with patch.object(self.member, "batch", wraps=self.member.batch) as batch:
+            gate._member_reports(self.member, marker, self.source, published)
+        reports, pages = self.member.batch(batch.call_args.args[0])
+        for case, reply in {
+            "missing set": [reports],
+            "swapped sets": [pages, reports],
+            "missing body": [reports[:-1], pages],
+            "swapped bodies": [reports[::-1], pages],
+            "missing page": [reports, pages[:-1]],
+            "swapped pages": [reports, pages[::-1]],
+            "duplicate page": [reports, [pages[0], pages[0], pages[2]]],
+            "wrong page bytes": [reports, [*pages[:2], dict(pages[2], json="[]")]],
+            "missing page bytes": [reports, [*pages[:2], dict(pages[2], json=None)]],
+        }.items():
+            with self.subTest(case=case), patch.object(self.member, "batch", return_value=reply):
+                with self.assertRaises(ValueError):
+                    gate._member_reports(self.member, marker, self.source, published)
+
+    def test_rehashed_history_rejects_orphan_wrong_link_and_duplicates_within_or_across_pages(self):
+        for size, change in ((4, lambda rows: rows.pop()), (4, lambda rows: rows[1].update(fundamental_sha256="f" * 64)),
+                             (4, lambda rows: rows.append(rows[0])), (1, lambda rows: rows.append(rows[0])),
+                             (4, lambda rows: rows.append(dict(rows[0], symbol="9999", state="invalid")))):
+            marker, published = self.group_fixture(3, size, change)
+            with self.subTest(size=size, change=change), self.assertRaises(ValueError):
+                gate._member_reports(self.member, marker, self.source, published)
+
+    def test_unavailable_batch_or_changed_member_marker_holds(self):
+        with patch.object(self.member, "batch", side_effect=RuntimeError("unavailable")):
+            self.held()
+        marker = gate.read_member_marker(self.member)
+        with patch.object(gate, "read_member_marker", side_effect=[marker, dict(marker, digest="f" * 64)]):
+            self.held()
+
     def test_member_current_ready_and_manifest_digest_must_match(self):
         self.member.query("UPDATE private_projection_ready SET digest=?", ("e" * 64,))
         self.held()

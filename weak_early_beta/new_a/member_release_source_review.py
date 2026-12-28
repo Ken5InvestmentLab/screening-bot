@@ -8,7 +8,7 @@ import re
 import subprocess
 
 from . import continuing_acceptance as acceptance
-from .approval_git import approval_git
+from .approval_git import approval_git, path_delta, review_delta
 
 
 CONFIG = "weak-early-beta-gate/wrangler.jsonc"
@@ -85,6 +85,7 @@ DIVIDEND_BADGE_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_BADGE_SUCCESSOR_SOURCE_REV
 DIVIDEND_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE_REVIEW_V1"
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
+RETAINED_RUNTIME_REVIEW_SCHEMA = "NEW_A_MEMBER_RETAINED_RUNTIME_SUCCESSOR_SOURCE_REVIEW_V1"
 VISIBLE_BY_REVIEW_SCHEMA = "NEW_A_MEMBER_VISIBLE_BY_SUCCESSOR_SOURCE_REVIEW_V1"
 INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_INDIVIDUAL_HTML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EIR_INSTALLATION_REVIEW_SCHEMA = "NEW_A_MEMBER_EIR_INSTALLATION_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -97,6 +98,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    RETAINED_RUNTIME_REVIEW_SCHEMA,
     VISIBLE_BY_REVIEW_SCHEMA,
     INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA,
     MONTHLY_SIZING_REVIEW_SCHEMA,
@@ -716,7 +718,7 @@ def unique_replace(data, old, new):
 
 
 def _successor_paths(repo, baseline, candidate, *, allowed_additions=()):
-    raw = git(repo, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", baseline, candidate, "--")
+    raw = git(repo, *path_delta(baseline, candidate))
     records = raw.split(b"\0")[:-1]
     paths = set()
     for metadata, path in zip(records[::2], records[1::2], strict=True):
@@ -1403,6 +1405,24 @@ _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-is
 _INDIVIDUAL_HTML_PUBLICATION_ADDITIONS = frozenset({'scripts/windows/test-issuer-html-evidence.mjs', 'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs'})
 _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256 = 'dd95988a31e035db3c971ce7af135a97b9a6c6933ada04a80dbd385fd0414774'
 
+_RETAINED_RUNTIME_BASELINE = '6f62338b3023997d681c76d09101dc8d78c61dc1'
+_RETAINED_RUNTIME_PRODUCT_PATHS = frozenset({
+    'scripts/windows/new-a-fundamental-backlog-recovery.mjs',
+    'scripts/windows/new-a-late-notification-recovery.mjs',
+    'scripts/windows/new-a-unpublished-fundamental-recovery.mjs',
+    'scripts/windows/test-new-a-fundamental-backlog-recovery.mjs',
+    'scripts/windows/test-new-a-late-notification-recovery.mjs',
+    'scripts/windows/test-new-a-unpublished-fundamental-recovery.mjs',
+    'scripts/windows/weak-early-beta-fundamental-runner.mjs',
+    'tests/test_new_a_approval_git.py',
+    'tests/test_new_a_notification_fundamentals.py',
+    'weak_early_beta/new_a/approval_git.py',
+    'weak_early_beta/new_a/fundamental_backlog.py',
+    'weak_early_beta/new_a/notification_fundamentals.py',
+    'weak_early_beta/new_a/run.py',
+})
+_RETAINED_RUNTIME_PRODUCT_SHA256 = 'bf885467f5d9efa812ad1ed3dd7ccbe9541d96b0653477161f90d88e25b04dc0'
+
 _VISIBLE_BY_BASELINE = '479e324ccef0ead1322dd8fc9d1b95c59c9b4ff2'
 _VISIBLE_BY_PRODUCT_PATHS = frozenset({
     'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
@@ -1544,7 +1564,17 @@ _HISTORY_CAPACITY_PRODUCT_PATHS = frozenset({
 _HISTORY_CAPACITY_PRODUCT_SHA256 = 'bda908770871a6fce3931db6ec94aa441a4ca534abc4c1a297c39d69a63d520b'
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _VISIBLE_BY_BASELINE:
+    if baseline == _RETAINED_RUNTIME_BASELINE:
+        if (not _RETAINED_RUNTIME_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _RETAINED_RUNTIME_PRODUCT_SHA256 or "")):
+            raise ValueError("Retained runtime product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _RETAINED_RUNTIME_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Retained runtime successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _RETAINED_RUNTIME_PRODUCT_PATHS) != _RETAINED_RUNTIME_PRODUCT_SHA256:
+            raise ValueError("Retained runtime successor differs from the reviewed bytes")
+        schema = RETAINED_RUNTIME_REVIEW_SCHEMA
+    elif baseline == _VISIBLE_BY_BASELINE:
         if (not _VISIBLE_BY_PRODUCT_PATHS or not _VISIBLE_BY_ADDITIONS
                 or not _VISIBLE_BY_ADDITIONS <= _VISIBLE_BY_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _VISIBLE_BY_PRODUCT_SHA256 or "")):
@@ -2226,9 +2256,7 @@ def _member_successor(repo, baseline, candidate):
             _check_completed_timing_successor(repo, baseline, candidate, paths)
             schema = COMPLETED_TIMING_REVIEW_SCHEMA
     # Keep the full-index diff format of the already-issued presentation approval.
-    delta = git(repo, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv",
-                "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--diff-algorithm=myers",
-                "--no-indent-heuristic", baseline, candidate, "--")
+    delta = git(repo, *review_delta(baseline, candidate))
     return {
         "schema": schema,
         "accepted_owner_source": baseline,
@@ -2284,7 +2312,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

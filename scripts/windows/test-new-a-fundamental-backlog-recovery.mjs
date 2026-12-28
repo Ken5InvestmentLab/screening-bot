@@ -30,7 +30,8 @@ function fixture(t) {
   fs.mkdirSync(path.dirname(stage), {recursive:true}); fs.writeFileSync(stage, '// isolated selected stage');
   const state = {researchCalls:0, beginCalls:0, finishCalls:0, closeCalls:0};
   const lock = path.join(runtime, 'fundamental-recovery.lock');
-  const step = async (exe, args) => {
+  const step = async (exe, args, options) => {
+    assert.equal(options.waitForOwnedExit, true);
     const action = args[args.indexOf('weak_early_beta.new_a.fundamental_backlog') + 1];
     if (action === 'begin') {
       state.beginCalls++;

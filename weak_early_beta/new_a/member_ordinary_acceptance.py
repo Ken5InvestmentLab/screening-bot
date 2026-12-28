@@ -12,6 +12,7 @@ import os
 import re
 
 from . import continuing_acceptance as ca
+from .approval_git import prefetch_review
 from . import continuing_transition as transition
 from .files import atomic_write, digest, file_sha, private_root, read
 from .member_release_source_review import (
@@ -46,6 +47,7 @@ from .member_release_source_review import (
     XML_PUBLICATION_REVIEW_SCHEMA,
     INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA,
     VISIBLE_BY_REVIEW_SCHEMA,
+    RETAINED_RUNTIME_REVIEW_SCHEMA,
     EIR_INSTALLATION_REVIEW_SCHEMA,
     RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA,
     CLOUD_OWNER_REFERENCE_REVIEW_SCHEMA, CLOUD_UI_POLISH_REVIEW_SCHEMA, CLOUD_UI_REVIEW_SCHEMA,
@@ -140,6 +142,7 @@ MEMBER_SUCCESSORS = {
     RESEARCH_PROCEDURE_REVIEW_SCHEMA: MONTHLY_SIZING_REVIEW_SCHEMA,
     MONTHLY_SIZING_REVIEW_SCHEMA: INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA,
     INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA: VISIBLE_BY_REVIEW_SCHEMA,
+    VISIBLE_BY_REVIEW_SCHEMA: RETAINED_RUNTIME_REVIEW_SCHEMA,
     DIVIDEND_BADGE_REVIEW_SCHEMA: HISTORY_CAPACITY_REVIEW_SCHEMA,
     DIVIDEND_LABEL_REVIEW_SCHEMA: DIVIDEND_BADGE_REVIEW_SCHEMA,
 }
@@ -316,7 +319,8 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
                                                                   FUJICCO_EVIDENCE_REVIEW_SCHEMA, NEXT_SESSION_EXITS_REVIEW_SCHEMA, KAKAKU_OFFICIAL_HTML_REVIEW_SCHEMA,
                                                                   LATE_NOTIFICATIONS_REVIEW_SCHEMA, ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA, RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA, EIR_INSTALLATION_REVIEW_SCHEMA, XML_PUBLICATION_REVIEW_SCHEMA,
                                                                   HISTORY_CAPACITY_REVIEW_SCHEMA, RESEARCH_PROCEDURE_REVIEW_SCHEMA,
-                                                                  INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA, VISIBLE_BY_REVIEW_SCHEMA})
+                                                                  INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA, VISIBLE_BY_REVIEW_SCHEMA,
+                                                                  RETAINED_RUNTIME_REVIEW_SCHEMA})
                and oldest_observation <= observed <= changed_at,
                "successor deployment or incumbent observation differs")
     row = policy["policy"]
@@ -498,6 +502,9 @@ def verify_application(repo, record, grant, current_path, folder, completed, cla
     ca.require(before.get("operational_admission") is None and baseline["activation_sha256"] == file_sha(archived)
                and completed["previous_acceptance"] == old_evidence["continuing_acceptance"],
                "completed member ordinary predecessor differs")
+    # The first handover used a different diff. Its original review remains serial.
+    if audit["source_review"]["schema"] != INITIAL_REVIEW_SCHEMA:
+        prefetch_review(repo, baseline["source_commit"], record["source_commit"])
     old = ca.validate_evidence(old_evidence, repo, _activation_path=archived,
                                _historical_source=baseline["source_commit"], _historical_git_sources=True,
                                _seen=seen)

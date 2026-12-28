@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { recoverUnpublishedDay } from './new-a-unpublished-fundamental-recovery.mjs';
 import { taskEntry } from './weak-early-beta-task-entry.mjs';
+import { command } from './weak-early-beta-fundamental-runner.mjs';
 import { jstDay, recoveryPlan } from './weak-early-beta-run-journal.mjs';
 import route from './new-a-task-route.cjs';
 
@@ -45,6 +46,7 @@ function fixture(t) {
  },runStep:async(exe,args,options)=>{
   calls.push('delivery');assert.equal(exe,config.pythonPath);
   assert.equal(options.timeoutMs,3_600_000);
+  assert.equal(options.waitForOwnedExit,true);
   assert(args.includes('weak_early_beta.new_a.fundamental_unpublished_delivery'));
   assert.equal(args[args.indexOf('--lease-file')+1],admission);
   assert.equal(args[args.indexOf('--arbitration-sha256')+1],hash(fs.readFileSync(path.join(runtime,'task-entry.lock'))));
@@ -53,6 +55,18 @@ function fixture(t) {
  }};
  return{repo,runtime,root,config,date,daily,claimPath,original,calls,options,saveAdmission};
 }
+
+test('a slow retained child keeps its original PID and actual exit, including failure',async t=>{
+ const {repo}=fixture(t);
+ for(const status of [0,7]){
+  const log=path.join(repo,'child-'+status);
+  const code=await command(process.execPath,['-e',
+    'console.log(process.pid);setTimeout(()=>{console.log(process.pid);process.exitCode='+status+'},70)'],
+    {cwd:repo,env:process.env,log,timeoutMs:10,waitForOwnedExit:true});
+  const pids=fs.readFileSync(log+'.stdout','utf8').trim().split(/\s+/);
+  assert.equal(code,status);assert.equal(pids.length,2);assert.match(pids[0],/^\d+$/);assert.equal(pids[0],pids[1]);
+ }
+});
 
 test('unpublished host resumes the original claim then normal delivery under one arbitration',async t=>{
  const f=fixture(t),result=await recoverUnpublishedDay(f.options);

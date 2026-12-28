@@ -350,13 +350,11 @@ def _immutable(path, value):
 
 
 def _authority(repo):
-    from .run import require_activation
-    from .approval_git import approval_blobs
-    with approval_blobs(repo):
-        require_activation(private_root(repo), repo)
-        source = approved_recovery_source(repo)
-        _clean_head(repo, source)
-        return source
+    # The ordinary recovery reader already validates the entire activation,
+    # binds the completed application and rechecks the activation bytes.
+    source = approved_recovery_source(repo)
+    _clean_head(repo, source)
+    return source
 
 
 def _clean_head(repo, source):

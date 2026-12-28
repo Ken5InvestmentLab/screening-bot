@@ -3009,6 +3009,28 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
 
+    def test_individual_html_publication_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._INDIVIDUAL_HTML_PUBLICATION_BASELINE,
+                         '85c4a8bcc71a688f019b8e6e7c962d718b07ce1e')
+        self.assertEqual(review.INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA,
+                         'NEW_A_MEMBER_INDIVIDUAL_HTML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1')
+        # Test synthetic reviewed product bytes without granting any release
+        # authority to the intentionally unfinished source pins above.
+        synthetic_additions = frozenset({
+            'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs',
+            'scripts/windows/test-issuer-html-evidence.mjs',
+        })
+        paths = (review._INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS or
+                 synthetic_additions | {'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs'})
+        additions = (review._INDIVIDUAL_HTML_PUBLICATION_ADDITIONS
+                     if review._INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS else synthetic_additions)
+        with (patch.object(review, '_INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS', paths),
+              patch.object(review, '_INDIVIDUAL_HTML_PUBLICATION_ADDITIONS', additions)):
+            self._check_disclosure_source('_INDIVIDUAL_HTML_PUBLICATION',
+                                          review.INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA, paths,
+                                          'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs',
+                                          additions=additions)
+
     def test_eir_installation_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._EIR_INSTALLATION_BASELINE, '8d0d4dacfc2738d0dc8bd78d36f5671f8d03f840')
         self._check_disclosure_source("_EIR_INSTALLATION", review.EIR_INSTALLATION_REVIEW_SCHEMA,

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { ISSUER_HTML_FORMAT, supportsIssuerHtml, issuerHtmlLocator, verifyIssuerHtml } from './issuer-html-evidence.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -146,7 +147,7 @@ function libraryAnchor(body, listing, url) {
 
 export function individualIssuerPublication(body, sourceUrl, record) {
   https(sourceUrl);
-  check(record && ['tr', 'li', 'article', 'a', 'dt-dd'].includes(record.tag) && record.publicationField,
+  check(record && ['tr', 'li', 'article', 'a', 'dt-dd', 'dl'].includes(record.tag) && record.publicationField,
     'a reviewed individual record and publication field are required');
   https(record.listedUrl);
   check(typeof record.title === 'string' && norm(record.title), 'an exact individual publication title is required');
@@ -753,7 +754,31 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
     const rendered = report.fields?.find(f => f.name === '開示リンク')?.value || '';
     const labels = [...String(rendered).matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)];
     for (const source of alert.sources) {
-      const url = https(source.url), origin = https(source.sourceUrl);
+      // The reviewed Koike CMS has a meaningful exact fragment in its retained
+      // link. Its dedicated locator validates that fixed route and GETs the
+      // fragment-free canonical; all general evidence keeps the strict parser.
+      const url = source.format === ISSUER_HTML_FORMAT ? new URL(source.url) : https(source.url);
+      const origin = https(source.sourceUrl);
+      if (source.format === ISSUER_HTML_FORMAT) {
+        const key = alert.alertId + '\n' + source.url;
+        const { item, locations } = issuerHtmlLocator(report, claim, source.url, source.label);
+        check(!documents.has(key) && labels.filter(m => m[2] === source.url).length === 1
+          && labels.some(m => m[2] === source.url && norm(m[1]) === norm(source.label))
+          && !report.fields.some(f => f.name === 'Sources' && String(f.value).includes(source.url)),
+          'reviewed HTML original must be unique, exactly labeled and used as a direct original');
+        const bodies = Object.fromEntries(Object.keys(locations).map(k =>
+          [k, read(source.files[k].path, source.files[k].sha256, 16 * 1024 * 1024)]));
+        const publication = verifyIssuerHtml({ report, claim, source, bodies, cutoff });
+        check(publication.materialSha256 === source.materialSha256,
+          'reviewed HTML article material differs from the host acquisition');
+        documents.set(key, { alertId: alert.alertId, symbolCode: alert.symbolCode, analysisCutoff: alert.analysisCutoff,
+          cutoffSource: 'IMMUTABLE_CLAIM', url: source.url, label: norm(source.label),
+          documentSha256: source.documentSha256, publication, integratedOriginal: false,
+          verificationMethod: 'HOST_INDEPENDENT_REVIEWED_ISSUER_HTML' });
+        staticNews.set(key, { item: structuredClone(item), detail: true, name: claim.symbolName });
+        originals.push({ source, alert });
+        continue;
+      }
       if (source.format === FUJI_NEWS || source.format === PARK_NEWS) {
         const key = alert.alertId + '\n' + source.url;
         const park = source.format === PARK_NEWS;
@@ -908,6 +933,21 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       const failures = [];
       for (const { source, alert, reviewedRecordHash } of originals) {
         try {
+          if (source.format === ISSUER_HTML_FORMAT) {
+            const bodies = {};
+            for (const [key, location] of Object.entries(source.locations)) {
+              bodies[key] = await freshOriginal(location, 16 * 1024 * 1024, fetchImpl, cache);
+            }
+            const publication = verifyIssuerHtml({ report: owned.get(alert.alertId), claim: state.claims[alert.alertId],
+              source, bodies, cutoff: instant(alert.analysisCutoff), expectedMaterialSha256: source.materialSha256 });
+            freshlyVerified.add(alert.alertId + '\n' + source.url);
+            freshObservations.push({ alertId: alert.alertId, url: source.url, sourceUrl: source.sourceUrl,
+              observedAt: new Date(now()).toISOString(), ...publication,
+              reviewedDocumentSha256: source.documentSha256, documentSha256: hash(bodies.document),
+              sourceHtmlSha256: hash(bodies.listing || bodies.rest || bodies.document),
+              verificationMethod: 'FRESH_REVIEWED_ISSUER_HTML_AND_EXACT_ARTICLE_MATERIAL' });
+            continue;
+          }
           if (source.format === FUJI_NEWS || source.format === PARK_NEWS) {
             const bodies = {};
             for (const [key, location] of Object.entries(source.locations)) {
@@ -1042,7 +1082,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
   skipVerified = () => false, fetchImpl = fetch, now = () => Date.now() }) {
   const needs = report => state.posted?.[report.alertId] ? [] : [...String(report.fields?.find(f => f.name === '開示リンク')?.value || '')
     .matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)]
-    .filter(m => integratedTitle(m[1]) || (/\(時刻記載なし\)$/.test(norm(m[1])) && !skipVerified(report, m[1], m[2]))
+    .filter(m => supportsIssuerHtml(report, m[2]) || integratedTitle(m[1]) || (/\(時刻記載なし\)$/.test(norm(m[1])) && !skipVerified(report, m[1], m[2]))
       || (/^https:\/\/[^/?#]+\/news\/[1-9]\d*\/$/.test(m[2]) && Array.isArray(report.disclosures)
         && report.disclosures.some(row => row?.url === m[2] && row.publicationRecord?.format === 'wordpress_rest')));
   if (!reports.some(report => needs(report).length)) return null;
@@ -1071,6 +1111,26 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const candidates = report.disclosures?.filter(item => item.url === url) || [];
         check(candidates.length === 1, 'individual disclosure metadata is missing or duplicated');
         const disclosure = candidates[0];
+        if (supportsIssuerHtml(report, url)) {
+          const { item, locations } = issuerHtmlLocator(report, claim, url, label);
+          const source = { kind: 'issuer-detail', format: ISSUER_HTML_FORMAT, url, label, locations, files: {},
+            sourceUrl: locations.listing || locations.rest || locations.document,
+            documentSha256: item.contentSha256, publicationTimeKnown: item.publishedAtPrecision !== 'date_only' };
+          const bodies = {};
+          for (const [key, location] of Object.entries(locations)) {
+            const original = await retrieve(location, 16 * 1024 * 1024);
+            source.files[key] = { path: original.path, sha256: original.sha256 };
+            bodies[key] = original.raw;
+          }
+          if (report.symbolCode === '6137') {
+            source.documentSha256 = source.files.document.sha256;
+            source.reviewedContentSha256 = item.contentSha256;
+            source.contentDigestFormat = item.contentDigestFormat;
+          }
+          source.materialSha256 = verifyIssuerHtml({ report, claim, source, bodies }).materialSha256;
+          sources.push(source);
+          continue;
+        }
         const park = report.symbolCode === '4666' && https(url).origin === PARK
           && /^\/news\/20\d{2}\/\d{2}\/20\d{6}-[1-9]\d*\.html$/.test(https(url).pathname);
         if (park || report.symbolCode === '2908' && disclosure.publicationRecord?.tag === 'div' && https(url).origin === FUJI) {

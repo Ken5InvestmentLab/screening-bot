@@ -314,6 +314,7 @@ function runtimeFingerprints(browserReadback = null, issuerDateEvidence = null) 
   const result = Object.fromEntries([fileURLToPath(import.meta.url), path.join(WORKER_DIR, "delivery-guard.mjs"),
     path.join(WORKER_DIR, "browser-source-readback.mjs"),
     path.join(WORKER_DIR, "issuer-date-evidence.mjs"),
+    path.join(WORKER_DIR, "issuer-html-evidence.mjs"),
     path.join(WORKER_DIR, "verified-untimed-disclosures.json")].filter(file => fs.existsSync(file))
     .map(file => [path.basename(file), sha256(fs.readFileSync(file))]));
   if (browserReadback) result.host_browser_source_readback_sha256 = browserReadback.fingerprint.sha256;

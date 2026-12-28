@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
+import './test-issuer-html-evidence.mjs';
 import './test-issuer-date-park24.mjs';
 import './test-new-a-repair-progress.mjs';
 import './test-new-a-filing-evidence.mjs';
@@ -66,7 +67,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, 'db26b7307665f92390e06c80c9571f921dbb142a');
+  assert.equal(manifest.source_commit, '38ec0b3a92a4808c11bb20fd828d27e68cba42ed');
   const peer = manifest.reviewed_premium;
   assert.match(peer.commit, /^[a-f0-9]{40}$/);
   assert.equal(peer.branch, 'experiment/fundamental-scoring-test');
@@ -402,6 +403,8 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
         assert(fs.existsSync(path.join(path.dirname(args[2]), 'verified-untimed-disclosures.json')));
         assert.equal(createHash('sha256').update(fs.readFileSync(path.join(path.dirname(args[2]), 'browser-source-readback.mjs'))).digest('hex'),
           JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'COPY_MANIFEST.json'))).files['browser-source-readback.mjs'].sha256);
+        assert.equal(createHash('sha256').update(fs.readFileSync(path.join(path.dirname(args[2]), 'issuer-html-evidence.mjs'))).digest('hex'),
+          JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'cloud-premium-references', 'COPY_MANIFEST.json'))).files['issuer-html-evidence.mjs'].sha256);
         const input = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1]));
         calls.push('legacy:' + input.reports.map(r => r.symbolCode).join(','));
         if (input.reports.some(r => r.alertId === secondAlert.alertId && !repaired && repairs !== 2)) {
@@ -536,6 +539,7 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
   fs.writeFileSync(issuerProof, JSON.stringify({ isolatedFixture: 'fixed individual source' }));
   const issuerSha = createHash('sha256').update(fs.readFileSync(issuerProof)).digest('hex');
   options.config.issuerDateEvidence = { path: issuerProof, sha256: issuerSha };
+  let htmlProofMode = null;
   options.runStep = async (exe, args, childOptions) => {
     const result = await ordinaryStep(exe, args, childOptions);
     if (!args.includes('post')) return result;
@@ -543,11 +547,24 @@ test('Cloud retains good reports, continues beyond two repairs and holds unchang
     assert.equal(args[args.indexOf('--issuer-date-evidence-sha256') + 1], issuerSha);
     return { stdout: JSON.stringify({ ...JSON.parse(result.stdout), issuerDateEvidence: {
       schema: 'PREMIUM_INDIVIDUAL_ISSUER_DATE_EVIDENCE_V1', sha256: issuerSha, claimId,
-      documents: [{ alertId: alert.alertId, url: 'https://example.com/isolated.pdf', documentSha256: '0'.repeat(64) }],
-    }, issuerDateObservations: [{ alertId: alert.alertId, url: 'https://example.com/isolated.pdf', documentSha256: '0'.repeat(64),
-      verificationMethod: 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH' }] }) };
+      documents: [{ alertId: alert.alertId, url: 'https://example.com/isolated.pdf', documentSha256: '0'.repeat(64),
+        ...(htmlProofMode ? { verificationMethod: 'HOST_INDEPENDENT_REVIEWED_ISSUER_HTML',
+          publication: { materialSha256: '1'.repeat(64), contentSha256: '2'.repeat(64) } } : {}) }],
+    }, issuerDateObservations: [{ alertId: alert.alertId, url: 'https://example.com/isolated.pdf',
+      documentSha256: htmlProofMode ? '3'.repeat(64) : '0'.repeat(64),
+      ...(htmlProofMode ? { reviewedDocumentSha256: '0'.repeat(64), contentSha256: '2'.repeat(64),
+        materialSha256: (htmlProofMode === 'valid' ? '1' : '4').repeat(64),
+        verificationMethod: 'FRESH_REVIEWED_ISSUER_HTML_AND_EXACT_ARTICLE_MATERIAL' }
+        : { verificationMethod: 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH' }) }] }) };
   };
   assert.equal((await runNewAFundamentalStage(options)).imported, 2);
+  htmlProofMode = 'valid';
+  assert.equal((await runNewAFundamentalStage(options)).imported, 2);
+  htmlProofMode = 'changed';
+  calls.length = 0;
+  await assert.rejects(runNewAFundamentalStage(options), error => error.cloudFundamentalHeld === true);
+  assert(!calls.includes('finish'));
+  htmlProofMode = null;
   options.invokeAnalysis = async (exe, args, childOptions) => {
     const exit = await initialInvoke(exe, args, childOptions);
     if (childOptions.input.includes('実行環境の読み書き確認だけ')) fs.writeFileSync(issuerProof, 'changed after host pin');

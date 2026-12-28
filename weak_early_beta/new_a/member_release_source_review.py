@@ -85,6 +85,7 @@ DIVIDEND_BADGE_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_BADGE_SUCCESSOR_SOURCE_REV
 DIVIDEND_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE_REVIEW_V1"
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
+INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_INDIVIDUAL_HTML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EIR_INSTALLATION_REVIEW_SCHEMA = "NEW_A_MEMBER_EIR_INSTALLATION_SUCCESSOR_SOURCE_REVIEW_V1"
 RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA = "NEW_A_MEMBER_RESEARCH_AND_OWNER_AUTH_SUCCESSOR_SOURCE_REVIEW_V1"
 ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_ZERO_UPDATE_NOTIFICATION_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -95,6 +96,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA,
     MONTHLY_SIZING_REVIEW_SCHEMA,
     RESEARCH_PROCEDURE_REVIEW_SCHEMA,
     HISTORY_CAPACITY_REVIEW_SCHEMA,
@@ -1392,6 +1394,13 @@ _XML_PUBLICATION_BASELINE = 'f5e7d6c1176e5e95b06cd063b532f496922c11b6'
 _XML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-issuer-date-evidence.mjs', 'scripts/windows/test-new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md', 'scripts/windows/new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md', 'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs', 'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs', 'scripts/windows/cloud-premium-references/COPY_MANIFEST.json', 'scripts/windows/test-issuer-xml-chain.mjs'})
 _XML_PUBLICATION_PRODUCT_SHA256 = '6709b4fa93518e8b3a328754a6354cb239d151e1fb107bab5dfe4ca9850d451e'
 
+# Complete these exact source pins only after reviewing the final product diff.
+# Empty preparation values deliberately refuse every candidate before Git reads.
+_INDIVIDUAL_HTML_PUBLICATION_BASELINE = '85c4a8bcc71a688f019b8e6e7c962d718b07ce1e'
+_INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-issuer-html-evidence.mjs', 'scripts/windows/test-new-a-fundamental-stage.mjs', 'scripts/windows/new-a-fundamental-stage.mjs', 'scripts/windows/cloud-premium-references/PREMIUM_CLOUD_WORKER.mjs', 'scripts/windows/cloud-premium-references/COPY_MANIFEST.json', 'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md', 'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs', 'scripts/windows/cloud-premium-references/SOURCE_COMPANION_REVIEW.md', 'scripts/windows/test-issuer-date-evidence.mjs', 'scripts/windows/cloud-premium-references/issuer-date-evidence.mjs'})
+_INDIVIDUAL_HTML_PUBLICATION_ADDITIONS = frozenset({'scripts/windows/test-issuer-html-evidence.mjs', 'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs'})
+_INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256 = 'dd95988a31e035db3c971ce7af135a97b9a6c6933ada04a80dbd385fd0414774'
+
 _DIVIDEND_PAYMENT_BASELINE = '736e4bb02120c8919302a17503068fcd096528c9'
 _DIVIDEND_PAYMENT_PRODUCT_PATHS = frozenset({
     'tests/new_a_dividend_engine.test.cjs',
@@ -1511,7 +1520,19 @@ _HISTORY_CAPACITY_PRODUCT_PATHS = frozenset({
 _HISTORY_CAPACITY_PRODUCT_SHA256 = 'bda908770871a6fce3931db6ec94aa441a4ca534abc4c1a297c39d69a63d520b'
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _MONTHLY_SIZING_BASELINE:
+    if baseline == _INDIVIDUAL_HTML_PUBLICATION_BASELINE:
+        if (not _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS
+                or not _INDIVIDUAL_HTML_PUBLICATION_ADDITIONS <= _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256 or "")):
+            raise ValueError("Individual HTML publication product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate,
+                                 allowed_additions=_INDIVIDUAL_HTML_PUBLICATION_ADDITIONS)
+        if paths != _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Individual HTML publication successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS) != _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256:
+            raise ValueError("Individual HTML publication successor differs from the reviewed bytes")
+        schema = INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA
+    elif baseline == _MONTHLY_SIZING_BASELINE:
         if (not _MONTHLY_SIZING_PRODUCT_PATHS or not _MONTHLY_SIZING_ADDITIONS
                 or not _MONTHLY_SIZING_ADDITIONS <= _MONTHLY_SIZING_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _MONTHLY_SIZING_PRODUCT_SHA256 or "")):
@@ -2228,7 +2249,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

@@ -1628,6 +1628,12 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self._assert_same_build_handover(member.EIR_INSTALLATION_REVIEW_SCHEMA,
                                         member.XML_PUBLICATION_REVIEW_SCHEMA)
 
+    def test_individual_html_publication_same_build_handover(self):
+        self.assertEqual(member.INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA,
+                         'NEW_A_MEMBER_INDIVIDUAL_HTML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1')
+        self._assert_same_build_handover(member.MONTHLY_SIZING_REVIEW_SCHEMA,
+                                        member.INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA)
+
     def test_eir_installation_same_build_handover(self):
         self._assert_same_build_handover(member.RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA,
                                         member.EIR_INSTALLATION_REVIEW_SCHEMA)

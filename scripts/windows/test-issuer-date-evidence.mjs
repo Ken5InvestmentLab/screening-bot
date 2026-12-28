@@ -51,6 +51,21 @@ test('exact URL title duplicates clocks dates and inert injection remain rejecte
   for (const [body, locator, reason] of bad) assert.throws(() => individualIssuerPublication(body, sourceUrl, locator), reason);
 });
 
+test('a reviewed dl row keeps its unique dt date and exact selected dd anchor', () => {
+  const locator = { ...record, tag: 'dl', publicationField: { tag: 'dt' },
+    linkField: { tag: 'dd', className: 'event-title' } };
+  const raw = `<dl><dt>2026年12月10日</dt><dd class="category">会社情報</dd><dd class="event-title"><a href="${pdfUrl}">${title}</a></dd></dl>`;
+  assert.equal(individualIssuerPublication(raw, sourceUrl, locator).publicationDate, '2026-12-10');
+  for (const bad of [raw + raw, raw.replace('</dt>', '</dt><dt>2026年12月09日</dt>'),
+    raw.replace('2026年12月10日', '2026年12月10日 15:30'),
+    raw.replace('</dd></dl>', `<a href="${pdfUrl}">${title}</a></dd></dl>`),
+    `<!--${raw}-->`, `<template>${raw}</template>`]) {
+    assert.throws(() => individualIssuerPublication(bad, sourceUrl, locator));
+  }
+  assert.throws(() => individualIssuerPublication(raw, sourceUrl,
+    { ...locator, linkField: { tag: 'dd', className: 'category' } }), /anchor is missing/);
+});
+
 test('formal identity refuses cross-origin aliases unlinked pages and ambiguous name rows', () => {
   assert.equal(verifyIssuerProfileIdentity(identity).symbolName, name);
   const bad = [

@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `db26b7307665f92390e06c80c9571f921dbb142a`. Worker SHA-256:
-`548c19a0c24ae5480abc9744b23024026bde220d6d521e2e8657702b7f5d5b3c`. The prompt, quality examples and
+Premium worker from `38ec0b3a92a4808c11bb20fd828d27e68cba42ed`. Worker SHA-256:
+`f5c0a60bc1e6d0f7ed795eb3ed10c14ba863982f3dd392b54eb19ddcfebfe6b0`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -215,3 +215,26 @@ title and same-origin original PDF; all actual pages and original hash remain
 mandatory. Fresh GETs revalidate the entire chain without executing JavaScript.
 The exact United incident article is a direct issuer original; retain the known
 initial listing clock separately from article modification time.
+
+
+## Individually reviewed issuer HTML and dl publication rows
+
+The December 28 shared source verifies the actual official originals of the
+four configured issuers (3001, 6137, 4075 and 7191). The exact issuer, title,
+dated listing, article body and real publication precision are bound to the
+retained claim and cutoff. Known clocks are corroborated by original HTML,
+JSON-LD/RSS or the exact public REST record; a missing REST content field is
+never represented as retrieved content. Generic direct-URL admission is unchanged.
+
+Koike's CMS varies its outer response on every GET. Only that configured CMS
+uses the explicit exact-issuer-article-div-v1 content-digest format. Its complete
+balanced article DIV is byte-hashed, while every acquired full response is
+retained with its actual separate raw SHA. Old raw hashes stay historical and
+unavailable raw originals are not claimed to match. Canonical URL, issuer,
+title, visible date, individual JSON-LD and the complete article are rechecked;
+body/date changes fail even if a caller changes its reported hash.
+
+The dl row adapter keeps a unique dated row, unique dt field and exact reviewed
+dd anchor. It does not infer dates from filenames, PDF metadata, target periods
+or HTTP headers. An unresolved original with no dated publication record stays
+HELD. Essential evidence and known clocks are never deleted to pass validation.

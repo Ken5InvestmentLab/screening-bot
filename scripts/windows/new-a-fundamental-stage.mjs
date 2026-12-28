@@ -11,17 +11,18 @@ import {
   FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT,
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
-  'FUNDAMENTAL_RESEARCH_PROCEDURE.md': 'b135a28e913754364cd83962c43a58c840883f193c61343d275a87303ab09626',
-  'COPY_MANIFEST.json': 'd5811a6568e45e4bb027f1e816f13ff017e2d77fb2893626497b9b310d1b8f60',
+  'issuer-html-evidence.mjs': 'ef56a0617ac075f19fa07e002a5ca1a5a1103b06b98536dc9b9b9301e64d4146',
+  'FUNDAMENTAL_RESEARCH_PROCEDURE.md': '7a0c042e7f5723f236cfded6de57c5174e1050fb260f2faa8bd547ec656a4e32',
+  'COPY_MANIFEST.json': 'f3717b95fd1c5ce39337b0f2332599cd3612d79617e422bcffd075dae8c3fa24',
   'verified-untimed-disclosures.json': '0be9a0a6195fc8febaa0ce021fb8aeff701a357c64d8fb575c08f2201662348e',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
-  'PREMIUM_CLOUD_WORKER.mjs': '548c19a0c24ae5480abc9744b23024026bde220d6d521e2e8657702b7f5d5b3c',
-  'issuer-date-evidence.mjs': '9afa97409c5b90fc7d494bf6f1ae0ec747ccbb651f457715f7b2a8e51cdb887a',
+  'PREMIUM_CLOUD_WORKER.mjs': 'f5c0a60bc1e6d0f7ed795eb3ed10c14ba863982f3dd392b54eb19ddcfebfe6b0',
+  'issuer-date-evidence.mjs': 'ccfb40630ee3cbcfe4405b7ffb1c519cfa139c5ca8093cd2f8449b5893b3c47f',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': '2f7546dc5b3ea713902ffba0f1ddafd5a32766795befdd421104c75da7701b0f',
+  'SOURCE_COMPANION_REVIEW.md': '2c8da80f054f3e0022a6bbb7720a1f608609dafd0a271958a0138ae0815db9fa',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -509,6 +510,8 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
         path.join(legacyDirectory, 'browser-source-readback.mjs'));
       fs.copyFileSync(references.find(file => file.endsWith('issuer-date-evidence.mjs')),
         path.join(legacyDirectory, 'issuer-date-evidence.mjs'));
+      fs.copyFileSync(references.find(file => file.endsWith('issuer-html-evidence.mjs')),
+        path.join(legacyDirectory, 'issuer-html-evidence.mjs'));
       const legacyStateHash = sha256(readOwnedBytes(state));
       const legacyEnv = { ...childEnv, PREMIUM_STATE_PATH: state };
       const checkLegacy = async (input, alerts, suffix) => {
@@ -533,8 +536,15 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
             || !Array.isArray(receipt.issuerDateObservations)
             || receipt.issuerDateEvidence.documents.some(document => !receipt.issuerDateObservations.some(observation =>
               observation.alertId === document.alertId && observation.url === document.url
-              && observation.documentSha256 === document.documentSha256
-              && observation.verificationMethod === 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH'))) {
+              && (document.verificationMethod === 'HOST_INDEPENDENT_REVIEWED_ISSUER_HTML'
+                ? /^[a-f0-9]{64}$/.test(document.publication?.materialSha256 || '')
+                  && observation.materialSha256 === document.publication.materialSha256
+                  && observation.contentSha256 === document.publication.contentSha256
+                  && observation.reviewedDocumentSha256 === document.documentSha256
+                  && /^[a-f0-9]{64}$/.test(observation.documentSha256 || '')
+                  && observation.verificationMethod === 'FRESH_REVIEWED_ISSUER_HTML_AND_EXACT_ARTICLE_MATERIAL'
+                : observation.documentSha256 === document.documentSha256
+                  && observation.verificationMethod === 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH')))) {
             throw new Error('Full shared HTML validation did not retain the exact host issuer publication fingerprint');
           }
           writeJson(path.join(validationDir, `issuer-date-${pass}-${suffix}.json`), {

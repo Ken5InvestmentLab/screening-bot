@@ -858,6 +858,43 @@ test('publication check respects access loss, stale responses, unchanged dates a
   }
 });
 
+test('monthly orders show the next lot on the dashboard and the rule across historical performance',()=>{
+  const context={module:{exports:{}}};
+  vm.runInNewContext(fs.readFileSync(path.join(assets,'finite-controller.js'),'utf8'),context);
+  const finite=context.module.exports;
+  const {entryRulesMarkup}=presenter.module.exports;
+  const {memberReferenceMarkup}=referenceModule.exports;
+  const {trialTerms}=require('../weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs');
+  const shared=modules().load('new-a-preferences').SHARED_TRIAL_DEFAULTS;
+  for (const [preset,trial,shares] of [['defensive','defensive',100],['medium','balanced',200],['return_priority','profit',300]]) {
+    const preferences={...shared,monthly_sizing:true,base_shares:shares,per_order_cap_yen:shares*3400};
+    const dashboard=entryRulesMarkup(preset,{...preferences,...(preset==='defensive'?{max_positions:4,exit_sessions:6}:{})});
+    assert.ok(dashboard.includes('<strong>'+shares+'株・1注文'+shares*34/100+'万円まで</strong><span>（始値3,400円以下）</span>'));
+    assert.match(dashboard,/前月末の総資産100万円ごとに100株（最低100株）/);
+    assert.doesNotMatch(dashboard,/hidden|<details|cash_yen|data-symbol/);
+    const result={trial_policy:trialTerms(trial),resolved:true,period:[day,day],metrics:{},counts:{},
+      watches:[],yearly:[],daily:[{date:day,cash:1000000,holdings_value:0,equity_diagnostic:1000000,positions:0,unresolved:false}]};
+    const markup=analyticsReferenceMarkup({result,preferences},finite);
+    for (const free of [false,true]) {
+      const overview=memberReferenceMarkup(markup,'overview',free);
+      assert.match(overview,/新規買付は前月末の総資産100万円ごとに100株（最低100株）。1注文は100株あたり34万円まで/);
+      if (free) {
+        assert.doesNotMatch(overview,/cloud-applied-summary|適用中の設定|680,000円|1,020,000円/);
+        continue;
+      }
+      assert.match(overview,/監視開始日の終値<\/dt><dd>上限なし.*仮想買付日の始値<\/dt><dd>3,400円以下/);
+      assert.match(overview,/新規買付株数<\/dt><dd>前月末の総資産100万円ごとに100株（最低100株）/);
+      assert.match(overview,/1注文の上限<\/dt><dd>100株あたり34万円.*月末に翌月の新規買付分だけを変更/);
+      assert.match(overview,/売買手数料<\/dt><dd>片道0\.00%/);
+      assert.ok(overview.includes('同時保有上限</dt><dd>'+(preset==='defensive'?4:10)+'銘柄'));
+      assert.doesNotMatch(overview,/株数・手数料|保有・注文上限|100株・片道|200株・片道|300株・片道|680,000円|1,020,000円/);
+    }
+  }
+  for(const [base_shares,per_order_cap_yen] of [[150,510000],[200,340000],[null,340000],[100,null]]) {
+    assert.throws(()=>entryRulesMarkup('medium',{monthly_sizing:true,base_shares,per_order_cap_yen}),/entry_rule_invalid/);
+  }
+});
+
 test('retained Premium analytics distinguishes watch close from order open without a display-settings link',()=>{
   const heading=element('summary');
   heading.after=node=>{heading.explanation=node;};

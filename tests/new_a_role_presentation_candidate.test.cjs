@@ -83,6 +83,17 @@ test('saved dashboard references merge candidate and other cards without droppin
  a.doesNotMatch(group.commonRules,/50万円/);
  delete group.dataset.baseShares;
  a.throws(()=>normalize(fragment),/entry_rule_invalid/);
+ group.dataset={baseShares:'200',orderCapYen:'680000',monthlySizing:'true'};
+ normalize(fragment);
+ a.match(group.commonRules,/次の取引日の新規買付<strong>200株・1注文68万円まで<\/strong><span>（始値3,400円以下）<\/span>/);
+ a.match(group.commonRules,/前月末の総資産100万円ごとに100株（最低100株）/);
+ a.doesNotMatch(group.commonRules,/100株・1注文34万円/);
+ group.dataset={monthlySizing:'true'};
+ normalize(fragment);
+ a.match(group.commonRules,/株数・注文上限は未確定/);
+ a.doesNotMatch(group.commonRules,/100株・1注文/);
+ group.dataset={monthlySizing:'false'};
+ a.throws(()=>normalize(fragment),/entry_rule_invalid/);
  a.equal(watch.note,undefined);a.equal(ended.note,undefined);
 });
 test('free and partial dashboards display the published rule without exposing locked stock details',()=>{
@@ -91,9 +102,18 @@ test('free and partial dashboards display the published rule without exposing lo
    const render=entryRule=>ui.view({...premiumHome,access,selected,entryRule});
    const updated=render({base_shares:100,per_order_cap_yen:340000});
    a.match(updated,/100株・1注文34万円まで（始値3,400円以下）/);
-   a.doesNotMatch(updated,/50万円/);
+   a.doesNotMatch(updated,/50万円|前月末/);
    a.match(render(null),/100株・1注文50万円まで（始値5,000円以下）/);
    if(access==='free')a.doesNotMatch(updated,/234A|345A|456A|567A/);
+   const monthly=render({base_shares:200,per_order_cap_yen:680000,monthly_sizing:true,
+    ...(selected==='defensive'?{max_positions:4,exit_sessions:6}:{})});
+   a.match(monthly,/前月末の総資産100万円ごとに100株（最低100株）.*100株あたり34万円まで/);
+   a.match(monthly,/月中は固定.*保有中の株数は変えません/);
+   if(selected==='defensive')a.match(monthly,/同時保有は最大4銘柄.*6営業日目の始値/);
+   if(access==='free'){
+    a.doesNotMatch(monthly,/234A|345A|456A|567A|次の取引日の新規買付|200株|68万円|100株・1注文/);
+    a.match(monthly,/始値3,400円以下/);
+   }else a.match(monthly,/次の取引日の新規買付<strong>200株・1注文68万円まで<\/strong><span>（始値3,400円以下）<\/span>/);
   }
  }
 });

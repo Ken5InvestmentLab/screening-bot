@@ -154,8 +154,10 @@ const manifest={as_of:'2026-06-01',daily_snapshot_sha256:'a'.repeat(64),source_v
 const bundleModule=require.resolve('./weak-early-beta-gate/scripts/prepare-new-a-member-projection.cjs');
 require.cache[bundleModule]={exports:{openVerifiedBundle:async()=>({
  current:{as_of:manifest.as_of,source_snapshot_sha256:manifest.daily_snapshot_sha256},
- runtime:{simulate(){simulations++;return full;},currentPortfolio(_trial,_asof,options){
- assert.equal(options.fullResult,full);portfolios++;return {result:model};}}
+ runtime:{input:{calendar:model.period},
+ simulate(_trial,options){assert.equal(options.monthlySizing,true);simulations++;return full;},
+ currentPortfolio(_trial,_asof,options){
+ assert.equal(options.monthlySizing,true);assert.equal(options.fullResult,full);portfolios++;return {result:model};}}
 })}};
 const privateModule=require.resolve('./weak-early-beta-gate/src/new-a-private.ts');
 require.cache[privateModule]={exports:{validateManifest:value=>value}};
@@ -175,9 +177,11 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
                                                         total_assets_yen=2_000_000))
         with patch.object(notifications, "read", return_value={
                 "bundle_directory": "/isolated-synthetic-bundle", "source_version": "verified-source"}), \
+             patch("weak_early_beta.new_a.dividend_ledger.prepare_payments") as prepare, \
              patch.object(notifications.subprocess, "run", return_value=subprocess.CompletedProcess(
                  args=[], returncode=0, stdout=json.dumps(plan))):
             self.assertEqual(notifications._verified_entry_plan(Path("isolated/root"), SNAPSHOT, ""), plan)
+        prepare.assert_called_once_with(repo, Path("/isolated-synthetic-bundle"))
 
     def fixture(self):
         from tests.test_new_a_connection import BatchedDiscord
@@ -192,6 +196,71 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         with sqlite3.connect(root / "notification-outbox.sqlite") as db:
             return {table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
                     for table in ("new_a_delivery", "new_a_discord_batch")}
+
+    def test_monthly_order_is_frozen_even_if_no_cash_remains(self):
+        fixture = self.fixture()
+        plan = {"available": True, "monthly_sizing": True, "as_of": fixture.day, "next_session": "2026-06-03",
+                "base_shares": 200, "per_order_cap_yen": 680_000, "cash_yen": 0,
+                "rows": [{"symbol": "2345", "status": "CASH_INSUFFICIENT", "max_opening_yen": None}]}
+        with patch.object(notifications, "_verified_entry_plan", return_value=plan):
+            details = notifications._summary_details(fixture.root, fixture.snapshot)
+        entries = details["next_session_entries"]
+        self.assertEqual(entries["shared_order"], {"base_shares": 200, "per_order_cap_yen": 680_000,
+                                                  "max_positions": 10, "profit_daily_fill_cap": 3})
+        summary = {"kind": notifications.SUMMARY, "signal_date": fixture.day, **details}
+        staged = [("s" * 64, summary, "PENDING")]
+        with patch.object(notifications, "_verified_entry_plan", side_effect=AssertionError("no recalculation")), \
+             patch.object(notifications, "_shared_trial_order_rule", side_effect=AssertionError("frozen order")):
+            batch = notifications._batch(fixture.snapshot, staged, "https://example.invalid/")
+            self.assertEqual(batch, notifications._batch(fixture.snapshot, staged, "https://example.invalid/"))
+        fields = batch["payload"]["embeds"][0]["fields"]
+        self.assertIn("見送り予定", fields[0]["value"])
+        self.assertIn("200株・1注文68万円まで（始値3,400円以下）", fields[-1]["value"])
+        self.assertIn("月末の総資産100万円ごとに", fields[-1]["value"])
+        self.assertNotIn("手数料込み", fields[-1]["value"])
+        fixture.post.assert_not_called()
+
+    def test_cash_limited_monthly_order_shows_the_lower_opening_price_only(self):
+        fixture = self.fixture()
+        plan = {"available": True, "monthly_sizing": True, "as_of": fixture.day, "next_session": "2026-06-03",
+                "base_shares": 200, "per_order_cap_yen": 680_000, "cash_yen": 220_000,
+                "rows": [{"symbol": "2345", "status": "PLANNED_CONDITIONAL", "max_opening_yen": 1100}]}
+        with patch.object(notifications, "_verified_entry_plan", return_value=plan):
+            entries = notifications._summary_details(fixture.root, fixture.snapshot)["next_session_entries"]
+        self.assertIn("始値1,100円以下", notifications._entry_field(entries, False)["value"])
+        conditions = notifications._entry_conditions_field(entries)["value"]
+        self.assertIn("200株・1注文68万円まで", conditions)
+        self.assertNotIn("始値3,400円以下", conditions)
+        fixture.post.assert_not_called()
+
+    def test_monthly_order_never_substitutes_a_single_lot_for_missing_or_invalid_terms(self):
+        fixture = self.fixture()
+        unavailable = {"available": False, "rows": []}
+        with patch.object(notifications, "_verified_entry_plan", return_value=unavailable):
+            entries = notifications._summary_details(fixture.root, fixture.snapshot)["next_session_entries"]
+        conditions = notifications._entry_conditions_field(entries)["value"]
+        self.assertIn("株数・注文上限は未確定", conditions)
+        self.assertNotIn("100株・1注文34万円", conditions)
+        for shares, cap in ((0, 0), (150, 510_000), (200, 340_000), (None, 680_000), (200, 680_000.0)):
+            plan = {"available": True, "monthly_sizing": True, "base_shares": shares,
+                    "per_order_cap_yen": cap, "rows": [{"symbol": "2345"}]}
+            with self.subTest(shares=shares, cap=cap), \
+                 patch.object(notifications, "_verified_entry_plan", return_value=plan), \
+                 self.assertRaisesRegex(ValueError, "shared unit rule"):
+                notifications._summary_details(fixture.root, fixture.snapshot)
+        fixture.post.assert_not_called()
+
+    def test_fresh_order_must_use_monthly_sizing_and_the_verified_next_session(self):
+        plan = {"available": True, "as_of": DAY, "next_session": "2026-06-02", "monthly_sizing": True,
+                "snapshot_sha256": SNAPSHOT["payload_sha256"], "source_version": "verified-source", "rows": []}
+        for change in ({"monthly_sizing": False}, {"as_of": "2026-05-29"}, {"next_session": "2026-06-03"}):
+            with self.subTest(change=change), patch.object(notifications, "read", return_value={
+                    "bundle_directory": "/isolated-synthetic-bundle", "source_version": "verified-source"}), \
+                 patch("weak_early_beta.new_a.dividend_ledger.prepare_payments"), \
+                 patch.object(notifications.subprocess, "run", return_value=subprocess.CompletedProcess(
+                     args=[], returncode=0, stdout=json.dumps({**plan, **change}))), \
+                 self.assertRaisesRegex(ValueError, "monthly entry plan"):
+                notifications._verified_entry_plan(Path("isolated/root"), SNAPSHOT, "2026-06-02")
 
     def test_existing_sent_payload_does_not_gain_assets_or_become_resend_candidate(self):
         fixture = self.fixture()

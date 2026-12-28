@@ -1596,6 +1596,12 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self.assertEqual(schema, "NEW_A_MEMBER_SCROLL_POSITION_SUCCESSOR_SOURCE_REVIEW_V1")
         self._check_changed_build_handover(member.PRICE_LABELS_REVIEW_SCHEMA, schema)
 
+    def test_monthly_sizing_changed_build_handover(self):
+        self.assertEqual(member.MONTHLY_SIZING_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_MONTHLY_SIZING_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._check_changed_build_handover(member.RESEARCH_PROCEDURE_REVIEW_SCHEMA,
+                                           member.MONTHLY_SIZING_REVIEW_SCHEMA)
+
     def test_research_procedure_same_build_handover(self):
         self.assertEqual(member.RESEARCH_PROCEDURE_REVIEW_SCHEMA,
                          "NEW_A_MEMBER_RESEARCH_PROCEDURE_SUCCESSOR_SOURCE_REVIEW_V1")

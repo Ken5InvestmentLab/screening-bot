@@ -67,6 +67,26 @@ test('candidate badges use the published lot and order cap, including the exact 
   assert.throws(() => render(3401,{...shared,per_order_cap_yen:null}),/entry_rule_invalid/);
 });
 
+test('the next monthly lot survives empty days and never replaces shares of a prior holding', () => {
+  const preferences = {monthly_sizing:true,base_shares:200,per_order_cap_yen:680000};
+  const holding = {...key,entry_date:date,shares:100,entry_price_nominal:1000,entry_cost:100000};
+  const model = {resolved:true,period:[date,date],trades:[],open_positions:{1234:holding}};
+  const html = currentMarkup([{...snapshot,events:[]}],[row],{adapter,model,preferences});
+  assert.match(html,/data-base-shares="200" data-order-cap-yen="680000" data-monthly-sizing="true"/);
+  assert.match(html,/仮想保有株数<\/dt><dd>100株/);
+  assert.doesNotMatch(html,/仮想保有株数<\/dt><dd>200株/);
+  for (const price of [3400,3400.5]) {
+    const day = {...snapshot,events:[{...key,session:date,kind:'ENTRY_CANDIDATE'}],latest_closes:{1234:{date,price}}};
+    const markup = currentMarkup([day],[row],{adapter,preferences});
+    assert.match(markup,/200株68万円以内（始値3,400円以下）/);
+    assert.equal(markup.includes('現在の株価では注文上限超過'),price>3400);
+  }
+  const unresolved = currentMarkup([snapshot],[row],{preferences:{monthly_sizing:true,base_shares:null,per_order_cap_yen:null}});
+  assert.match(unresolved,/data-monthly-sizing="true"/);
+  assert.doesNotMatch(unresolved,/data-base-shares|data-order-cap-yen/);
+  assert.throws(()=>currentMarkup([snapshot],[row],{preferences:{...preferences,per_order_cap_yen:340000}}),/entry_rule_invalid/);
+});
+
 test('expensive candidate is a reference with the price condition, never a fabricated fill', () => {
   const html=currentMarkup([{...snapshot,events:[{...key,session:date,kind:'ENTRY_CANDIDATE'}],
     latest_closes:{1234:{date,price:10210}}}],[row],{adapter,

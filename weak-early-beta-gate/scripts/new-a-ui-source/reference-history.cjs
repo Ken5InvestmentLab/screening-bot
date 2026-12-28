@@ -36,8 +36,8 @@ function projectLevel(record, fallback) {
   let exit = null;
   if (position) {
     assert(datePattern.test(position.entry_date) && positive(position.entry_price_nominal)
-      && positive(position.shares) && positive(position.entry_cost), 'Invalid reference history buy');
-    entry = [position.entry_date, position.entry_price_nominal, position.shares, position.entry_cost];
+      && positive(position.entry_shares ?? position.shares) && positive(position.entry_cost), 'Invalid reference history buy');
+    entry = [position.entry_date, position.entry_price_nominal, position.entry_shares ?? position.shares, position.entry_cost];
   }
   if (t) {
     assert(datePattern.test(t.exit_date) && t.exit_date >= t.entry_date && positive(t.exit_price_nominal)

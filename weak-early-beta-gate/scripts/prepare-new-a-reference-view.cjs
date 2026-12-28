@@ -8,6 +8,7 @@ const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { runInNewContext } = require('node:vm');
 const { validateManifest } = require('../src/new-a-private.ts');
+const { plannedHoldingExit } = require('../src/new-a-market-calendar.ts');
 const { SHARED_TRIAL_DEFAULTS, OPEN_EXIT_POLICY } = require('../src/new-a-preferences.ts');
 const {
   attachFundamentals, dashboardRows, digest, historyPageSize, openVerifiedBundle, presets, readActiveEvidence,
@@ -98,23 +99,28 @@ async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }
   const { analyticsReferenceMarkup } = require('./new-a-ui-source/reference-analytics.cjs');
   const { referenceHistoryPages, completedHistoryPages } = require('./new-a-ui-source/reference-history.cjs');
   const dividends = paymentsFor(manifest, data.calendar);
+  const nextDates = [...new Set(data.current.events.filter(e => e.kind === 'ENTRY_CANDIDATE'
+    && e.session === source.as_of).map(e => e.reference_entry_date))];
+  assert(nextDates.length <= 1, 'Entry plan has conflicting next sessions');
+  // A day without a candidate still has a next-session order size. Do not
+  // assume that the last date of a partial data set closes the month.
+  const nextSession = nextDates[0] ?? plannedHoldingExit(source.as_of, source.as_of, 2);
   const variants = {};
   const models = {};
   for (const [preset, trialPreset] of presets) {
     const preferences = trialPreferences(SHARED_TRIAL_DEFAULTS, trialTerms(trialPreset));
-    const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset, dividends };
+    const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset, dividends, monthlySizing: true };
     const result = data.runtime.simulate(preferences, options);
     models[preset] = result;
     const portfolio = data.runtime.currentPortfolio(preferences, source.as_of, { ...options, fullResult: result });
     const latestYear = result.resolved ? null : data.runtime.simulateLatestYear(preferences, options);
-    const nextDates = [...new Set(data.current.events.filter(e => e.kind === 'ENTRY_CANDIDATE'
-      && e.session === source.as_of).map(e => e.reference_entry_date))];
-    assert(nextDates.length <= 1, 'Entry plan has conflicting next sessions');
-    const entryPlan = nextDates.length ? planNextEntries({ asOf: source.as_of, nextSession: nextDates[0],
+    const entryPlan = nextSession ? planNextEntries({ asOf: source.as_of, nextSession,
       intents: data.runtime.input.intents, result: portfolio?.result ?? result, quotes: data.runtime.quotes,
       restrictionExits: data.runtime.input.limits.restrictionExitActions ?? [],
-    }, preferences, { trialPreset }) : null;
-    const render = { ...data, preferences, result, portfolio, adapter, preset, manifest, latestYear, entryPlan };
+    }, preferences, options) : null;
+    const displayPreferences = { ...preferences, monthly_sizing: true,
+      base_shares: entryPlan?.base_shares ?? null, per_order_cap_yen: entryPlan?.per_order_cap_yen ?? null };
+    const render = { ...data, preferences: displayPreferences, result, portfolio, adapter, preset, manifest, latestYear, entryPlan };
     variants['dashboard.' + preset] = dashboardReferenceMarkup(render);
     variants['analytics.' + preset] = analyticsReferenceMarkup(render, finitePresentation);
     variants['data.chart.' + preset] = JSON.stringify(sharedChart(result, source.as_of));

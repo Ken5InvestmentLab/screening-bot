@@ -11,8 +11,8 @@ from .member_publisher import (
 )
 
 
-# Isolate the always-visible dividend count from earlier displays of the same owner generation.
-SCHEMA = "NEW_A_MEMBER_REFERENCE_V10"
+# Keep monthly sizing separate from fixed-size displays of the same owner generation.
+SCHEMA = "NEW_A_MEMBER_REFERENCE_V11"
 READY_INDEX = 10_000
 MAX_VARIANT_BYTES = 512 * 1024
 MAX_INDEX_BYTES = 1024 * 1024

@@ -316,20 +316,36 @@ function entryPlanMessage(status) {
   if (Object.hasOwn(reasons, status)) return { title: '見送り予定', reason: reasons[status] };
   return { title: '開始予定未確認', reason: '判定データ未確認' };
 }
-function entryRulesMarkup(selected = 'return_priority', entryRule = currentEntryRule(selected)) {
+function entryRulesMarkup(selected = 'return_priority', entryRule = currentEntryRule(selected), { locked = false } = {}) {
   if (!Object.hasOwn(names, selected)) throw Error('preset_unavailable');
   // A retained reference with no published rule predates V6 and its lower cap.
   const { base_shares: shares, per_order_cap_yen: amount } = entryRule ?? { base_shares:100, per_order_cap_yen:500000 };
-  if (!Number.isSafeInteger(shares) || shares <= 0 || !Number.isSafeInteger(amount) || amount <= 0) throw Error('entry_rule_invalid');
-  const amountText = amount % 10000 === 0 ? number(amount / 10000) + '万円' : wholeYen(amount) + '円';
-  const priceText = amount % shares === 0 ? '（始値' + wholeYen(amount / shares) + '円以下）' : '';
+  const monthly = entryRule?.monthly_sizing === true;
+  // Free history only publishes the sizing rule, never the next order for this level.
+  const showOrder = !monthly || !(locked || (shares === null && amount === null));
+  let order = '', priceText = '';
+  if (showOrder) {
+    if (!Number.isSafeInteger(shares) || shares <= 0 || !Number.isSafeInteger(amount) || amount <= 0
+        || (monthly && (shares % 100 !== 0 || amount !== shares * 3400))) throw Error('entry_rule_invalid');
+    const amountText = amount % 10000 === 0 ? number(amount / 10000) + '万円' : wholeYen(amount) + '円';
+    priceText = amount % shares === 0 ? '（始値' + wholeYen(amount / shares) + '円以下）' : '';
+    order = number(shares) + '株・1注文' + amountText + 'まで';
+  }
+  const nextOrder = monthly && !locked ? '<p class="cloud-entry-next-order">次の取引日の新規買付'
+    + '<strong>' + (order || '株数・注文上限は未確定') + '</strong>'
+    + (priceText ? '<span>' + priceText + '</span>' : '') + '</p>' : '';
+  const sizing = monthly
+    ? '<li>前月末の総資産100万円ごとに100株（最低100株）</li>'
+      + '<li>100株あたり34万円まで' + (showOrder ? '' : '（始値3,400円以下）') + '</li>'
+      + '<li>月中は固定。月替わりに保有中の株数は変えません</li>'
+    : '<li>次の営業日の始値で判定</li><li>' + order + priceText + '</li>';
   const cap = selected === 'medium' ? '1日の開始件数に上限なし' : '1日最大3銘柄';
   const rule = holdingRule(selected, entryRule);
   const limits = rule ? '<li>同時保有は最大' + rule.max_positions + '銘柄（当日決済分を含む）</li>'
     + '<li>買付日を含めて' + rule.exit_sessions + '営業日目の始値で決済</li>' : '';
   return '<div class="cloud-entry-rules" data-common-entry-rules><p class="cloud-entry-rules-heading">'
     + '<strong>仮想保有の開始条件</strong><span>' + names[selected] + ' · ' + cap + '</span></p>'
-    + '<ul><li>次の営業日の始値で判定</li><li>' + number(shares) + '株・1注文' + amountText + 'まで' + priceText + '</li>'
+    + nextOrder + '<ul>' + sizing
     + limits + '<li>残資金・保有枠の範囲内／同じ銘柄の重複なし</li>'
     + '<li>有効な日足・正の出来高・値幅を確認</li><li>監視開始が早い順（同日は優先度・コード順）</li></ul>'
     + '<p class="note">始値・出来高などの条件と残資金、他の候補の成立状況で予定が確定します。</p></div>';
@@ -425,7 +441,7 @@ function lockedStockPanels(selected, entryRule) {
     return '<section class="panel" aria-labelledby="' + id + '"><div class="cloud-section-head"><h2 id="' + id
       + '">' + label + '</h2></div>'
       + '<div class="member-locked-row"><span class="member-locked-message">銘柄・詳細は<wbr>プレミアム会員限定</span>'
-      + purchase + '</div>' + (key === 'activity' ? entryRulesMarkup(selected, entryRule) : '') + '</section>';
+      + purchase + '</div>' + (key === 'activity' ? entryRulesMarkup(selected, entryRule, { locked:true }) : '') + '</section>';
   }).join('');
 }
 function freeHistoryRows(rows) {

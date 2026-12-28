@@ -191,6 +191,10 @@
    const entryPrice=!chartAllowed||!showEntryPrice?'':started
     ?datePrice('仮想開始価格',{date:started.entry_date,price:started.entry_price_nominal})
     :row.entry?.status==='verified'?datePrice('開始価格（参考）',row.entry):'';
+   // The next order can differ from an existing holding. Use only this episode's quantity.
+   const shares=started?.shares;
+   const quantity=chartAllowed&&showEntryPrice&&Number.isSafeInteger(shares)&&shares>0
+    ?'<div><dt>'+(trade?'仮想決済株数':'仮想保有株数')+'</dt><dd>'+shares.toLocaleString('ja-JP')+'株</dd></div>':'';
    let outcome='<div><dt>個別成績</dt><dd>未確定</dd></div>';
    const settled=chartAllowed?settledProfit(trade):null;
    if(settled){
@@ -203,7 +207,7 @@
    const chart=chartAllowed?'<a class="button-link cloud-stock-action" href="https://jp.tradingview.com/chart/?symbol=TSE%3A'+encodeURIComponent(symbol)+'" target="_blank" rel="noopener noreferrer">チャート</a>':'';
    const analysis=chartAllowed&&adapter?adapter.fundamentalMarkup(row):'';
    const basis=dashboardYear&&(trade||stillOpen)?'<p class="note">'+esc(dashboardYear.period[0].slice(0,4))+'年の独立試算</p>':'';
-   return '<div class="cloud-stock-detail"><dl class="scenario-stats">'+actual+signal+entryPrice+outcome+'</dl>'+basis+'<div class="actions">'+analysis+chart+(analysis?'':'<small class="note">ファンダ分析 未確認</small>')+'</div></div>';
+   return '<div class="cloud-stock-detail"><dl class="scenario-stats">'+actual+signal+entryPrice+quantity+outcome+'</dl>'+basis+'<div class="actions">'+analysis+chart+(analysis?'':'<small class="note">ファンダ分析 未確認</small>')+'</div></div>';
   };
  }
 
@@ -285,9 +289,13 @@
   // The legacy owner page has no published preferences. Shared references carry
   // the rule used for their own simulation, including days with no candidates.
   const {base_shares:shares,per_order_cap_yen:orderCap}=preferences??{base_shares:100,per_order_cap_yen:340000};
-  if(!Number.isSafeInteger(shares)||shares<=0||!Number.isSafeInteger(orderCap)||orderCap<=0)throw Error('entry_rule_invalid');
-  const capText=orderCap%10000===0?(orderCap/10000)+'万円':orderCap.toLocaleString('ja-JP')+'円';
-  const priceText=orderCap%shares===0?'（始値'+(orderCap/shares).toLocaleString('ja-JP')+'円以下）':'';
+  const monthly=preferences?.monthly_sizing===true;
+  const pending=monthly&&shares===null&&orderCap===null;
+  if(!pending&&(!Number.isSafeInteger(shares)||shares<=0||!Number.isSafeInteger(orderCap)||orderCap<=0
+   ||monthly&&(shares%100!==0||orderCap!==shares*3400)))throw Error('entry_rule_invalid');
+  const capText=pending?'':orderCap%10000===0?(orderCap/10000)+'万円':orderCap.toLocaleString('ja-JP')+'円';
+  const priceText=!pending&&orderCap%shares===0?'（始値'+(orderCap/shares).toLocaleString('ja-JP')+'円以下）':'';
+  const orderText=pending?'次の取引日の買付株数は未確定':'次の営業日の始値で'+shares+'株'+capText+'以内'+priceText;
   const references=events.filter(e=>e.session===s.as_of&&Object.hasOwn(referenceLabels,e.kind))
    .sort((a,b)=>(a.kind==='ENTRY_CANDIDATE'?0:1)-(b.kind==='ENTRY_CANDIDATE'?0:1)||a.symbol.localeCompare(b.symbol));
   const referenceRows=references.map(e=>{
@@ -296,9 +304,9 @@
    const planned=entryPlan?.available===true?entryPlan.rows.find(row=>episodeKey(row)===episodeKey(e)):null;
    const planText=planned?(planned.status==='PLANNED_CONDITIONAL'?'開始予定（始値などの条件つき）'
     :planned.status==='DAILY_CAP_STANDBY'?'補欠候補（先順位の判定次第）':'見送り予定 · '+(entryReasons[planned.status]??'判定未確認')):'';
-   const limit=candidate?'<p class="note">開始条件：次の営業日の始値で'+shares+'株'+capText+'以内'+priceText+'</p>'
+   const limit=candidate?'<p class="note">開始条件：'+orderText+'</p>'
     +(planText?'<p class="note" data-entry-plan="'+esc(planned.status)+'">'+esc(planText)+'</p>':'')
-    +(close&&close.price*shares>orderCap?'<span class="badge">現在の株価では注文上限超過</span>':''):'';
+    +(!pending&&close&&close.price*shares>orderCap?'<span class="badge">現在の株価では注文上限超過</span>':''):'';
    return {primary:candidate,markup:'<article data-reference-kind="'+esc(e.kind)+'" data-reference-symbol="'+esc(e.symbol)
     +'" data-reference-name="'+esc(names.get(e.symbol)?.companyName||e.symbol)+'">'+stock(e.symbol)
     +'<span class="badge">'+referenceLabels[e.kind]+'</span>'
@@ -311,7 +319,9 @@
   if(defensive&&(!Number.isSafeInteger(trial.max_positions)||trial.max_positions<=0
    ||!Number.isSafeInteger(trial.exit_sessions)||trial.exit_sessions<=0))throw Error('entry_rule_invalid');
   const limits=defensive?' data-max-positions="'+trial.max_positions+'" data-exit-sessions="'+trial.exit_sessions+'"':'';
-  const referenceCards='<div class="cloud-reference-events" data-base-shares="'+shares+'" data-order-cap-yen="'+orderCap+'"'+limits+'><h3>仮想保有開始候補・終了銘柄</h3>'
+  const orderAttributes=(pending?'':' data-base-shares="'+shares+'" data-order-cap-yen="'+orderCap+'"')
+   +(monthly?' data-monthly-sizing="true"':'');
+  const referenceCards='<div class="cloud-reference-events"'+orderAttributes+limits+'><h3>仮想保有開始候補・終了銘柄</h3>'
    +'<div class="cloud-card-sort" role="group" aria-label="記録の並び順">'
    +[['kind','候補を先に'],['symbol','コード順'],['name','銘柄名順']].map(([value,label])=>'<button type="button" data-reference-sort="'+value+'" aria-pressed="'+(value==='kind')+'">'+label+'</button>').join('')
    +'</div><div class="cloud-stock-grid" data-reference-cards>'+(primaryCards.map(card=>card.markup).join('')

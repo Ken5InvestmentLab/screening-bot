@@ -34,6 +34,38 @@ test('shared orders use the same 340,000 yen limit in every mode without changin
  }
 });
 function before(){const result=replay({calendar:calendar.slice(0,-1),intents,quotes},prefs,{trialPreset:'profit'});return {...result,period:[calendar[0],calendar[7]]};}
+test('next-session monthly lots match the replay across New Year, including cash-limited and rejected rows',()=>{
+ const days=['2026-12-29','2026-12-30','2027-01-04','2027-01-05','2027-01-06'];
+ const signals=['1111','2222','3333','4444'].map((symbol,i)=>intent(symbol,days[i],days[i]));
+ const options={trialPreset:'profit',exitPolicy:OPEN_EXIT_POLICY,monthlySizing:true};
+ const prices={get(symbol,day){
+  const open={1111:1000,2222:3400,3333:1100,4444:100}[symbol];
+  // December closes at 2,000,000 yen including the first holding. It falls back
+  // to 1,000,000 at the next close, without changing January's new entries.
+  const close=symbol==='1111'&&day===days[1]?11000:open;
+  return {...quote,open,high:Math.max(open,close)+1,low:open-1,close,actual_close:close};
+ }};
+ function through(i){
+  const dates=days.slice(0,i+1);
+  return {...replay({calendar:dates,intents:signals.slice(0,i+1),quotes:prices},SHARED_TRIAL_DEFAULTS,options),
+   period:[dates[0],dates.at(-1)]};
+ }
+ for(const [i,limit] of [[1,3400],[2,1100],[3,null]]){
+  const result=through(i);
+  assert.equal(result.daily.at(-1).equity_diagnostic,i===1?2_000_000:1_000_000);
+  const plan=planNextEntries({asOf:days[i],nextSession:days[i+1],intents:signals.slice(0,i+1),result,
+   quotes:{get:()=>assert.fail('next opening price is unknown')}},SHARED_TRIAL_DEFAULTS,options);
+  assert.equal(plan.monthly_sizing,true);
+  assert.equal(plan.base_shares,200);
+  assert.equal(plan.per_order_cap_yen,680_000);
+  assert.deepEqual(plan.rows.map(row=>[row.status,row.max_opening_yen]),
+   [[limit===null?'CASH_INSUFFICIENT':'PLANNED_CONDITIONAL',limit]]);
+  const actual=through(i+1);
+  assert.equal(actual.orders.at(-1).status,limit===null?'CASH_INSUFFICIENT':'FILLED');
+  assert.equal(actual.open_positions['1111'].shares,100);
+  if(limit!==null)assert.equal(actual.open_positions[signals[i].symbol].shares,plan.base_shares);
+ }
+});
 test('evening plan and actual replay share the same slot priority including same-open exits',()=>{
  const result=before();assert.equal(Object.keys(result.open_positions).length,1);
  const plan=planNextEntries({asOf:calendar[7],nextSession:calendar[8],intents,result,

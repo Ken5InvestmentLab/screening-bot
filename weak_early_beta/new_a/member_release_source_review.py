@@ -78,6 +78,7 @@ DEFENSIVE_LIMITS_REVIEW_SCHEMA = "NEW_A_MEMBER_DEFENSIVE_LIMITS_SUCCESSOR_SOURCE
 MEMBER_LINKS_REVIEW_SCHEMA = "NEW_A_MEMBER_CAMPAIGN_LINKS_SUCCESSOR_SOURCE_REVIEW_V1"
 PRICE_LABELS_REVIEW_SCHEMA = "NEW_A_MEMBER_PRICE_LABELS_SUCCESSOR_SOURCE_REVIEW_V1"
 SCROLL_POSITION_REVIEW_SCHEMA = "NEW_A_MEMBER_SCROLL_POSITION_SUCCESSOR_SOURCE_REVIEW_V1"
+MONTHLY_SIZING_REVIEW_SCHEMA = "NEW_A_MEMBER_MONTHLY_SIZING_SUCCESSOR_SOURCE_REVIEW_V1"
 RESEARCH_PROCEDURE_REVIEW_SCHEMA = "NEW_A_MEMBER_RESEARCH_PROCEDURE_SUCCESSOR_SOURCE_REVIEW_V1"
 HISTORY_CAPACITY_REVIEW_SCHEMA = "NEW_A_MEMBER_HISTORY_CAPACITY_SUCCESSOR_SOURCE_REVIEW_V1"
 DIVIDEND_BADGE_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_BADGE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -94,6 +95,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    MONTHLY_SIZING_REVIEW_SCHEMA,
     RESEARCH_PROCEDURE_REVIEW_SCHEMA,
     HISTORY_CAPACITY_REVIEW_SCHEMA,
     DIVIDEND_BADGE_REVIEW_SCHEMA,
@@ -1458,6 +1460,37 @@ _DIVIDEND_BADGE_PRODUCT_PATHS = frozenset({
 })
 _DIVIDEND_BADGE_PRODUCT_SHA256 = 'f6399027c319467e5264894076c3417579adb6369c92cee3f1294d061b9224e6'
 
+_MONTHLY_SIZING_BASELINE = '70b9f7d264423dc5c2e6b65e31d039cee775d6a9'
+_MONTHLY_SIZING_PRODUCT_PATHS = frozenset({
+    'tests/cloud_bundle_sync.test.cjs',
+    'tests/new_a_dashboard_details.test.cjs',
+    'tests/new_a_entry_plan.test.cjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_monthly_sizing.test.cjs',
+    'tests/new_a_role_presentation_candidate.test.cjs',
+    'tests/test_new_a_member_publisher.py',
+    'tests/test_new_a_notification_assets.py',
+    'weak-early-beta-gate/package.json',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/finite-controller.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/owner-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/engine/dataset-runtime.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/frame.html',
+    'weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html',
+    'weak-early-beta-gate/scripts/new-a-ui-source/reference-history.cjs',
+    'weak-early-beta-gate/scripts/prepare-new-a-entry-plan.cjs',
+    'weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs',
+    'weak-early-beta-gate/src/new-a-member-reference.ts',
+    'weak-early-beta-gate/src/new-a-member-services.ts',
+    'weak_early_beta/new_a/member_reference_publication.py',
+    'weak_early_beta/new_a/notifications.py',
+})
+_MONTHLY_SIZING_ADDITIONS = frozenset({'tests/new_a_monthly_sizing.test.cjs'})
+_MONTHLY_SIZING_PRODUCT_SHA256 = 'b208e91a5da51eb479c720dac80dadfc03a4dec88cc94e99915ee5626ada5811'
+
 _RESEARCH_PROCEDURE_BASELINE = 'cf0e56bbf91a0d5a44d432c0171c05b4fa85ee88'
 _RESEARCH_PROCEDURE_PRODUCT_PATHS = frozenset({
     'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
@@ -1478,7 +1511,18 @@ _HISTORY_CAPACITY_PRODUCT_PATHS = frozenset({
 _HISTORY_CAPACITY_PRODUCT_SHA256 = 'bda908770871a6fce3931db6ec94aa441a4ca534abc4c1a297c39d69a63d520b'
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _RESEARCH_PROCEDURE_BASELINE:
+    if baseline == _MONTHLY_SIZING_BASELINE:
+        if (not _MONTHLY_SIZING_PRODUCT_PATHS or not _MONTHLY_SIZING_ADDITIONS
+                or not _MONTHLY_SIZING_ADDITIONS <= _MONTHLY_SIZING_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _MONTHLY_SIZING_PRODUCT_SHA256 or "")):
+            raise ValueError("Monthly sizing product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_MONTHLY_SIZING_ADDITIONS)
+        if paths != _MONTHLY_SIZING_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Monthly sizing successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _MONTHLY_SIZING_PRODUCT_PATHS) != _MONTHLY_SIZING_PRODUCT_SHA256:
+            raise ValueError("Monthly sizing successor differs from the reviewed bytes")
+        schema = MONTHLY_SIZING_REVIEW_SCHEMA
+    elif baseline == _RESEARCH_PROCEDURE_BASELINE:
         if (not _RESEARCH_PROCEDURE_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _RESEARCH_PROCEDURE_PRODUCT_SHA256 or "")):
             raise ValueError("Shared research procedure product bytes are not pinned")
@@ -2184,7 +2228,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

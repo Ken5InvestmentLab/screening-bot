@@ -90,6 +90,55 @@ class MemberReleaseSourceReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "existing tiered audience"):
                 self.inspect()
 
+    def test_monthly_sizing_pins_reviewed_product_snapshot(self):
+        self.assertEqual(review._MONTHLY_SIZING_PRODUCT_PATHS, {
+            "tests/cloud_bundle_sync.test.cjs",
+            "tests/new_a_dashboard_details.test.cjs",
+            "tests/new_a_entry_plan.test.cjs",
+            "tests/new_a_member_consistency.test.cjs",
+            "tests/new_a_member_worker.test.cjs",
+            "tests/new_a_monthly_sizing.test.cjs",
+            "tests/new_a_role_presentation_candidate.test.cjs",
+            "tests/test_new_a_member_publisher.py",
+            "tests/test_new_a_notification_assets.py",
+            "weak-early-beta-gate/package.json",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/finite-controller.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-presentation.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/assets/owner-loader.js",
+            "weak-early-beta-gate/scripts/new-a-ui-source/engine/dataset-runtime.cjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs",
+            "weak-early-beta-gate/scripts/new-a-ui-source/frame.html",
+            "weak-early-beta-gate/scripts/new-a-ui-source/guide-body.html",
+            "weak-early-beta-gate/scripts/new-a-ui-source/reference-history.cjs",
+            "weak-early-beta-gate/scripts/prepare-new-a-entry-plan.cjs",
+            "weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs",
+            "weak-early-beta-gate/src/new-a-member-reference.ts",
+            "weak-early-beta-gate/src/new-a-member-services.ts",
+            "weak_early_beta/new_a/member_reference_publication.py",
+            "weak_early_beta/new_a/notifications.py",
+        })
+        self.assertEqual(review._MONTHLY_SIZING_PRODUCT_SHA256,
+                         "b208e91a5da51eb479c720dac80dadfc03a4dec88cc94e99915ee5626ada5811")
+
+    def test_monthly_sizing_rejects_missing_or_unrelated_additions(self):
+        for additions in (frozenset(), review._MONTHLY_SIZING_ADDITIONS | {"unrelated.py"}):
+            with (self.subTest(additions=additions),
+                  patch.object(review, "_MONTHLY_SIZING_ADDITIONS", additions),
+                  patch.object(review, "_successor_paths", side_effect=AssertionError("invalid additions reached Git"))):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review._member_successor(Path("."), review._MONTHLY_SIZING_BASELINE, AFTER)
+
+    def test_monthly_sizing_rejects_unchanged_role_only_audience(self):
+        self.old_config["name"] = review.acceptance.SERVICE
+        self.old_config["d1_databases"].append(review.MEMBER_BINDING.copy())
+        self.old_config["vars"].update(CLOUD_MEMBER_VIEW_ENABLED="true", CLOUD_MEMBER_AUDIENCE="role_only")
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with patch.object(review, "_MONTHLY_SIZING_BASELINE", BEFORE):
+            with self.assertRaisesRegex(ValueError, "existing tiered audience"):
+                self.inspect()
+
     def test_research_procedure_rejects_unchanged_role_only_audience(self):
         self.old_config["name"] = review.acceptance.SERVICE
         self.old_config["d1_databases"].append(review.MEMBER_BINDING.copy())
@@ -2865,6 +2914,12 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.assertEqual(result["schema"], schema)
             self.assertEqual(result["accepted_owner_source"], baseline)
             self.assertEqual(result["candidate_source"], candidate)
+            delta = subprocess.check_output([
+                "git", "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv",
+                "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--diff-algorithm=myers",
+                "--no-indent-heuristic", baseline, candidate, "--",
+            ], cwd=self.repo)
+            self.assertEqual(result["reviewed_diff_sha256"], hashlib.sha256(delta).hexdigest())
             self.assertEqual(result["member_audience"], "tiered")
             self.assertTrue(result["owner_only_gate_preserved"])
             self.assertEqual(result["member_database_id"], review.MEMBER_BINDING["database_id"])
@@ -2900,6 +2955,14 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                     self.git("commit", "-qm", "Rejected executable disclosure module")
                     with self.assertRaisesRegex(ValueError, "mode or inventory"):
                         review._member_successor(self.repo, baseline, self.git("rev-parse", "HEAD"))
+
+    def test_monthly_sizing_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._MONTHLY_SIZING_BASELINE, "70b9f7d264423dc5c2e6b65e31d039cee775d6a9")
+        self.assertEqual(review._MONTHLY_SIZING_ADDITIONS, {"tests/new_a_monthly_sizing.test.cjs"})
+        self._check_disclosure_source("_MONTHLY_SIZING", review.MONTHLY_SIZING_REVIEW_SCHEMA,
+                                      review._MONTHLY_SIZING_PRODUCT_PATHS,
+                                      "weak-early-beta-gate/scripts/new-a-ui-source/engine/finite-engine.cjs",
+                                      additions=review._MONTHLY_SIZING_ADDITIONS)
 
     def test_research_procedure_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._RESEARCH_PROCEDURE_BASELINE, "cf0e56bbf91a0d5a44d432c0171c05b4fa85ee88")

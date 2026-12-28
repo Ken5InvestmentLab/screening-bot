@@ -260,9 +260,9 @@
     const doc = fragment.ownerDocument || document;
     const labelOf = stat => stat.querySelector(':scope > dt')?.textContent.trim();
     const fields = { '対象日終値':'current', '仮想開始価格':'entry', '開始価格（参考）':'entry',
-      '仮想買付日':'entry-date', '仮想決済予定日':'planned', '検出日終値':'signal',
+      '仮想買付日':'entry-date', '仮想保有株数':'shares', '仮想決済株数':'shares', '仮想決済予定日':'planned', '検出日終値':'signal',
       '仮想保有 評価損益':'outcome', '仮想決済 成績':'outcome', '個別成績':'outcome' };
-    const order = ['current','signal','entry','entry-date','planned','settled','outcome'];
+    const order = ['current','signal','entry','entry-date','shares','planned','settled','outcome'];
     const compact = value => value.replace(/[+\s,（）()]/g, '').replace(/−/g, '-');
     const statFrom = (label, nodes, field) => {
       const stat=doc.createElement('div'),dt=doc.createElement('dt'),dd=doc.createElement('dd');
@@ -471,9 +471,12 @@
       if (heading) heading.textContent = '銘柄一覧';
       group.querySelector(':scope > [data-common-entry-rules]')?.remove();
       // Read the rule from this exact dashboard. Before V6 both attributes are absent.
-      const { baseShares, orderCapYen, maxPositions, exitSessions } = group.dataset ?? {};
-      const entryRule = [baseShares,orderCapYen,maxPositions,exitSessions].every(value => value === undefined) ? null
-        : { base_shares: Number(baseShares), per_order_cap_yen: Number(orderCapYen),
+      const { baseShares, orderCapYen, maxPositions, exitSessions, monthlySizing } = group.dataset ?? {};
+      if (monthlySizing !== undefined && monthlySizing !== 'true') throw Error('entry_rule_invalid');
+      const pending = monthlySizing === 'true' && baseShares === undefined && orderCapYen === undefined;
+      const entryRule = [baseShares,orderCapYen,maxPositions,exitSessions,monthlySizing].every(value => value === undefined) ? null
+        : { base_shares: pending ? null : Number(baseShares), per_order_cap_yen: pending ? null : Number(orderCapYen),
+            monthly_sizing: monthlySizing === 'true',
             ...(maxPositions !== undefined || exitSessions !== undefined
               ? {max_positions:Number(maxPositions),exit_sessions:Number(exitSessions)} : {}) };
       group.insertAdjacentHTML('afterbegin', g.NewAMemberPresentation.entryRulesMarkup(selected, entryRule));

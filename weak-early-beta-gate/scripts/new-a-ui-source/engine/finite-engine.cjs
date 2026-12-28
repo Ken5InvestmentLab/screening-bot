@@ -59,12 +59,23 @@ function admissionStatus(e,{prefs,positions,free,admitted,unresolved,quotes,forc
  if(admitted>=free)return 'CAPACITY';
  return null;
 }
-function planNextEntries({asOf,nextSession,intents,result,quotes,restrictionExits=[]},preferences,{trialPreset='profit'}={}){
+// Shared simulations only. Both the prior-evening plan and the actual replay
+// use the same closing valuation, including payments posted at that close.
+function monthlyOrder(equity){
+ if(!finite(equity)||equity<0)throw Error('monthly_equity_invalid');
+ const units=Math.max(1,Math.floor((equity+EPS)/1_000_000));
+ if(!Number.isSafeInteger(340_000*units))throw Error('monthly_order_invalid');
+ return {base_shares:100*units,per_order_cap_yen:340_000*units};
+}
+function sameMonth(a,b){return a.slice(0,7)===b.slice(0,7);}
+function planNextEntries({asOf,nextSession,intents,result,quotes,restrictionExits=[]},preferences,{trialPreset='profit',monthlySizing=false}={}){
  const trial=trialTerms(trialPreset),prefs=trialPreferences(preferences,trial);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(asOf)||!/^\d{4}-\d{2}-\d{2}$/.test(nextSession)||nextSession<=asOf||!Array.isArray(intents))throw Error('entry_plan_context');
  if(result?.resolved!==true||result.period?.at(-1)!==asOf)return {available:false,rows:[]};
  const last=result.daily.at(-1),positions=new Set(Object.keys(result.open_positions)),free=Math.max(0,prefs.max_positions-positions.size);
  if(last?.date!==asOf||!finite(last.cash)||last.cash<0)throw Error('entry_plan_cash');
+ if(Boolean(result.monthly_order)!==monthlySizing)throw Error('entry_plan_sizing_mismatch');
+ const order=monthlySizing?(sameMonth(asOf,nextSession)?result.monthly_order:monthlyOrder(last.equity_diagnostic)):prefs;
  const pending=intents.filter(e=>e.trigger_date===asOf).slice().sort(compare);
  let admitted=0;
  const rows=pending.map(e=>{
@@ -73,11 +84,12 @@ function planNextEntries({asOf,nextSession,intents,result,quotes,restrictionExit
   const dailyStandby=!reason&&trial&&trial.daily_fill_cap!==null&&admitted>trial.daily_fill_cap;
   // This is a limit, not a forecast of the unknown next opening price. Later
   // candidates also depend on cash consumed by earlier successful entries.
-  const maxOpening=Math.floor(Math.min(prefs.per_order_cap_yen,last.cash/(1+prefs.cost_percent/100))*100/prefs.base_shares)/100;
+  const maxOpening=Math.floor(Math.min(order.per_order_cap_yen,last.cash/(1+prefs.cost_percent/100))*100/order.base_shares)/100;
   const status=reason??(last.cash===0?'CASH_INSUFFICIENT':dailyStandby?'DAILY_CAP_STANDBY':'PLANNED_CONDITIONAL');
   return {...e,status,max_opening_yen:status==='PLANNED_CONDITIONAL'||status==='DAILY_CAP_STANDBY'?maxOpening:null};
  });
- return {available:true,as_of:asOf,next_session:nextSession,open_slots:free,cash_yen:last.cash,rows};
+ return {available:true,as_of:asOf,next_session:nextSession,open_slots:free,cash_yen:last.cash,rows,
+  ...(monthlySizing?{monthly_sizing:true,...order}:{})};
 }
 // Entitlement is determined before ex-day orders and before that day's split.
 // Payment is posted once after the session, even if the position has since closed.
@@ -145,8 +157,11 @@ function summarize(result,cash0){
  }
  return {resolved,counts,yearly,metrics:{initialCash:cash0,endEquity:resolved?end:null,netProfit:resolved?end-cash0:null,realizedProfit:resolved?realized:null,unrealizedProfit:resolved?end-cash0-realized-income:null,...(result.dividends?{dividendIncome:resolved?income:null}:{}),maxDrawdown:resolved?dd:null,requiredCash:resolved?result.required_cash:null,fills:counts.FILLED||0,closed:trades.length,open:Object.keys(open_positions).length,unresolvedCount:unresolved.length,winRate:resolved&&trades.length?wins.length/trades.length:null,meanReturnPct:resolved?average(trades,'return')===null?null:average(trades,'return')*100:null,medianReturnPct:resolved&&returns.length?(returns[Math.floor((returns.length-1)/2)]+returns[Math.floor(returns.length/2)])/2:null,averageWinYen:resolved?average(wins,'profit'):null,averageLossYen:resolved?average(losses,'profit'):null,totalWinYen:resolved?sum(wins,'profit'):null,totalLossYen:resolved?sum(losses,'profit'):null}};
 }
-function replay({calendar,intents,quotes,restrictionExits=[],dividends},preferences,{variableShares=false,exitPolicy=null,trialPreset=null,legacyProjection=false}={}){
+function replay({calendar,intents,quotes,restrictionExits=[],dividends},preferences,{variableShares=false,exitPolicy=null,trialPreset=null,legacyProjection=false,monthlySizing=false}={}){
  const trial=trialTerms(trialPreset,legacyProjection),prefs=trialPreferences(preferences,trial);
+ const monthly=monthlySizing===true&&trial!==null&&!legacyProjection;
+ if(monthly&&variableShares)throw Error('monthly_variable_shares');
+ let order=monthly?monthlyOrder(prefs.initial_cash_yen):prefs;
  const policy=validateExitPolicy(exitPolicy),timing=trial?'OPEN':prefs.exit_endpoint==='d6_open'?'OPEN':'CLOSE';
  if(!Array.isArray(calendar)||!calendar.length||new Set(calendar).size!==calendar.length||calendar.some((d,i)=>!/^\d{4}-\d{2}-\d{2}$/.test(d)||(i&&d<=calendar[i-1])))throw Error('calendar_invalid');
  if(!Array.isArray(restrictionExits)||restrictionExits.some(r=>!r||!/^[0-9A-Z]{4}$/.test(r.symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(r.confirmed_on)||!/^\d{4}-\d{2}-\d{2}$/.test(r.exit_date)||r.exit_date<=r.confirmed_on||!['整理銘柄入り','上場廃止決定'].includes(r.reason)))throw Error('restriction_exit_invalid');
@@ -221,6 +236,12 @@ function replay({calendar,intents,quotes,restrictionExits=[],dividends},preferen
  }
  for(let i=0;i<calendar.length;i++){
   const dt=calendar[i],pending=[...(byday.get(i)||[])].sort(compare),admitted=[],free=prefs.max_positions-positions.size;
+  if(monthly&&i>0&&!sameMonth(calendar[i-1],dt)){
+   const close=daily.at(-1);
+   // Never substitute a partial or stale month-end mark, or a later price.
+   if(close.unresolved||!finite(close.equity_diagnostic))trouble(close.date,null,'MONTH_END_EQUITY_UNAVAILABLE');
+   else order=monthlyOrder(close.equity_diagnostic);
+  }
   if(ledger)ledger.capture(i,positions);
   for(const e of pending){
    const row={...e,order_date:dt,arm:'watch',status:null,entry_cost:null};delete row.trigger_date;
@@ -250,14 +271,14 @@ function replay({calendar,intents,quotes,restrictionExits=[],dividends},preferen
    if(trial&&trial.daily_fill_cap!==null&&filledToday>=trial.daily_fill_cap){row.status='DAILY_FILLED_CAP';orders.push(row);continue;}
    const s=row.symbol,r=quotes.get(s,dt);let price;
    if(valid(r))price=r.open*r.actual_close/r.close;else{const prev=i?quotes.get(s,calendar[i-1]):null;price=valid(prev)?prev.actual_close:Infinity;}
-   const qty=variableShares&&Number.isFinite(price)?Math.floor(prefs.per_order_cap_yen/(price*100))*100:prefs.base_shares;
-   if(!qty||(!variableShares&&qty*price>prefs.per_order_cap_yen+EPS)){row.status='LOT_EXCEEDS_ALLOCATION';orders.push(row);continue;}
+   const qty=variableShares&&Number.isFinite(price)?Math.floor(order.per_order_cap_yen/(price*100))*100:order.base_shares;
+   if(!qty||(!variableShares&&qty*price>order.per_order_cap_yen+EPS)){row.status='LOT_EXCEEDS_ALLOCATION';orders.push(row);continue;}
    const cost=qty*price*(1+prefs.cost_percent/100);row.entry_cost=Number.isFinite(cost)?cost:null;
    if(cost>budget+EPS)row.status='CASH_INSUFFICIENT';
    else{
     budget-=cost;
     if(!valid(r,true))row.status='UNFILLED';else if(r.high===r.low)row.status='UNFILLED_UNCERTAIN_ONE_PRICE';
-    else{row.status='FILLED';filledToday++;cash-=cost;minimum=Math.min(minimum,cash);const exit=trial?{sessions:trial.exit_sessions,timing:'OPEN',endpoint:'trial_open'}:exitTerms(prefs.exit_endpoint,dt,policy),position={shares:qty,factor:r.close/r.actual_close,entry_cost:cost,entry_date:dt,entry_price_nominal:price,entry_i:i,exit_i:i+exit.sessions-1,candidate_date:row.candidate_date,episode_id:row.episode_id,actions:0,last_mark:cost};if(!trial&&prefs.exit_endpoint==='d6_open'&&exit.endpoint==='d5_open')Object.assign(position,{exit_endpoint:'d5_open',exit_policy_version:OPEN_EXIT_POLICY_VERSION});positions.set(s,position);}
+    else{row.status='FILLED';filledToday++;cash-=cost;minimum=Math.min(minimum,cash);const exit=trial?{sessions:trial.exit_sessions,timing:'OPEN',endpoint:'trial_open'}:exitTerms(prefs.exit_endpoint,dt,policy),position={shares:qty,...(monthly?{entry_shares:qty}:{}),factor:r.close/r.actual_close,entry_cost:cost,entry_date:dt,entry_price_nominal:price,entry_i:i,exit_i:i+exit.sessions-1,candidate_date:row.candidate_date,episode_id:row.episode_id,actions:0,last_mark:cost};if(!trial&&prefs.exit_endpoint==='d6_open'&&exit.endpoint==='d5_open')Object.assign(position,{exit_endpoint:'d5_open',exit_policy_version:OPEN_EXIT_POLICY_VERSION});positions.set(s,position);}
    }
    orders.push(row);
   }
@@ -289,6 +310,6 @@ function replay({calendar,intents,quotes,restrictionExits=[],dividends},preferen
   if(ledger)cash+=ledger.post(dt);
   const equity=cash+holdings;daily.push({date:dt,cash,holdings_value:holdings,equity_diagnostic:equity,positions:positions.size,unresolved:!!unresolved.length,stale_marks:stale,cash_fraction:equity?cash/equity:null});
  }
- const result={daily,orders,trades,unresolved,...(ledger?{dividends:ledger.payments}:{}),open_positions:Object.fromEntries(positions),required_cash:prefs.initial_cash_yen-minimum},output={...result,...summarize(result,prefs.initial_cash_yen)};if(trial)output.trial_policy={...trial,purchase_day_is_one:true,timing:'OPEN',execution_status:'ANALYTICS_SIMULATION_ONLY'};else if(prefs.exit_endpoint==='d6_open'&&policy)output.exit_policy=policy;return output;
+ const result={daily,orders,trades,unresolved,...(monthly?{monthly_order:order}:{}),...(ledger?{dividends:ledger.payments}:{}),open_positions:Object.fromEntries(positions),required_cash:prefs.initial_cash_yen-minimum},output={...result,...summarize(result,prefs.initial_cash_yen)};if(trial)output.trial_policy={...trial,purchase_day_is_one:true,timing:'OPEN',execution_status:'ANALYTICS_SIMULATION_ONLY'};else if(prefs.exit_endpoint==='d6_open'&&policy)output.exit_policy=policy;return output;
 }
 module.exports={valid,validatePreferences,compare,replay,summarize,exitTerms,validateExitPolicy,OPEN_EXIT_POLICY_VERSION,trialTerms,trialPreferences,TRIAL_PRESETS,planNextEntries};

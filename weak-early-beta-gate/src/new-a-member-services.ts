@@ -1,6 +1,6 @@
 import { completedHistoryRequest, completedFundamentalRequest, closedAtPreset } from './new-a-completed-history';
 import type { MemberTier, RoleIdentity, RoleServices } from './new-a-role-facade';
-import { usesDefensiveRule, defensiveRule, sharedCapSchema, memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
+import { currentReferenceSchema, usesDefensiveRule, defensiveRule, sharedCapSchema, memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
 import { SHARED_TRIAL_DEFAULTS } from './new-a-preferences';
 import { validateRows } from './new-a-member-projection';
 import { memberFrame } from './new-a-member-frame.generated';
@@ -163,11 +163,14 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
         // A V6 fallback already uses 340,000 yen but still settles on day five.
         // Both tiers need the rules of the exact settled-history snapshot.
         const { base_shares, per_order_cap_yen } = SHARED_TRIAL_DEFAULTS;
+        // V11 describes the unit, never a live holding or the next order's actual size.
+        const orderUnit = { base_shares, per_order_cap_yen,
+          ...(verifiedSchemas.has(currentReferenceSchema) ? { monthly_sizing: true } : {}) };
         const currentDisplay = Array.from(verifiedSchemas).some(usesDefensiveRule);
         const entry_rule = currentDisplay && level === 'defensive'
-          ? { base_shares, per_order_cap_yen, ...defensiveRule }
+          ? { ...orderUnit, ...defensiveRule }
           : tier === 'free' && (currentDisplay || verifiedSchemas.has(sharedCapSchema))
-            ? { base_shares, per_order_cap_yen } : undefined;
+            ? orderUnit : undefined;
         return json({...capture,entry_rule,page:Number(raw),pages,rows:page.rows.map((row:Record<string,unknown>)=>({
           date:row.date,symbol:row.symbol,state:'HOLD_ENDED'}))});
         }

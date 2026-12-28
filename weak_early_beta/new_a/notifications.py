@@ -224,9 +224,21 @@ def _summary_details(root, snapshot):
         }
     plan = _verified_entry_plan(root, snapshot, next_date)
     if plan is not None:
+        if candidates and plan.get("available") is False:
+            # The unit rule is known, but a missing account cannot confirm a lot count.
+            details["next_session_entries"]["monthly_sizing_pending"] = True
         if candidates and plan.get("available") is True:
             if {row['symbol'] for row in plan['rows']} != {event['symbol'] for event in candidates}:
                 raise ValueError('entry plan candidates differ from the daily snapshot')
+            if plan.get("monthly_sizing") is True:
+                # Use the next session's terms even for rejected or standby rows.
+                # Today's assets alone do not determine the lot count mid-month.
+                order = details["next_session_entries"]["shared_order"]
+                shares, cap = plan.get("base_shares"), plan.get("per_order_cap_yen")
+                if (type(shares) is not int or shares <= 0 or shares % order["base_shares"]
+                        or type(cap) is not int or cap != shares // order["base_shares"] * order["per_order_cap_yen"]):
+                    raise ValueError("monthly order differs from the shared unit rule")
+                order.update(base_shares=shares, per_order_cap_yen=cap)
             details["next_session_entries"]["entry_plan"] = {
                 key: value for key, value in plan.items()
                 if key not in {"portfolio_assets", "next_session_exits", "next_session_exits_status"}
@@ -262,6 +274,9 @@ def _verified_entry_plan(root, snapshot, next_date):
             or plan.get('snapshot_sha256') != snapshot['payload_sha256']
             or type(plan.get('available')) is not bool or not isinstance(plan.get('rows'), list)):
         raise ValueError('entry plan generation differs')
+    if plan["available"] and (plan.get("monthly_sizing") is not True
+                              or plan.get("as_of") != snapshot["as_of"] or plan.get("next_session") != next_date):
+        raise ValueError("monthly entry plan session differs")
     if plan['available'] is False and "portfolio_assets" not in plan:
         return None
     return plan
@@ -450,9 +465,17 @@ def _entry_conditions_field(entries):
         daily_cap = entries["shared_order"]["profit_daily_fill_cap"]
         priority = (f"利益優先：優先順で1日最大{daily_cap}件" if daily_cap is not None
                     else "利益優先：候補の優先順で判定")
+        monthly = plan and plan.get("monthly_sizing") is True
+        terms = f"{shares:,}株・1注文{cap_text}まで"
+        if entries.get("monthly_sizing_pending") is True:
+            terms = f"株数・注文上限は未確定（始値{limit}）"
+        elif not plan or (monthly and not any(row["status"] == "PLANNED_CONDITIONAL" for row in plan["rows"])):
+            terms += f"（始値{limit}）"
+        if monthly:
+            terms += "\n・翌月の新規買付は月末の総資産100万円ごとに100株（最低100株）"
         return {
             "name": "開始条件",
-            "value": (f"・{shares:,}株・1注文{cap_text}まで" + ("" if plan else f"（始値{limit}）") + "\n"
+            "value": (f"・{terms}\n"
                       f"・{cash_rule}・保有枠（最大{max_positions:,}銘柄）以内／同じ銘柄の重複なし\n"
                       "・有効な日足・正の出来高・高値と安値の差を確認\n"
                       f"{priority}"

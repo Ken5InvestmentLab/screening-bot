@@ -1064,7 +1064,8 @@ function fixture(t) {
     ['defensive', 'medium', 'return_priority'].map(preset => page + '.' + preset));
   keys.push('data.dashboard', 'data.analytics', ...[
     'defensive', 'medium', 'return_priority'].map(preset => 'data.chart.' + preset),
-    completed, 'history.closed.return_priority.index', 'history.closed.defensive.1', 'history.closed.defensive.index');
+    completed, 'history.closed.return_priority.index', 'history.closed.defensive.1', 'history.closed.defensive.index',
+    'history.closed.medium.1', 'history.closed.medium.index');
   function add(schema, label, ready = true, alter = () => {}, display = (_item, text) => text) {
     const identity = sourceIdentity + '\n' + schema;
     const chunks = [];
@@ -1072,6 +1073,8 @@ function fixture(t) {
       const markup = display(item, item.startsWith('data.') ? (item === 'data.analytics' ? '[{},{},{}]' : '[]')
         : item === 'history.closed.defensive.1' ? JSON.stringify({page:1,rows:[{date:'2026-11-02',symbol:'1234',label,
           levels:[['FILLED',true,['2026-11-04',1000,100,100000],['2026-11-11',1020,2000,0.02]],null,null]}]})
+        : item === 'history.closed.medium.1' ? JSON.stringify({page:1,rows:[{date:'2026-11-02',symbol:'1234',label,
+          levels:[null,['FILLED',true,['2026-11-04',1000,100,100000],['2026-11-10',1020,2000,0.02]],null]}]})
         : item === completed ? JSON.stringify({ page: 1, rows: [{ date: '2026-11-02', symbol: '1234', label,
           levels: [null, null, ['HOLD_ENDED', true, ['2026-11-04', 1000, 100, 0], ['2026-11-13', 1020, 2000, 2]]] }] })
         : item.endsWith('.index') ? '{"names":[],"rows":[["2026-11-02","1234",null]]}'
@@ -1254,14 +1257,56 @@ test('V8 dividends and V9 presentation wait for READY and keep V7 history rules 
   const retainedV9 = f.rows(v9.identity);
   const v10 = f.add('NEW_A_MEMBER_REFERENCE_V10', 'v10', false, undefined, (item, text) =>
     item === 'data.chart.medium' ? equity : sample(item, text));
-  assert.equal(reference.currentReferenceSchema, 'NEW_A_MEMBER_REFERENCE_V10');
   await verify('v9');
   v10.activate();
   await verify('v10');
   assert.deepEqual(f.rows(v9.identity), retainedV9);
 });
 
-test('corrupt READY V5 through V10 displays never fall back to earlier data', async t => {
+test('V11 switches all three levels to monthly units only for the same verified READY display', async t => {
+  const { memberServices } = modules().load('new-a-member-services');
+  const f = fixture(t);
+  assert.equal(reference.currentReferenceSchema, 'NEW_A_MEMBER_REFERENCE_V11');
+  const old = f.add('NEW_A_MEMBER_REFERENCE_V10', 'v10');
+  const retained = f.rows(old.identity);
+  const marker = f.db.prepare('SELECT * FROM private_projection_ready').get();
+  const next = f.add('NEW_A_MEMBER_REFERENCE_V11', 'v11', false);
+  const history = (preset, tier, reader = f.reader) =>
+    memberServices({ current: async () => source, reference: reader }, 'local-secret').aggregate(
+      new Request('https://example.test/api/cloud/new-a-view/history.json?preset=' + preset), 'user', tier);
+  async function verify(label) {
+    for (const preset of ['defensive', 'medium', 'return_priority']) {
+      for (const page of ['dashboard', 'analytics']) {
+        const item = page + '.' + preset;
+        assert.equal(await f.reader(source, item), '<section>' + label + ':' + item + '</section>');
+      }
+      const unit = { base_shares: 100, per_order_cap_yen: 340000,
+        ...(label === 'v11' ? { monthly_sizing: true } : {}) };
+      for (const tier of ['free', 'premium']) {
+        const body = await (await history(preset, tier)).json();
+        const rule = preset === 'defensive' ? { ...unit, exit_sessions: 6, max_positions: 4 }
+          : tier === 'free' ? unit : undefined;
+        assert.deepEqual(body.entry_rule, rule);
+        assert.deepEqual(body.rows, [{ date: '2026-11-02', symbol: '1234', state: 'HOLD_ENDED' }]);
+      }
+    }
+    assert.deepEqual(f.rows(old.identity), retained);
+    assert.deepEqual(f.db.prepare('SELECT * FROM private_projection_ready').get(), marker);
+  }
+  await verify('v10');
+  let index;
+  const mixed = await history('medium', 'free', async (src, item, seen) => {
+    if (item.endsWith('.index')) return index = f.reader(src, item, seen);
+    await index;
+    next.activate();
+    return f.reader(src, item, seen);
+  });
+  assert.equal(mixed.status, 409);
+  assert.deepEqual(await mixed.json(), { error: 'source_changed' });
+  await verify('v11');
+});
+
+test('corrupt READY V5 through V11 displays never fall back to earlier data', async t => {
   const changes = {
     'wrong marker': (f, current) => f.db.prepare(
       'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
@@ -1279,7 +1324,7 @@ test('corrupt READY V5 through V10 displays never fall back to earlier data', as
       'UPDATE private_projection_part SET json=? WHERE identity=? AND idx=10000')
       .run(JSON.stringify({ digest: current.hash, padding: 'x'.repeat(128) }), current.identity),
   };
-  for (const version of [5, 6, 7, 8, 9, 10]) {
+  for (const version of [5, 6, 7, 8, 9, 10, 11]) {
     for (const [name, corrupt] of Object.entries(changes)) await t.test('V' + version + ' ' + name, async t => {
       const f = fixture(t);
       f.add('NEW_A_MEMBER_REFERENCE_V3', 'valid-v3');
@@ -1289,6 +1334,7 @@ test('corrupt READY V5 through V10 displays never fall back to earlier data', as
       if (version >= 8) f.add('NEW_A_MEMBER_REFERENCE_V7', 'valid-v7');
       if (version >= 9) f.add('NEW_A_MEMBER_REFERENCE_V8', 'valid-v8');
       if (version >= 10) f.add('NEW_A_MEMBER_REFERENCE_V9', 'valid-v9');
+      if (version >= 11) f.add('NEW_A_MEMBER_REFERENCE_V10', 'valid-v10');
       const current = f.add('NEW_A_MEMBER_REFERENCE_V' + version, 'current');
       corrupt(f, current);
       await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
@@ -1296,7 +1342,7 @@ test('corrupt READY V5 through V10 displays never fall back to earlier data', as
   }
 });
 
-for (const version of [5, 6, 7, 8, 9, 10]) {
+for (const version of [5, 6, 7, 8, 9, 10, 11]) {
   test('V' + version + ' requires its exact owner generation and requested variant', async t => {
     const current = 'NEW_A_MEMBER_REFERENCE_V' + version;
     const previous = 'NEW_A_MEMBER_REFERENCE_V' + (version - 1);

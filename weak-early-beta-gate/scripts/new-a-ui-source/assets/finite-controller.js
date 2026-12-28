@@ -199,10 +199,23 @@
   const stats=details.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>').join('');
   const trial=r.trial_policy?trialLabel(r.trial_policy):exitLabel(p.exit_endpoint,null,r.exit_policy);
   const unresolved=!r.resolved?'<p role="status" class="note">試算保留'+(r.unresolved[0]?' · '+esc(r.unresolved[0].date)+'以降の資金推移は未計算':'')+'</p>':'';
-  const applied='<dl class="scenario-stats" id="cloud-applied-summary"><div><dt>決済方法</dt><dd>'+esc(trial)+'</dd></div><div><dt>株価上限</dt><dd>'+(p.price_cap_yen===null?'上限なし':yen(p.price_cap_yen))+'</dd></div><div><dt>株数・手数料</dt><dd>'+number(p.base_shares)+'株・片道 '+number(p.cost_percent)+'%</dd></div><div><dt>保有・注文上限</dt><dd>'+number(p.max_positions)+'銘柄・'+yen(p.per_order_cap_yen)+'</dd></div></dl>';
+  // The dashboard's next order is not a fixed lot for the whole backtest.
+  const applied=p.monthly_sizing===true
+   ?'<dl class="scenario-stats" id="cloud-applied-summary">'
+    +'<div><dt>監視開始日の終値</dt><dd>'+(p.price_cap_yen===null?'上限なし':yen(p.price_cap_yen))+'</dd></div>'
+    +'<div><dt>仮想買付日の始値</dt><dd>3,400円以下</dd></div>'
+    +'<div><dt>新規買付株数</dt><dd>前月末の総資産100万円ごとに100株（最低100株）</dd></div>'
+    +'<div><dt>1注文の上限</dt><dd>100株あたり34万円</dd></div>'
+    +'<div><dt>株数の見直し</dt><dd>月末に翌月の新規買付分だけを変更</dd></div>'
+    +'<div><dt>売買手数料</dt><dd>片道'+Number(p.cost_percent).toFixed(2)+'%</dd></div>'
+    +'<div><dt>決済方法</dt><dd>'+esc(trial)+'</dd></div>'
+    +'<div><dt>同時保有上限</dt><dd>'+number(p.max_positions)+'銘柄</dd></div></dl>'
+   :'<dl class="scenario-stats" id="cloud-applied-summary"><div><dt>決済方法</dt><dd>'+esc(trial)+'</dd></div><div><dt>株価上限</dt><dd>'+(p.price_cap_yen===null?'上限なし':yen(p.price_cap_yen))+'</dd></div><div><dt>株数・手数料</dt><dd>'+number(p.base_shares)+'株・片道 '+number(p.cost_percent)+'%</dd></div><div><dt>保有・注文上限</dt><dd>'+number(p.max_positions)+'銘柄・'+yen(p.per_order_cap_yen)+'</dd></div></dl>';
   const badges=Object.entries(r.counts).filter(([,v])=>v).map(([k,v])=>'<span class="badge">'+esc(status(k))+' '+number(v)+'</span>').join(' ');
   return recentAnalyticsPanel(d.latest_year)+'<section class="panel" aria-labelledby="analytics-overview"><div class="cloud-section-head"><h2 id="analytics-overview">'+(d.latest_year?'全期間の成績':'過去成績')+'</h2><div class="cloud-meta"><span class="badge">仮想試算</span><span class="badge">'+esc(r.period?.join(' 〜 ')||'期間未確認')+'</span></div></div>'+
-   '<p class="note" id="new-a-trial-summary">'+esc(trial)+'</p>'+unresolved+
+   '<p class="note" id="new-a-trial-summary">'+esc(trial)
+    +(p.monthly_sizing===true?'<br>新規買付は前月末の総資産100万円ごとに100株（最低100株）。1注文は100株あたり34万円までです。':'')
+    +'</p>'+unresolved+
    '<div class="kpis">'+cards.map(metricKpi).join('')+'</div>'+
    '<details class="cloud-kpi-detail"><summary>成績の内訳</summary><dl class="scenario-stats">'+stats+'</dl><div class="cloud-meta">'+badges+'</div></details>'+
    '<details class="cloud-kpi-detail"><summary>適用中の設定</summary>'+applied+'<a href="./weak_early_beta_settings.html">設定を開く</a></details>'+

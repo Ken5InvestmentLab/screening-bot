@@ -208,6 +208,7 @@ async function post(opts) {
   const issuerDateRepairTargets = [];
   if (hasIssuerDates) issuerDateEvidence = loadIssuerDateEvidence({
     file: opts["issuer-date-evidence"], sha256: opts["issuer-date-evidence-sha256"],
+    allowCloudReview: dryRun && opts["html-only"] === true,
     privateWorkspace: path.dirname(path.resolve(inputPath)), reports, state,
   });
   else if (!opts["local-only"] && !opts["html-only"]) {

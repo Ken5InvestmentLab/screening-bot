@@ -12,17 +12,17 @@ import {
 } from './weak-early-beta-fundamental-runner.mjs';
 const REFERENCE_FILES = {
   'issuer-html-evidence.mjs': 'ef56a0617ac075f19fa07e002a5ca1a5a1103b06b98536dc9b9b9301e64d4146',
-  'FUNDAMENTAL_RESEARCH_PROCEDURE.md': 'ad4a7c04ced945e0375b6e05f761264b97dfee9d2f08afacd452eef28226b479',
-  'COPY_MANIFEST.json': '05ad1c1e7b6661d577bc352d09b2407c03c258031c5a36394054ba15155277a7',
+  'FUNDAMENTAL_RESEARCH_PROCEDURE.md': '9bdbb411eba1e3e0e7f192c6caa873c9facc177f3f662cf68663b5048cfbccc4',
+  'COPY_MANIFEST.json': '35084f6d3fddb0f76a7ffd9e9fdcefc23b0c2b75cc725122239e0344bfac096f',
   'verified-untimed-disclosures.json': '0be9a0a6195fc8febaa0ce021fb8aeff701a357c64d8fb575c08f2201662348e',
   'PREMIUM_PM_SAVED_PROMPT.txt': 'af31b0175e968a8fe17354339a899e2f988ecf6c37dbc30958037b25f493c317',
   'AUTOMATION_PROMPT.md': '5bc5dd252e5d48e55d543360838f658e1586ff055b025d0f667b4f9704fffc35',
   'FUNDAMENTAL_EXAMPLES.md': 'c49243cc7ee6685d3dedf2789fc452ce4d610f463edcc54b48001487a39d77fb',
   'PREMIUM_LEGACY_WORKER.mjs': '98edbc6921dfcad6b853660a1d1bc6e508ef684f71d29732960330a53cb80dc3',
-  'PREMIUM_CLOUD_WORKER.mjs': '1dab44b23eadd07631db217c25cc66f70884c673caad83d95c9bc1569d921d7b',
-  'issuer-date-evidence.mjs': '557f12347be5ccb96571bbf3723d680eeefe81c537ebd93a0495615c975057a1',
+  'PREMIUM_CLOUD_WORKER.mjs': 'aaf68d25e60ec35b4670c23272d00182e4045ce2c033f1949125987dfdabdd34',
+  'issuer-date-evidence.mjs': '60c787d60c279dea0fd83a74a76254a405bfd438fed5b434b690005d40b41773',
   'browser-source-readback.mjs': 'c1f54be21e0843be605c49751c6cd9bed5f0f6c7409955b519aad328d1dc3393',
-  'SOURCE_COMPANION_REVIEW.md': '101081654f22939979df24f88aca4cf6748e04894af146a7d0b2e7d397863b56',
+  'SOURCE_COMPANION_REVIEW.md': '11822fe92402be378e93b23079192799db59aaca6c0a91ad48dc246429b7c834',
   'PREMIUM_NO_SEND_PRELOAD.mjs': '2121ad3d3301524762efe3e10970006ce1e2fa792c7caa47ba0f61aa1b2ee5e0',
   'report_quality.md': '6df031fabe3d309b0f2c7c317734920ba1450926c344987491e0fc14b5c7a6fb',
 };
@@ -31,12 +31,13 @@ const SECRET_KEY = /(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|CREDENTIAL|WEBH
 const PYTHON_DRAFT_CHECK = `
 import json, pathlib, sys
 from weak_early_beta.historical_fundamentals import validate_forward_report
-claim, draft = [json.loads(pathlib.Path(p).read_text(encoding="utf-8-sig")) for p in sys.argv[1:]]
+claim, draft, *review = [json.loads(pathlib.Path(p).read_text(encoding="utf-8-sig")) for p in sys.argv[1:]]
 reports = {report["alertId"]: report for report in draft["reports"]}
 failures = {}
 for alert in claim["alerts"]:
     try:
-        validate_forward_report(reports[alert["alertId"]], alert, html_only=True)
+        validate_forward_report(reports[alert["alertId"]], alert, html_only=True,
+                                issuer_review=review[0] if review else None)
     except (KeyError, TypeError, ValueError) as error:
         failures[alert["alertId"]] = str(error)[:400]
 print(json.dumps(failures))
@@ -246,8 +247,16 @@ function dryRunFailure(log, fallback) {
   }
 }
 
-function saveBatch(claim, reports, file) {
-  writeJson(file, { claimId: claim.claimId, reports: claim.alerts.map(alert => reports.get(alert.alertId)).filter(Boolean) });
+// Only the host can attach a public-by review. The draft and the model do
+// not supply this envelope. Old receipts remain byte-for-byte compatible.
+function publicByReview(fingerprint) {
+  const documents = fingerprint?.documents.filter(d => d.verificationMethod === 'HOST_REVIEWED_ISSUER_DATA'
+    && d.publication.verifiedVisibleBy?.format === 'issuer-reviewed-public-by-v2');
+  return documents?.length ? { claimId: fingerprint.claimId, proofSha256: fingerprint.sha256, documents } : null;
+}
+
+function saveBatch(claim, reports, file, issuerReview = null) {
+  writeJson(file, { claimId: claim.claimId, ...(issuerReview ? { issuerReview } : {}), reports: claim.alerts.map(alert => reports.get(alert.alertId)).filter(Boolean) });
 }
 
 
@@ -337,7 +346,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   const companion = fs.readFileSync(references.find(file => file.endsWith('SOURCE_COMPANION_REVIEW.md')), 'utf8');
   const profileInstructions = [...companion.matchAll(/<!-- issuer-profile-locator -->\s*([\s\S]*?)\s*<!-- \/issuer-profile-locator -->/g)];
   if (profileInstructions.length !== 1) throw new Error('Reviewed issuer profile instructions are missing or ambiguous');
-  const { resolveIssuerDateEvidence } = await import(pathToFileURL(references.find(file => file.endsWith('issuer-date-evidence.mjs'))).href);
+  const { resolveIssuerDateEvidence, loadIssuerDateEvidence } = await import(pathToFileURL(references.find(file => file.endsWith('issuer-date-evidence.mjs'))).href);
   const reviewedUntimed = readJson(references.find(file => file.endsWith('verified-untimed-disclosures.json')));
   const normalizeLabel = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   const childEnv = safeChildEnvironment(fundamentalConfig);
@@ -434,6 +443,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
   if (missing.length) await draft('initial-drafts', missing);
 
   const validHtmlReports = new Set();
+  let acceptedReview = null;
   const validateBatch = async pass => {
     const failures = [];
     saveBatch(claim, reports, pendingFile);
@@ -454,7 +464,22 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
         failures.push(...error.repairTargets);
       }
     }
-    const pyCheck = await runStep(config.pythonPath, ['-B', '-c', PYTHON_DRAFT_CHECK, claimPath, pendingFile], {
+    const reviewArgs = [];
+    let preview = null;
+    if (validationIssuerDates && [...reports.values()].some(r => r.disclosures?.some(d =>
+      d.verifiedVisibleBy?.format === 'issuer-reviewed-public-by-v2'))) {
+      validationIssuerDates.assertUnchanged();
+      const checked = loadIssuerDateEvidence({ file: validationIssuerDates.path, sha256: validationIssuerDates.sha256,
+        allowCloudReview: true, privateWorkspace: claimDir, reports: [...reports.values()],
+        state: { posted: {}, claims: Object.fromEntries(claim.alerts.map(a => [a.alertId, { ...a, claimId: claim.claimId }])) } });
+      preview = publicByReview(checked.fingerprint);
+      if (preview) {
+        const file = path.join(validationDir, 'issuer-preview-' + pass + '.json');
+        writeJson(file, preview);
+        reviewArgs.push(file);
+      }
+    }
+    const pyCheck = await runStep(config.pythonPath, ['-B', '-c', PYTHON_DRAFT_CHECK, claimPath, pendingFile, ...reviewArgs], {
       cwd: repo, env: childEnv, capture: true, timeoutMs: 60_000, log: path.join(validationDir, `python-validated-${pass}`),
     });
     const pythonFailures = JSON.parse(pyCheck.stdout);
@@ -466,11 +491,11 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
           throw new Error('report must match the exact owned alert identity, company, date and cutoff');
         }
         if (Object.hasOwn(pythonFailures, alert.alertId)) throw new Error(pythonFailures[alert.alertId]);
-        const reportKey = sha256(Buffer.from(JSON.stringify({ claimHash, report })));
+        const reportKey = sha256(Buffer.from(JSON.stringify({ claimHash, report, review: preview?.proofSha256 })));
         if (validHtmlReports.has(reportKey)) continue;
         const state = path.join(validationDir, `claim-${pass}-${index}.json`);
         const input = path.join(validationDir, `report-${pass}-${index}.json`);
-        fs.writeFileSync(state, JSON.stringify({ claims: { [alert.alertId]: alert } }));
+        fs.writeFileSync(state, JSON.stringify({ claims: { [alert.alertId]: alert }, ...(preview ? { issuerReview: preview } : {}) }));
         fs.writeFileSync(input, JSON.stringify({ reports: [report] }));
         const log = path.join(validationDir, `validated-${pass}-${index}`);
         let dryRun;
@@ -536,7 +561,14 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
             || !Array.isArray(receipt.issuerDateObservations)
             || receipt.issuerDateEvidence.documents.some(document => !receipt.issuerDateObservations.some(observation =>
               observation.alertId === document.alertId && observation.url === document.url
-              && (document.verificationMethod === 'HOST_INDEPENDENT_REVIEWED_ISSUER_HTML'
+              && (document.verificationMethod === 'HOST_REVIEWED_ISSUER_DATA'
+                ? observation.verificationMethod === 'FRESH_REVIEWED_ISSUER_DATA'
+                  && observation.documentSha256 === document.documentSha256
+                  && observation.sourceHtmlSha256 === document.publication.listingSha256
+                  && observation.issuerProfileSha256 === document.publication.profileSha256
+                  && /^[a-f0-9]{64}$/.test(document.publication.reviewSha256)
+                  && isDeepStrictEqual(observation.publication, document.publication)
+                : document.verificationMethod === 'HOST_INDEPENDENT_REVIEWED_ISSUER_HTML'
                 ? /^[a-f0-9]{64}$/.test(document.publication?.materialSha256 || '')
                   && observation.materialSha256 === document.publication.materialSha256
                   && observation.contentSha256 === document.publication.contentSha256
@@ -556,6 +588,9 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
                   : observation.documentSha256 === document.documentSha256
                     && observation.verificationMethod === 'FRESH_ISSUER_ROW_ANCHOR_AND_ORIGINAL_HASH')))) {
             throw new Error('Full shared HTML validation did not retain the exact host issuer publication fingerprint');
+          }
+          if (!isDeepStrictEqual(publicByReview(receipt.issuerDateEvidence), preview)) {
+            throw new Error('The fresh host review differs from the original Cloud draft check');
           }
           writeJson(path.join(validationDir, `issuer-date-${pass}-${suffix}.json`), {
             ...receipt.issuerDateEvidence, freshObservations: receipt.issuerDateObservations });
@@ -593,6 +628,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
         // Shared Premium validation checks every direct URL and retains all
         // errors. Do not repeat those HTTP requests via a second URL checker.
         await checkLegacy(pendingFile, claim.alerts, 'full');
+        acceptedReview = preview;
       } catch (error) {
         failures.push(...premiumBatchRepairTargets(error, validationDir, pass, claim.alerts));
       }
@@ -639,7 +675,7 @@ export async function runPremiumResearch({ claim, claimPath, reportPath, config,
     }
   }
   assertClaim();
-  saveBatch(claim, reports, reportPath);
+  saveBatch(claim, reports, reportPath, acceptedReview);
   return sha256(readOwnedBytes(reportPath));
 }
 

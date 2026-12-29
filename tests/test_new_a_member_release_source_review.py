@@ -3009,6 +3009,21 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
 
+    def test_evidence_data_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._EVIDENCE_DATA_BASELINE, '41d4789283366bf6d09ec6a7219cd80a03992489')
+        self.assertEqual(review.EVIDENCE_DATA_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._EVIDENCE_DATA_PRODUCT_SHA256,
+                         'f14c42f2cc346c5e687b75dc57add75c71b29108392202c0fcbfcd953438a589')
+        self.assertEqual(review._EVIDENCE_DATA_ADDITIONS, {
+            'scripts/windows/test-issuer-evidence-data.mjs',
+            'tests/test_new_a_evidence_data.py',
+        })
+        self._check_disclosure_source("_EVIDENCE_DATA", review.EVIDENCE_DATA_REVIEW_SCHEMA,
+                                      review._EVIDENCE_DATA_PRODUCT_PATHS,
+                                      "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
+                                      additions=review._EVIDENCE_DATA_ADDITIONS)
+
     def test_retained_runtime_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._RETAINED_RUNTIME_BASELINE, '6f62338b3023997d681c76d09101dc8d78c61dc1')
         self.assertEqual(review.RETAINED_RUNTIME_REVIEW_SCHEMA,

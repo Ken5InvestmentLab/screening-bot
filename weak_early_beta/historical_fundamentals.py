@@ -106,7 +106,7 @@ def validate_historical_report(report: dict) -> str:
     return _validate_report(report, detection_cutoff(report["signalDate"]), forward=False)
 
 
-def validate_forward_report(report: dict, claim: dict, *, html_only: bool = False) -> str:
+def validate_forward_report(report: dict, claim: dict, *, html_only: bool = False, issuer_review=None) -> str:
     """Validate live evidence against its immutable analysis-start claim stamp."""
     if report.get("auditStatus") != "pass":
         raise ValueError("forward report requires auditStatus='pass'")
@@ -120,10 +120,12 @@ def validate_forward_report(report: dict, claim: dict, *, html_only: bool = Fals
         raise ValueError("report/claim alert mismatch")
     cutoff = str(claim.get("analysisCutoff", claim.get("receivedAt", ""))).strip()
     analysis_timestamp(cutoff)
-    return _validate_report(report, cutoff, forward=True, html_only=html_only)
+    if issuer_review is not None and report.get("symbolName") != claim.get("symbolName"):
+        raise ValueError("reviewed issuer and immutable claim name differ")
+    return _validate_report(report, cutoff, forward=True, html_only=html_only, issuer_review=issuer_review)
 
 
-def validate_forward_reports(claim: dict, reports: list[dict], *, html_only: bool = False) -> list[str]:
+def validate_forward_reports(claim: dict, reports: list[dict], *, html_only: bool = False, issuer_review=None) -> list[str]:
     """Require exactly one audited snapshot for every alert in the owned batch."""
     alerts = claim.get("alerts", [])
     if not isinstance(alerts, list) or any(not isinstance(alert, dict) for alert in alerts):
@@ -137,7 +139,19 @@ def validate_forward_reports(claim: dict, reports: list[dict], *, html_only: boo
     if set(claim_ids) != set(report_ids) or claim.get("claimedCount", len(alerts)) != len(alerts):
         raise ValueError("forward reports must exactly match the claimed alert batch")
     lookup = dict(zip(claim_ids, alerts))
-    return [validate_forward_report(report, lookup[report_id], html_only=html_only) for report, report_id in zip(reports, report_ids)]
+    if issuer_review is not None:
+        documents = issuer_review.get("documents", []) if isinstance(issuer_review, dict) else []
+        expected = [(r["alertId"], d.get("url")) for r in reports for d in r.get("disclosures", [])
+                    if isinstance(d, dict) and isinstance(d.get("verifiedVisibleBy"), dict)
+                    and d["verifiedVisibleBy"].get("format") == "issuer-reviewed-public-by-v2"]
+        if (not html_only or not documents or not isinstance(documents, list)
+                or issuer_review.get("claimId") != claim.get("claimId")
+                or not re.fullmatch("[0-9a-f]{64}", str(claim.get("claimId", "")))
+                or len(documents) != len(expected) or len(set(expected)) != len(expected)
+                or any(not isinstance(d, dict) or (d.get("alertId"), d.get("url")) not in expected for d in documents)):
+            raise ValueError("reviewed publications differ from the exact Cloud batch")
+    return [validate_forward_report(report, lookup[report_id], html_only=html_only, issuer_review=issuer_review)
+            for report, report_id in zip(reports, report_ids)]
 
 
 _VISIBLE_BY_ORIGINAL = "https://www.look-holdings.jp/irinfo/monthly/pdf/261210.pdf"
@@ -189,7 +203,53 @@ def _check_reviewed_visibility(item: dict, report: dict, cutoff: pd.Timestamp, l
         raise ValueError("the full UTC observation window must predate the JST cutoff day within review validity")
 
 
-def _validate_report(report: dict, expected_cutoff: str, *, forward: bool, html_only: bool = False) -> str:
+def _check_host_visibility(item, report, cutoff, links, review):
+    """Only project the separately validated host observation, never an author-supplied assertion."""
+    url, bound = item.get("url"), item.get("verifiedVisibleBy")
+    if not isinstance(review, dict) or not isinstance(bound, dict) or not isinstance(url, str):
+        raise ValueError("a separate host verification is required")
+    matches = [d for d in review.get("documents", []) if isinstance(d, dict)
+               and d.get("alertId") == report.get("alertId") and d.get("url") == url]
+    if len(matches) != 1:
+        raise ValueError("one exact host observation is required")
+    doc = matches[0]
+    fact = doc.get("publication")
+    if not isinstance(fact, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
+        raise ValueError("missing individual host publication proof")
+    label = f'{item.get("documentDate")}付 {item["title"]}〔{bound.get("latestDayJst")}までに公開確認・掲載日不明〕(時刻記載なし)'
+    hashes = [review.get("proofSha256"), item.get("contentSha256"), bound.get("materialSha256"),
+              bound.get("captureSha256"), fact.get("extractionSha256"), fact.get("reviewSha256"),
+              fact.get("profileSha256"), fact.get("listingSha256")]
+    if (doc.get("verificationMethod") != "HOST_REVIEWED_ISSUER_DATA" or doc.get("cutoffSource") != "IMMUTABLE_CLAIM"
+            or doc.get("symbolCode") != report["symbolCode"] or doc.get("symbolName") != report.get("symbolName")
+            or doc.get("analysisCutoff") != report.get("analysisCutoff")
+            or doc.get("label") != label or not url.startswith("https://") or links.count(url) != 1
+            or f"[{label}]({url})" not in links.splitlines()
+            or any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v) for v in hashes)
+            or doc.get("documentSha256") != item.get("contentSha256")
+            or json.dumps(doc.get("disclosure"), sort_keys=True) != json.dumps(item, sort_keys=True)
+            or fact.get("verifiedVisibleBy") != bound or fact.get("documentDate") != item.get("documentDate")
+            or item.get("contentReviewed") is not True or type(item.get("totalPageCount")) is not int
+            or type(item.get("reviewedPageCount")) is not int or item["totalPageCount"] <= 0
+            or item["reviewedPageCount"] != item["totalPageCount"]
+            or any(m.get("publicationDateKnown") is not False or m.get("publicationTimeKnown") is not False
+                   or {"publishedAt", "publishedAtPrecision", "publicationClockEvidence", "publicationAt", "publicationDate"} & m.keys()
+                   for m in (item, fact))
+            or any(m.get("historicalPdfSha256", False) is not None for m in (bound, fact))):
+        raise ValueError("the individual host review, disclosure, material or public-by label differs")
+    acquired, document = bound.get("acquiredUtcDay"), item.get("documentDate")
+    if any(not isinstance(d, str) or not re.fullmatch(r"20\d\d-\d\d-\d\d", d) for d in (acquired, document)):
+        raise ValueError("a calendar day is required for the archive and document")
+    day = pd.Timestamp(acquired, tz="UTC")
+    upper = day + pd.Timedelta(days=1)
+    last = (upper - pd.Timedelta(nanoseconds=1)).tz_convert("Asia/Tokyo").date()
+    if (pd.Timestamp(document).date() > day.tz_convert("Asia/Tokyo").date() or upper > cutoff
+            or bound.get("exclusiveUpperBoundUtc") != upper.strftime("%Y-%m-%dT00:00:00.000Z")
+            or last.isoformat() != bound.get("latestDayJst") or last >= cutoff.tz_convert("Asia/Tokyo").date()):
+        raise ValueError("the full archive window must precede the immutable JST cutoff day")
+
+
+def _validate_report(report: dict, expected_cutoff: str, *, forward: bool, html_only: bool = False, issuer_review=None) -> str:
     """Share field/evidence checks without widening the historical entry point."""
     signal_date = _iso_date(report["signalDate"])
     symbol = str(report["symbolCode"]).strip()
@@ -242,7 +302,11 @@ def _validate_report(report: dict, expected_cutoff: str, *, forward: bool, html_
         if "verifiedVisibleBy" in disclosure or disclosure.get("url") == _VISIBLE_BY_ORIGINAL:
             if not forward or not html_only:
                 raise ValueError("the reviewed public availability bound is restricted to the forward HTML workflow")
-            _check_reviewed_visibility(disclosure, report, cutoff, disclosure_links)
+            if (disclosure.get("url") != _VISIBLE_BY_ORIGINAL and isinstance(disclosure.get("verifiedVisibleBy"), dict)
+                    and disclosure["verifiedVisibleBy"].get("format") == "issuer-reviewed-public-by-v2"):
+                _check_host_visibility(disclosure, report, cutoff, disclosure_links, issuer_review)
+            else:
+                _check_reviewed_visibility(disclosure, report, cutoff, disclosure_links)
             continue
         required = ("title", "publishedAt", "url")
         if any(not str(disclosure.get(key, "")).strip() for key in required):

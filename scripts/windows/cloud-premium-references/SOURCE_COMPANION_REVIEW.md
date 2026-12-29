@@ -1,8 +1,8 @@
 # Exact selected Premium source
 
 The executed `PREMIUM_CLOUD_WORKER.mjs` is byte-identical to the selected
-Premium worker from `2e0d507e8ab9cc384a3f1822c4973ca9e7a00eb1`. Worker SHA-256:
-`1dab44b23eadd07631db217c25cc66f70884c673caad83d95c9bc1569d921d7b`. The prompt, quality examples and
+Premium worker from `2a38d16d9e9aafc53c4f3106f7c74f1e993ecc94`. Worker SHA-256:
+`aaf68d25e60ec35b4670c23272d00182e4045ce2c033f1949125987dfdabdd34`. The prompt, quality examples and
 reviewed untimed-disclosure inventory are copied from the same working source;
 `COPY_MANIFEST.json` records their exact hashes. The original November 2
 `PREMIUM_LEGACY_WORKER.mjs` remains unchanged as historical provenance.
@@ -251,8 +251,30 @@ provider's estimated date is used as publishedAt. The historical PDF file
 hash is unknown. The current raw PDF hash and its full extraction are checked
 separately. The external host packet stays outside the report and repository.
 
-Only this reviewed URL, issuing company, library and document may use the
-new proof. A changed library, incomplete text, different raw PDF, missing
+The original v1 proof remains specific to that URL, issuer, library and document. A changed library, incomplete text, different raw PDF, missing
 host packet, asserted publication date, wrong issuer or an acquisition
 overlapping the cutoff JST day is rejected. The existing dated-row process
 and actual publication clocks remain in force for other disclosures.
+
+## 初見資料の確認
+
+通常の掲載行や発行元専用の検証で確認できる資料はそのまま扱う。新規の
+資料を理由に原稿の正式名を変更したり、URLをコードや台帳に足したりしない。
+検証できなかった資料は一度に報告し、元の分析時点、原稿と指名された箇所を残す。
+担当者は disclosure_candidates.md に従って原稿の外で確認する。
+
+The host accepts CLOUD_OFFICIAL_DISCLOSURE_DATA_V1 only for the bound claim,
+issuer, exact cutoff, original, linked issuer profile and publication record.
+A reviewed file is supplied with its SHA-256 through the existing host evidence
+path. The report cannot select it. No executable expressions are accepted.
+The current site and each direct PDF or HTML original must match at acquisition
+and at the full HTML-only dry run. A fixed XML feed needs a verified link or
+loader on the same official site. A known clock must be preserved.
+
+For a PDF with unknown publication date the v2 proof additionally binds the
+independent full prior capture to all pages of the current PDF. The final
+possible JST day of acquisition must precede the original cutoff day. A
+document date, a partial extract or a provider estimate cannot establish
+publication. Only the immutable verified receipt carries this proof forward.
+Normal Premium delivery, historical restoration, frozen v1 evidence and
+the reviewed untimed inventory remain unchanged.

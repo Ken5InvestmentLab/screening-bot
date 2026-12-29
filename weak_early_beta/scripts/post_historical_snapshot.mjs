@@ -108,6 +108,24 @@ if (cutoff === claimCutoff) {
       if (disclosure?.contentReviewed !== true) throw new Error('selected forward disclosure requires contentReviewed');
       if (hasReviewedBound(disclosure)) {
         const visible = disclosure.verifiedVisibleBy;
+        if (visible?.format === 'issuer-reviewed-public-by-v2' && disclosure.url !== reviewUrl) {
+          const matches = state.issuerReview?.documents?.filter(d => d.alertId === report.alertId && d.url === disclosure.url);
+          const doc = matches?.[0];
+          const label = disclosure.documentDate + '付 ' + disclosure.title + '〔' + visible.latestDayJst + 'までに公開確認・掲載日不明〕(時刻記載なし)';
+          if (matches?.length !== 1 || doc.verificationMethod !== 'HOST_REVIEWED_ISSUER_DATA'
+              || !/^[a-f0-9]{64}$/.test(state.issuerReview.proofSha256)
+              || doc.symbolCode !== claim.symbolCode || doc.symbolName !== claim.symbolName || doc.symbolName !== report.symbolName
+              || doc.analysisCutoff !== cutoff || doc.documentSha256 !== disclosure.contentSha256
+              || !isDeepStrictEqual(doc.disclosure, disclosure) || !isDeepStrictEqual(doc.publication.verifiedVisibleBy, visible)
+              || disclosure.publicationDateKnown !== false || disclosure.publicationTimeKnown !== false
+              || Object.hasOwn(disclosure, 'publishedAt') || Object.hasOwn(disclosure, 'publishedAtPrecision')
+              || visible.latestDayJst >= cutoffDay || doc.label !== label || publicationReceipts.has(disclosure.url)
+              || disclosureLines.filter(line => line.includes(disclosure.url)).length !== 1) {
+            throw new Error('a separately verified public-by record must match the original and immutable claim');
+          }
+          publicationReceipts.set(disclosure.url, { visibleBy: true, label });
+          continue;
+        }
         if (report.symbolCode !== '8029' || report.symbolName !== 'ルックホールディングス'
             || claim.symbolName !== report.symbolName || disclosure.url !== reviewUrl
             || disclosure.title !== '月次売上概況（11月度）' || disclosure.documentDate !== '2026-12-10'
@@ -146,11 +164,13 @@ if (cutoff === claimCutoff) {
     }
   }
   for (const line of disclosureLines) {
+    const prior = [...publicationReceipts].find(([url, info]) => info.visibleBy && info.label && line === '[' + info.label + '](' + url + ')');
+    if (prior) { disclosureUrls.add(prior[0]); continue; }
     if (forwardAnalysis && line === '[' + reviewLabel + '](' + reviewUrl + ')' && publicationReceipts.get(reviewUrl)?.visibleBy) {
       disclosureUrls.add(reviewUrl);
       continue;
     }
-    if (line.includes(reviewUrl)) throw new Error('reviewed public availability label is missing or changed');
+    if (line.includes(reviewUrl) || [...publicationReceipts].some(([url, info]) => info.visibleBy && line.includes(url))) throw new Error('reviewed public availability label is missing or changed');
     const datedLink = line.match(/^\s*・?\s*\[(\d{4}-\d{2}-\d{2})\s+.+\]\((https:\/\/[^)]+)\)\s*$/);
     if (forwardAnalysis && datedLink) {
       disclosureUrls.add(datedLink[2]);
@@ -161,7 +181,7 @@ if (cutoff === claimCutoff) {
       }
     }
     const pattern = forwardAnalysis
-      ? /^\s*・?\s*\[(\d{4}-\d{2}-\d{2})\s+.+\((\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?\)\]\(https:\/\/[^)]+\)\s*$/
+      ? /^\s*・?\s*\[(\d{4}-\d{2}-\d{2})\s+.+\((\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?(?: JST)?\)\]\(https:\/\/[^)]+\)\s*$/
       : /^\s*・?\s*\[(\d{4}-\d{2}-\d{2})\s+.+\((\d{2}):(\d{2})\)\]\(https:\/\/[^)]+\)\s*$/;
     const match = line.match(pattern);
     if (!match || Number(match[2]) > 23 || Number(match[3]) > 59) {

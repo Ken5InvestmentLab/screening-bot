@@ -436,6 +436,24 @@ class DispatchTests(unittest.TestCase):
                 '        _clean_head(repo, source)\n'
                 '        return source')
 
+        # Require the three consecutive host-review statements verbatim at
+        # registration, then compare all other code to the original module.
+        finish = functions["finish"].body
+        expected_review = ast.parse("""
+review = report_value.get("issuerReview")
+if review is not None:
+    checked = owned(matching[0]).get("issuerDateEvidence", {})
+    records = [d for d in checked.get("documents", []) if d.get("verificationMethod") == "HOST_REVIEWED_ISSUER_DATA"
+               and d.get("publication", {}).get("verifiedVisibleBy", {}).get("format") == "issuer-reviewed-public-by-v2"]
+    check(digest(review) == digest({"claimId": checked.get("claimId"), "proofSha256": checked.get("sha256"),
+                                  "documents": records}), "public-by review differs from the full worker observation")
+saved = _receipt(ctx["day"], ctx["snapshot"], ctx["claim"], report_value["reports"], review)
+""").body
+        start, = (i for i, part in enumerate(finish) if ast.dump(part) == ast.dump(expected_review[0]))
+        self.assertEqual(list(map(ast.dump, finish[start:start + 3])), list(map(ast.dump, expected_review)))
+        finish[start:start + 3] = ast.parse(
+            'saved = _receipt(ctx["day"], ctx["snapshot"], ctx["claim"], report_value["reports"])').body
+
         # Reconstruct the original final-name check only if it was moved before reading the file.
         logs, = (node for node in functions['finish'].body if isinstance(node, ast.For)
                  and ast.dump(node.iter) == ast.dump(expression('legacy_logs')))

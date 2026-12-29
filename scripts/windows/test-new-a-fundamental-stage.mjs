@@ -8,6 +8,7 @@ import test from 'node:test';
 import './test-issuer-date-evidence.mjs';
 import './test-issuer-html-evidence.mjs';
 import './test-issuer-visible-by.mjs';
+import './test-issuer-evidence-data.mjs';
 import './test-issuer-date-park24.mjs';
 import './test-new-a-repair-progress.mjs';
 import './test-new-a-filing-evidence.mjs';
@@ -68,7 +69,7 @@ test('selected Premium copy manifest matches every executed reference without co
   const base = path.join(import.meta.dirname, 'cloud-premium-references');
   const manifest = JSON.parse(fs.readFileSync(path.join(base, 'COPY_MANIFEST.json'), 'utf8'));
   assert.equal(manifest.schema, 'CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1');
-  assert.equal(manifest.source_commit, '2e0d507e8ab9cc384a3f1822c4973ca9e7a00eb1');
+  assert.equal(manifest.source_commit, '2a38d16d9e9aafc53c4f3106f7c74f1e993ecc94');
   const peer = manifest.reviewed_premium;
   assert.match(peer.commit, /^[a-f0-9]{40}$/);
   assert.equal(peer.branch, 'experiment/fundamental-scoring-test');

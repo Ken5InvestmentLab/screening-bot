@@ -261,7 +261,7 @@ def publication_readiness(root, run, *, require_attached=True):
             _check(not positive.exists(), "zero signals conflict with a verified receipt")
             return {**result, "ready": True, "status": "NO_NEW_SIGNALS"}
         saved = read(positive)
-        expected = _receipt(day, snapshot, claim, saved["reports"])
+        expected = _receipt(day, snapshot, claim, saved["reports"], saved.get("issuerReview"))
         _check(digest(saved) == digest(expected), "publication verified receipt differs")
         if require_attached:
             from copy import deepcopy
@@ -289,8 +289,8 @@ def publication_readiness(root, run, *, require_attached=True):
         return {**result, "reason": "original_claim_receipt_or_presentation_unverified"}
 
 
-def _project(claim, reports):
-    validate_forward_reports(claim, reports, html_only=True)
+def _project(claim, reports, issuer_review=None):
+    validate_forward_reports(claim, reports, html_only=True, issuer_review=issuer_review)
     by_alert = {report["alertId"]: report for report in reports}
     result = {}
     for alert in claim["alerts"]:
@@ -307,11 +307,12 @@ def _project(claim, reports):
     return result
 
 
-def _receipt(day, snapshot, claim, reports):
+def _receipt(day, snapshot, claim, reports, issuer_review=None):
     result = {
         "schema": RECEIPT_SCHEMA, "day": day, "snapshotSha256": snapshot["payload_sha256"],
         "model": MODEL, "reasoningEffort": EFFORT, "claim": claim, "reports": reports,
-        "presentation": _project(claim, reports),
+        "presentation": _project(claim, reports, issuer_review),
+        **({"issuerReview": issuer_review} if issuer_review is not None else {}),
     }
     result["sha256"] = digest(result)
     return result
@@ -331,7 +332,7 @@ def _history(root, day):
                and saved["claim"]["snapshotSha256"] == saved["snapshotSha256"],
                "fundamental history evidence changed")
         _check(all(alert["signalDate"] == report_day for alert in saved["claim"]["alerts"])
-               and saved["presentation"] == _project(saved["claim"], saved["reports"]),
+               and saved["presentation"] == _project(saved["claim"], saved["reports"], saved.get("issuerReview")),
                "fundamental history contract changed")
         for key, row in saved["presentation"].items():
             _check(key not in records, "fundamental episode occurs in multiple receipts")
@@ -568,17 +569,18 @@ def stage(repo, runtime, day, started_at, action, analysis_started=None, reports
         _immutable(claim_path, claim)
         return {"claimed": claim["claimedCount"], "claimPath": str(claim_path), "reportsPath": str(reports_path)}
     _check(found == claim, "fundamental claim changed before publication")
-    reports = []
+    reports, issuer_review = [], None
     if claim["claimedCount"]:
         _check(reports_path.resolve().parent == stage_path and HEX.fullmatch(reports_sha256 or ""),
                "fundamental report requires bounded reviewed bytes")
         raw = reports_path.read_bytes()
         _check(len(raw) <= 8 * 1024 * 1024 and hashlib.sha256(raw).hexdigest() == reports_sha256,
                "fundamental reports changed after Node evidence validation")
-        reports = json.loads(raw.decode("utf-8-sig"))["reports"]
+        batch = json.loads(raw.decode("utf-8-sig"))
+        reports, issuer_review = batch["reports"], batch.get("issuerReview")
     else:
         _check(reports_sha256 is None, "unexpected model report for clean zero")
-    saved = _receipt(day, snapshot, claim, reports)
+    saved = _receipt(day, snapshot, claim, reports, issuer_review)
     positive = root / "fundamentals" / "verified" / (day + ".json")
     _check(positive.resolve() == positive, "fundamental receipt escaped private history")
     if claim["claimedCount"]:

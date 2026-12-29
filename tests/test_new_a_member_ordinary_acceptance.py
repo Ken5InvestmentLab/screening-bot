@@ -1628,6 +1628,13 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self._assert_same_build_handover(member.EIR_INSTALLATION_REVIEW_SCHEMA,
                                         member.XML_PUBLICATION_REVIEW_SCHEMA)
 
+    def test_evidence_data_same_build_handover(self):
+        schema = member.EVIDENCE_DATA_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual([key for key, value in member.MEMBER_SUCCESSORS.items() if value == schema],
+                         [member.RETAINED_RUNTIME_REVIEW_SCHEMA])
+        self._assert_same_build_handover(member.RETAINED_RUNTIME_REVIEW_SCHEMA, schema)
+
     def test_retained_runtime_same_build_handover(self):
         self.assertEqual(member.RETAINED_RUNTIME_REVIEW_SCHEMA,
                          "NEW_A_MEMBER_RETAINED_RUNTIME_SUCCESSOR_SOURCE_REVIEW_V1")

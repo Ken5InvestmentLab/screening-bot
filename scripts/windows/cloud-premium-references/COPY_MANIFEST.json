@@ -1,8 +1,8 @@
 {
   "schema": "CLOUD_PREMIUM_EXACT_RESEARCH_COPY_V1",
   "source_repository": "Ken5InvestmentLab/weekly_report_gas",
-  "source_commit": "2e0d507e8ab9cc384a3f1822c4973ca9e7a00eb1",
-  "source_branch": "codex/issuer-presence-repair-20261228",
+  "source_commit": "2a38d16d9e9aafc53c4f3106f7c74f1e993ecc94",
+  "source_branch": "codex/evidence-data-20261229",
   "reviewed_premium": {
     "branch": "experiment/fundamental-scoring-test",
     "commit": "dc25894392f5be658fd52b20dda1b11873d66c7c",
@@ -27,7 +27,7 @@
   "files": {
     "PREMIUM_CLOUD_WORKER.mjs": {
       "source_path": "premium_worker/worker.mjs",
-      "sha256": "1dab44b23eadd07631db217c25cc66f70884c673caad83d95c9bc1569d921d7b"
+      "sha256": "aaf68d25e60ec35b4670c23272d00182e4045ce2c033f1949125987dfdabdd34"
     },
     "AUTOMATION_PROMPT.md": {
       "source_path": "premium_worker/AUTOMATION_PROMPT.md",
@@ -47,11 +47,11 @@
     },
     "issuer-date-evidence.mjs": {
       "source_path": "premium_worker/issuer-date-evidence.mjs",
-      "sha256": "557f12347be5ccb96571bbf3723d680eeefe81c537ebd93a0495615c975057a1"
+      "sha256": "60c787d60c279dea0fd83a74a76254a405bfd438fed5b434b690005d40b41773"
     },
     "FUNDAMENTAL_RESEARCH_PROCEDURE.md": {
       "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-      "sha256": "ad4a7c04ced945e0375b6e05f761264b97dfee9d2f08afacd452eef28226b479"
+      "sha256": "9bdbb411eba1e3e0e7f192c6caa873c9facc177f3f662cf68663b5048cfbccc4"
     },
     "issuer-html-evidence.mjs": {
       "source_path": "premium_worker/issuer-html-evidence.mjs",
@@ -75,27 +75,27 @@
     "schema": "PREMIUM_CLOUD_RESEARCH_PROCEDURE_V1",
     "source_repository": "Ken5InvestmentLab/weekly_report_gas",
     "source_path": "premium_worker/FUNDAMENTAL_RESEARCH_PROCEDURE.md",
-    "source_commit": "2e0d507e8ab9cc384a3f1822c4973ca9e7a00eb1",
-    "source_branch": "codex/issuer-presence-repair-20261228",
-    "sha256": "ad4a7c04ced945e0375b6e05f761264b97dfee9d2f08afacd452eef28226b479"
+    "source_commit": "2a38d16d9e9aafc53c4f3106f7c74f1e993ecc94",
+    "source_branch": "codex/evidence-data-20261229",
+    "sha256": "9bdbb411eba1e3e0e7f192c6caa873c9facc177f3f662cf68663b5048cfbccc4"
   },
   "current_premium_observation": {
     "schema": "PREMIUM_SOURCE_READONLY_OBSERVATION_V1",
-    "observed_at": "2026-12-27T05:42:36Z",
+    "observed_at": "2026-12-29T00:08:14Z",
     "branch": "experiment/fundamental-scoring-test",
-    "commit": "776d9e7a06a7e8f8c8e7df47b141e804a9674099",
+    "commit": "a118514278315f50cd2996be6a3bfba0426aa053",
     "files": {
       "worker.mjs": "64ce18c8d9f2860fe7af860e6c9e801291f38da6062957277b670794a88abbf3",
-      "verified-untimed-disclosures.json": "61e1c9964237fd4a0276841296976e74adc5e7e4f979ee3fe860bb3ee04af39d",
+      "verified-untimed-disclosures.json": "9d96820071a13704f4cd0be401c79d287f450a42e71ac91c9a6a9346869c86f3",
       "AUTOMATION_PROMPT.md": "4d8a421b7b2bf933443698e3b263e81ce350436b7b6055e672912e3c4c127b15"
     },
     "working_files": {
       "worker.mjs": "64ce18c8d9f2860fe7af860e6c9e801291f38da6062957277b670794a88abbf3",
-      "verified-untimed-disclosures.json": "869236156aeb3e1ad770aca32ec466ac7b8589a69f7a196e64c6cfcad4c63285",
+      "verified-untimed-disclosures.json": "770495ba961be104ac466efedc1434cdd30eb708fa6a61f0ed3122d327df04a0",
       "AUTOMATION_PROMPT.md": "e02982eb74f264cb6d138374986c068c4e7734228b5b403362732e18de0f6de8"
     },
-    "inventory_rows": 198,
-    "working_inventory_rows": 223,
+    "inventory_rows": 200,
+    "working_inventory_rows": 225,
     "adopted_inventory_rows": 0,
     "historical_reviewed_premium_retained": true
   }

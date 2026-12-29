@@ -659,7 +659,14 @@ def finish(repo, runtime, lease_sha256, reports_sha256):
             matching.append(file)
     check(matching and research.get("full_validation_stdout_sha256") in {file_sha(f) for f in matching},
           "the full shared HTML-only dry-run did not cover this exact owned claim")
-    saved = _receipt(ctx["day"], ctx["snapshot"], ctx["claim"], report_value["reports"])
+    review = report_value.get("issuerReview")
+    if review is not None:
+        checked = owned(matching[0]).get("issuerDateEvidence", {})
+        records = [d for d in checked.get("documents", []) if d.get("verificationMethod") == "HOST_REVIEWED_ISSUER_DATA"
+                   and d.get("publication", {}).get("verifiedVisibleBy", {}).get("format") == "issuer-reviewed-public-by-v2"]
+        check(digest(review) == digest({"claimId": checked.get("claimId"), "proofSha256": checked.get("sha256"),
+                                      "documents": records}), "public-by review differs from the full worker observation")
+    saved = _receipt(ctx["day"], ctx["snapshot"], ctx["claim"], report_value["reports"], review)
     _verify(repo, runtime, lease_sha256, expected_receipt=saved)
     destination = ctx["root"] / "fundamentals/verified" / (ctx["day"] + ".json")
     _immutable(destination, saved)

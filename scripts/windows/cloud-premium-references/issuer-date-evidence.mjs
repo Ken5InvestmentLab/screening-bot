@@ -80,7 +80,7 @@ function intendedAnchors(raw, base, expectedUrl, expectedTitle) {
 // A linked company-profile table may establish the unchanged formal claim name.
 // No alias list, parent-company substitution or cross-origin identity is accepted.
 export function verifyIssuerProfileIdentity({ sourceBody, sourceUrl, documentUrl,
-  profileBody, profileUrl, formalName, symbolName }) {
+  profileBody, profileUrl, formalName, symbolName, reviewedLabels = false }) {
   const source = https(sourceUrl), profile = https(profileUrl), document = https(documentUrl);
   check(source.origin === profile.origin && source.origin === document.origin && profileUrl !== sourceUrl,
     'issuer profile and original must remain on the exact official source origin');
@@ -89,10 +89,11 @@ export function verifyIssuerProfileIdentity({ sourceBody, sourceUrl, documentUrl
     'issuer profile must retain the exact owned formal name without aliases');
   check(intendedAnchors(publicationHtml(sourceBody), sourceUrl, profileUrl).length > 0,
     'official publication page must link the exact issuer profile');
+  const headers = reviewedLabels ? ['社名', '会社名', '商号'] : ['社名'];
   const rows = [...publicationHtml(profileBody).matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)]
     .map(match => match[0]).filter(raw => [...raw.matchAll(/<th\b[^>]*>[\s\S]*?<\/th>/gi)]
-      .some(match => plain(match[0]) === '社名'));
-  check(rows.length === 1 && plain(field(rows[0], { tag: 'th' })) === '社名'
+      .some(match => headers.includes(plain(match[0]))));
+  check(rows.length === 1 && headers.includes(plain(field(rows[0], { tag: 'th' })))
     && plain(field(rows[0], { tag: 'td' })) === norm(formalName),
     'exact unique official company-name table row is missing or differs');
   return { profileUrl, formalName: norm(formalName), symbolName: norm(symbolName) };
@@ -825,7 +826,219 @@ function verifyVisibleBy({ report, claim, source, bodies, capture, extraction })
     historicalPdfSha256: null };
 }
 
-export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports, state, now = () => Date.now() }) {
+
+// The host selects this file by path AND digest. No report field, hostname,
+// issuer code or local directory is an authority for admitting a new record.
+const DATA_FORMAT = 'host-reviewed-issuer-row-v1';
+const PRIOR_FORMAT = 'issuer-reviewed-public-by-v2';
+const dataKey = (alert, url) => alert + '\n' + url;
+const jstDay = ms => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+function readReviews(pin, read, claimId) {
+  const raw = read(pin.path, pin.sha256, 1024 * 1024);
+  const packet = uniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(raw), 'issuer review');
+  check(packet.schema === 'CLOUD_OFFICIAL_DISCLOSURE_DATA_V1' && packet.claimId === claimId
+    && isDeepStrictEqual(Object.keys(packet).sort(), ['claimId', 'records', 'schema'])
+    && hex(claimId) && Array.isArray(packet.records) && packet.records.length && packet.records.length <= 128,
+    'the individual review file must belong to this exact Cloud claim');
+  const records = new Map();
+  for (const row of packet.records) {
+    const base = ['alertId','symbolCode','symbolName','analysisCutoff','kind','title','url','pages','listing','profile',
+      'formalName','listingSha256','profileSha256','documentSha256'];
+    const allowed = [...base, ...(row.feed ? ['feed','feedSha256'] : ['row']),
+      ...(row.feed && row.loader ? ['loader','loaderSha256'] : []), row.prior ? 'prior' : 'publishedAt'];
+    check(isDeepStrictEqual(Object.keys(row).sort(), allowed.sort()) && (!row.prior
+      || isDeepStrictEqual(Object.keys(row.prior).sort(), ['acquiredUtcDay','capture','documentDate','extractId','extraction','periodText'])),
+      'unexpected or incomplete issuer review data');
+    const key = dataKey(row.alertId, https(row.url).href);
+    check(typeof row.alertId === 'string' && row.alertId && !records.has(key),
+      'missing or duplicate reviewed issuer record');
+    records.set(key, row);
+  }
+  return records;
+}
+
+function reviewLocations(row, report, claim) {
+  const locations = { listing: row.listing, profile: row.profile, document: row.url };
+  if (row.feed) locations.feed = row.feed;
+  if (row.loader) locations.loader = row.loader;
+  const urls = Object.values(locations), origin = https(row.listing).origin;
+  check(row.alertId === report.alertId && row.analysisCutoff === claim.analysisCutoff
+    && row.analysisCutoff === report.analysisCutoff && row.symbolCode === claim.symbolCode
+    && row.symbolCode === report.symbolCode && row.symbolName === claim.symbolName && row.symbolName === report.symbolName
+    && ['html', 'pdf'].includes(row.kind) && typeof row.title === 'string' && norm(row.title) && !integratedTitle(row.title)
+    && !/[\[\]\r\n]/.test(row.title)
+    && new Set(urls).size === urls.length && urls.every(url => https(url).origin === origin)
+    && !/(?:^|[.])(?:edinet-fsa[.]go[.]jp|irbank[.]net)$/.test(https(row.listing).hostname)
+    && Object.keys(locations).every(key => hex(row[key + 'Sha256'])),
+    'reviewed identity, cutoff, complete original or exact issuer origin differs');
+  // A reviewed row never replaces a failed specialised provider or a frozen legacy proof.
+  check(row.url !== BY.url && !supportsIssuerHtml(report, row.url)
+    && ![PARK, FUJI, EIR, 'https://www.nissan-shatai.co.jp'].includes(origin)
+    && !report.disclosures?.some(d => d?.url === row.url && (d.publicationRecord?.format === 'wordpress_rest'
+      || EIR_LOCATORS.has(d.publicationRecord?.format) || d.publicationRecord?.format === 'issuer-xml-article-v1')),
+    'retain the existing dedicated issuer verification');
+  const ir = report.sourceChecks?.filter(f => f.role === 'official_ir' && f.checked === true);
+  check(ir?.length === 1 && Array.isArray(ir[0].checkedUrls) && urls.every(url => ir[0].checkedUrls.includes(url))
+    && https(ir[0].url).origin === origin, 'the official IR check must include every reviewed location');
+  return locations;
+}
+
+const calendarValues = text => [...norm(text).matchAll(/(20\d{2})[年/.-]\s*(\d{1,2})[月/.-]\s*(\d{1,2})日?/gu)]
+  .map(m => date(m[1] + '-' + m[2].padStart(2,'0') + '-' + m[3].padStart(2,'0')));
+function checkRowTime(text, row, cutoff) {
+  const when = row.publishedAt, times = [...norm(text).replaceAll('+09:00', '').matchAll(/(?<!\d)([01]?\d|2[0-3])(?:時|:)([0-5]\d)(?:分|:([0-5]\d))?/gu)];
+  const days = [...new Set(calendarValues(text))];
+  if (row.prior) {
+    check(!Object.hasOwn(row, 'publishedAt') && !days.length && !times.length
+      && !/(?:\d{1,2}時|\d{1,2}[月./-]\d{1,2}|令和[元\d]+年|\b20\d{6}\b)/.test(norm(text)),
+      'a known date or clock cannot be replaced by a prior capture');
+    return;
+  }
+  const clocked = typeof when === 'string' && when.includes('T');
+  const day = clocked ? jstDay(instant(when)) : date(when);
+  check(days.length === 1 && days[0] === day, 'reviewed publication day differs or is ambiguous');
+  if (clocked) {
+    check(/T\d\d:\d\d:\d\d\+09:00$/.test(when) && instant(when) <= cutoff
+      && times.length && times.every(m => m[1].padStart(2, '0') + ':' + m[2] + ':' + (m[3] || '00') === when.slice(11,19))
+      && !/(?:UTC|GMT|[+-]\d\d:\d\d|\dZ\b)/i.test(norm(text).replaceAll(when, ''))
+      && (text.includes(when) || /JST|日本時間/.test(text)), 'preserve the exact official clock and its JST basis');
+  } else check(day < jstDay(cutoff) && !times.length && !/\d{1,2}時/.test(text),
+    'date-only publication must predate the cutoff JST day and retain every known clock');
+}
+
+// A whole official row, never a free-form success flag, executable selector
+// or arbitrary regular expression. The original must be the row's only target.
+function reviewedListing(row, listing, feed, loader) {
+  const html = publicationHtml(listing);
+  const target = (block, url) => intendedAnchors(block, row.listing, url).length === 1;
+  if (row.feed) {
+    check(!row.prior && !/<!DOCTYPE|<!ENTITY/i.test(feed), 'unsupported archive or XML document');
+    if (row.loader) {
+      const refs = [...noComments(loader).matchAll(/\burl\s*:\s*["']([^"']+)["']\s*(?:\+\s*Math\.random\(\)\s*)?(?=[,}])/g)];
+      check(scriptUrls(listing, row.listing).filter(url => url === row.loader).length === 1 && refs.length === 1
+        && /\bdataType\s*:\s*["']xml["']/.test(noComments(loader))
+        && new URL(refs[0][1].replace(/\?$/, ''), row.listing).href === row.feed,
+        'the official page, same-origin loader and exact literal XML reference must agree');
+    } else {
+      const alternates = [...html.matchAll(/<link\b[^>]*>/gi)].map(m => m[0]).filter(tag =>
+        /\brel=["']alternate["']/i.test(tag) && /\btype=["']application\/(?:rss\+|atom\+)?xml["']/i.test(tag)
+        && new URL(tag.match(/\bhref=["']([^"']+)["']/i)?.[1] || '', row.listing).href === row.feed);
+      check(target(html, row.feed) || alternates.length === 1, 'the official listing must link the reviewed XML feed');
+    }
+    const xml = feed.replace(/<!--[\s\S]*?-->/g, '');
+    const value = (raw, names) => {
+      const found = [...raw.matchAll(new RegExp('<(' + names + ')>([\\s\\S]*?)<\\/\\1>', 'g'))];
+      check(found.length === 1, 'XML original, title or date is missing or ambiguous');
+      const text = found[0][2].replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1');
+      check(!/[<>]/.test(text), 'nested XML fields cannot identify a reviewed original');
+      return plain(text);
+    };
+    const entries = [...xml.matchAll(/<(item|article|entry)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g)]
+      .map(m => m[2]).filter(raw => new URL(value(raw, 'link|path|url'), row.feed).href === row.url);
+    check(entries.length === 1 && value(entries[0], /<title>/.test(entries[0]) ? 'title' : 'description') === norm(row.title),
+      'one XML entry must identify the exact title and original');
+    return value(entries[0], 'date|published|pubDate|publishDate|dc:date');
+  }
+  const raw = row.row;
+  check(typeof raw === 'string' && raw.length > 0 && raw.length <= 32768 && !/<!--|<(?:script|template|style|base)\b/i.test(raw)
+    && html.split(raw).length === 2 && target(html, row.url) && target(raw, row.url)
+    && (raw.match(/<a\b/gi) || []).length === 1, 'the complete, unique visible issuer row and direct link are required');
+  const outer = raw.match(/^<(tr|li|article|div|p|section|dl|a)\b[^>]*>[\s\S]*<\/\1>$/i);
+  check(outer && (!row.prior || outer[1].toLowerCase() !== 'a'), 'one whole issuer row is required');
+  let depth = 0;
+  for (const tag of raw.matchAll(new RegExp('</?' + outer[1] + '\\b[^>]*>', 'gi'))) {
+    depth += tag[0][1] === '/' ? -1 : 1;
+    check(depth > 0 || (depth === 0 && tag.index + tag[0].length === raw.length), 'multiple issuer rows');
+  }
+  check(depth === 0, 'unbalanced issuer row');
+  if (row.prior) {
+    const before = html.slice(0, html.indexOf(raw));
+    const surrounding = [...before.matchAll(/<\/?(?:tr|li|dd|article)\b[^>]*>/gi)].at(-1)?.[0];
+    check(!surrounding || surrounding.startsWith('</'), 'include the full dated row, not a nested fragment');
+  }
+  const link = intendedAnchors(raw, row.listing, row.url)[0];
+  check(plain(link[2]).replace(/\s*[(（]?(?:PDF[：: ]*)?[\d,.]+\s*[KM]B[)）]?$/i, '').trim() === norm(row.title),
+    'the exact reviewed document title is missing');
+  const extra = [...raw.matchAll(/\b(?:datetime|data-date|data-time)=["']([^"']+)["']/gi)].map(m => m[1]).join(' ');
+  return plain(raw.replace(link[0], ' ')) + ' ' + extra;
+}
+
+function priorPublication(row, item, label, capture, extraction, cutoff) {
+  const p = row.prior, archived = uniqueJson(new TextDecoder('utf-8',{fatal:true}).decode(capture), 'public capture');
+  const r = archived.result, pages = new TextDecoder('utf-8',{fatal:true}).decode(extraction).split(/^PAGE (\d+)\r?\n/gm);
+  check(row.kind === 'pdf' && /^extract_[0-9a-f]{32}$/.test(p.extractId)
+    && archived.extract_id === p.extractId && r?.url === row.url && !r.final_url
+    && r.acquired_at === date(p.acquiredUtcDay) + 'T00:00:00Z' && pages[0] === ''
+    && pages.length === 1 + 2 * row.pages && pages.slice(1).every((part, i) =>
+      i % 2 ? Boolean(part.trim()) : part === String(1 + i / 2)), 'independent acquisition, exact URL or full page count differs');
+  const text = pages.filter((_, i) => i && i % 2 === 0).join('\n');
+  check(calendarValues(text).includes(date(p.documentDate)) && typeof p.periodText === 'string'
+    && p.periodText.trim().length >= 3 && text.includes(p.periodText), 'the PDF document date or the reviewed period is missing');
+  const compared = compareArchivedText({ archived: r.full_content, extracted: text, acquiredUtcDay: p.acquiredUtcDay,
+    documentDate: p.documentDate, cutoff, lastCutoffJstDay: jstDay(instant(cutoff)) });
+  const verifiedVisibleBy = { format: PRIOR_FORMAT, ...compared, historicalPdfSha256: null, captureSha256: p.capture.sha256 };
+  const expected = { title: row.title, url: row.url, contentReviewed: true, contentSha256: row.documentSha256,
+    reviewedPageCount: row.pages, totalPageCount: row.pages, publicationSourceUrl: row.listing,
+    issuerIdentityProfile: { url: row.profile, formalName: row.formalName }, documentDate: p.documentDate,
+    publicationDateKnown: false, publicationTimeKnown: false, verifiedVisibleBy };
+  check(isDeepStrictEqual(item, expected) && label === p.documentDate + '付 ' + row.title +
+    '〔' + compared.latestDayJst + 'までに公開確認・掲載日不明〕(時刻記載なし)',
+    'retain the exact original, public-by bound, all pages and unknown publication precision');
+  return { publicationDateKnown: false, publicationTimeKnown: false, documentDate: p.documentDate,
+    verifiedVisibleBy, extractionSha256: p.extraction.sha256, historicalPdfSha256: null };
+}
+
+function verifyReviewedData({ row, report, claim, source, bodies, capture, extraction }) {
+  const locations = reviewLocations(row, report, claim);
+  check(isDeepStrictEqual(source.locations, locations) && source.url === row.url && source.sourceUrl === row.listing
+    && source.documentSha256 === row.documentSha256 && source.kind === (row.kind === 'html' ? 'issuer-detail' : 'issuer-file')
+    && Object.keys(locations).every(k => hash(bodies[k]) === row[k + 'Sha256']),
+    'host-reviewed listing, profile, feed or original bytes differ');
+  const selected = report.disclosures?.filter(d => d.url === row.url), item = selected?.[0];
+  check(selected?.length === 1 && item.title === row.title && item.contentSha256 === row.documentSha256
+    && item.contentReviewed === true && Number.isSafeInteger(row.pages) && row.pages > 0
+    && item.totalPageCount === row.pages && item.reviewedPageCount === row.pages
+    && item.publicationSourceUrl === (row.feed || row.listing)
+    && isDeepStrictEqual(item.issuerIdentityProfile, { url: row.profile, formalName: row.formalName }),
+    'the complete disclosure, page count or linked profile differs');
+  const text = key => new TextDecoder('utf-8', { fatal: true }).decode(bodies[key]);
+  const listing = text('listing');
+  check(!/<base\b/i.test(publicationHtml(listing)), 'a base override cannot establish the reviewed target');
+  verifyIssuerProfileIdentity({ sourceBody: listing, sourceUrl: row.listing, documentUrl: row.url,
+    profileBody: text('profile'), profileUrl: row.profile, formalName: row.formalName, symbolName: claim.symbolName, reviewedLabels: true });
+  const when = reviewedListing(row, listing, row.feed && text('feed'), row.loader && text('loader')), cutoff = instant(claim.analysisCutoff);
+  checkRowTime(when, row, cutoff);
+  if (row.kind === 'pdf') {
+    check(bodies.document.subarray(0, 5).toString() === '%PDF-' && (!item.contentFormat || item.contentFormat === 'pdf'),
+      'reviewed original is not the exact PDF');
+  } else {
+    const html = publicationHtml(text('document'));
+    const articles = [...html.matchAll(/<(article|main)\b[^>]*>([\s\S]*?)<\/\1>/gi)];
+    const article = articles[0]?.[2] || '', headers = [...article.matchAll(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/gi)];
+    check(!row.prior && item.contentFormat === 'html' && row.pages === 1 && articles.length === 1
+      && headers.filter(h => plain(h[1]) === norm(row.title)).length === 1
+      && plain(article.replace(/<h[12]\b[^>]*>[\s\S]*?<\/h[12]>/gi, '').replace(/<time\b[^>]*>[\s\S]*?<\/time>/gi, '')).length >= 20,
+      'the official HTML original must contain one complete article, exact title and actual body');
+    const dates = [...article.matchAll(/<time\b([^>]*)>([\s\S]*?)<\/time>/gi)];
+    check(dates.length === 1, 'the exact publication time of the original HTML is missing or ambiguous');
+    checkRowTime(plain(dates[0][2]) + ' ' + (dates[0][1].match(/\bdatetime=["']([^"']+)["']/i)?.[1] || ''), row, cutoff);
+  }
+  const common = { reviewSha256: source.review.sha256, listingSha256: row.listingSha256, profileSha256: row.profileSha256,
+    ...(row.feed ? { feedSha256: row.feedSha256 } : {}), ...(row.loader ? { loaderSha256: row.loaderSha256 } : {}) };
+  if (row.prior) return { ...common, ...priorPublication(row, item, source.label, capture, extraction, claim.analysisCutoff) };
+  const clock = row.publishedAt.includes('T');
+  check(!requiresVisibleByProof(report, source.url) && item.publishedAt === row.publishedAt
+    && item.publicationDateKnown !== false && (clock
+      ? item.publishedAtPrecision !== 'date_only' && item.publicationTimeKnown !== false && clockedLabel(row.publishedAt, row.title, source.label)
+      : item.publishedAtPrecision === 'date_only' && !item.publicationClockEvidence && !item.publicationTimeKnown
+        && norm(source.label) === row.publishedAt + ' ' + norm(row.title) + '(時刻記載なし)'),
+    'the reviewed publication precision, time, source or exact displayed label differs');
+  return { ...common, publicationDate: row.publishedAt.slice(0, 10), publicationTimeKnown: clock,
+    ...(clock ? { publicationAt: row.publishedAt } : {}) };
+}
+
+
+export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports, state, allowCloudReview = false, now = () => Date.now() }) {
   check(hex(sha256) && path.isAbsolute(privateWorkspace), 'host path/SHA and private workspace are required');
   const workspace = fs.realpathSync(privateWorkspace), artifacts = new Map();
   const read = (file, expected, maximum) => {
@@ -835,7 +1048,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
     artifacts.set(file, { sha256: expected, maximum });
     return raw;
   };
-  const raw = read(file, sha256, 1024 * 1024), proof = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
+  const raw = read(file, sha256, 1024 * 1024), proof = uniqueJson(raw.toString('utf8').replace(/^\uFEFF/, ''), 'host proof');
   check(proof.schema === 'PREMIUM_INDIVIDUAL_ISSUER_DATE_EVIDENCE_V1' && proof.synthetic === false
     && proof.platform_signature_claimed === false && typeof proof.claimId === 'string' && proof.claimId,
     'unsupported host evidence/provenance');
@@ -846,7 +1059,7 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
     'an exact owned batch is required');
   const owned = new Map(reports.map(report => [report.alertId, report])), documents = new Map(), originals = [], seen = new Set();
   const freshlyVerified = new Set();
-  const verifiedDetails = new Map(), staticNews = new Map();
+  const verifiedDetails = new Map(), staticNews = new Map(), reviewedFiles = new Map();
   check(owned.size === reports.length, 'duplicate report identity');
   for (const alert of proof.alerts) {
     const report = owned.get(alert.alertId), claim = state?.claims?.[alert.alertId];
@@ -868,6 +1081,34 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       // fragment-free canonical; all general evidence keeps the strict parser.
       const url = source.format === ISSUER_HTML_FORMAT ? new URL(source.url) : https(source.url);
       const origin = https(source.sourceUrl);
+      if (source.format === DATA_FORMAT) {
+        check(allowCloudReview === true && claim.analysisCutoff, 'individual review data requires the owned Cloud HTML-only dry-run');
+        const key = dataKey(alert.alertId, source.url);
+        const reviewKey = JSON.stringify([source.review.path, source.review.sha256]);
+        if (!reviewedFiles.has(reviewKey)) reviewedFiles.set(reviewKey, readReviews(source.review, read, proof.claimId));
+        const row = reviewedFiles.get(reviewKey).get(key);
+        check(row && !documents.has(key) && labels.filter(m => m[2] === source.url).length === 1
+          && labels.some(m => m[2] === source.url && m[1] === source.label)
+          && !report.fields.some(f => f.name === 'Sources' && String(f.value).includes(source.url)),
+          'outside review, duplicated link or incorrect displayed label');
+        const locations = reviewLocations(row, report, claim);
+        const bodies = Object.fromEntries(Object.keys(locations).map(k => [k, read(source.files[k].path,
+          source.files[k].sha256, k === 'document' ? 16 * 1024 * 1024 : WP_LIMIT)]));
+        const readPrior = file => read(file.path, file.sha256, WP_LIMIT);
+        const capture = row.prior && readPrior(row.prior.capture);
+        const extraction = row.prior && readPrior(row.prior.extraction);
+        const publication = verifyReviewedData({ row, report, claim, source, bodies, capture, extraction });
+        documents.set(key, { alertId: alert.alertId, symbolCode: alert.symbolCode, analysisCutoff: alert.analysisCutoff,
+          cutoffSource: 'IMMUTABLE_CLAIM', url: source.url, label: source.label,
+          documentSha256: row.documentSha256, publication, integratedOriginal: false,
+          ...(row.prior ? { symbolName: claim.symbolName,
+            disclosure: structuredClone(report.disclosures.find(d => d.url === source.url)) } : {}),
+          verificationMethod: 'HOST_REVIEWED_ISSUER_DATA' });
+        staticNews.set(key, { item: structuredClone(report.disclosures.find(d => d.url === source.url)),
+          detail: row.kind === 'html', name: claim.symbolName });
+        originals.push({ source, alert, row, capture, extraction });
+        continue;
+      }
       if (source.format === BY_FORMAT || requiresVisibleByProof(report, source.url)) {
         const key = alert.alertId + '\n' + source.url;
         const item = visibleByLocator(report, claim, source.url, source.label);
@@ -1052,7 +1293,8 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
   function permitsStaticNews(report, key, label, url) {
     const item = documents.get(key);
     return freshlyVerified.has(key) && item.symbolCode === report.symbolCode
-      && report.symbolName === staticNews.get(key).name && item.analysisCutoff === report.analysisCutoff && item.label === norm(label)
+      && report.symbolName === staticNews.get(key).name && item.analysisCutoff === report.analysisCutoff
+      && norm(item.label) === norm(label)
       && isDeepStrictEqual(report.disclosures?.filter(row => row.url === url), [staticNews.get(key).item]);
   }
   return { fingerprint: evidence, assertUnchanged, freshObservations,
@@ -1060,8 +1302,22 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
       assertUnchanged();
       freshlyVerified.clear();
       const failures = [];
-      for (const { source, alert, reviewedRecordHash, capture, extraction } of originals) {
+      for (const { source, alert, reviewedRecordHash, row, capture, extraction } of originals) {
         try {
+          if (source.format === DATA_FORMAT) {
+            const bodies = {};
+            for (const [key, location] of Object.entries(source.locations)) {
+              bodies[key] = await freshOriginal(location, key === 'document' ? 16 * 1024 * 1024 : WP_LIMIT, fetchImpl, cache);
+            }
+            const publication = verifyReviewedData({ row, report: owned.get(alert.alertId), claim: state.claims[alert.alertId],
+              source, bodies, capture, extraction });
+            freshlyVerified.add(dataKey(alert.alertId, source.url));
+            freshObservations.push({ alertId: alert.alertId, url: source.url, sourceUrl: source.sourceUrl,
+              observedAt: new Date(now()).toISOString(), publication, documentSha256: hash(bodies.document),
+              sourceHtmlSha256: hash(bodies.listing), issuerProfileSha256: hash(bodies.profile),
+              verificationMethod: 'FRESH_REVIEWED_ISSUER_DATA' });
+            continue;
+          }
           if (source.format === BY_FORMAT) {
             const bodies = {};
             for (const [key, location] of Object.entries(byLocations)) {
@@ -1222,10 +1478,25 @@ export function loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports
 // This host operation independently retrieves and parses the original bytes;
 // neither a report's "verified" flag nor its claimed hash grants an exception.
 export async function resolveIssuerDateEvidence({ reports, state, privateWorkspace, outputDirectory,
-  reviewedPublicCapture = null, skipVerified = () => false, fetchImpl = fetch, now = () => Date.now() }) {
+  reviewedPublicCapture = null, reviewedIssuerRecords = null, skipVerified = () => false, fetchImpl = fetch, now = () => Date.now() }) {
+  let reviews = new Map();
+  if (reviewedIssuerRecords) {
+    const dir = fs.realpathSync(privateWorkspace), ids = new Set(reports.map(r => state.claims?.[r.alertId]?.claimId));
+    check(ids.size === 1, 'review records cannot span owners');
+    reviews = readReviews(reviewedIssuerRecords, (file, expected, limit) => {
+      const raw = bytes(file, limit, dir);
+      check(hex(expected) && hash(raw) === expected, 'the individual review file differs from its host pin');
+      return raw;
+    }, [...ids][0]);
+    for (const row of reviews.values()) {
+      const owned = reports.filter(r => r.alertId === row.alertId && !state.posted?.[r.alertId]);
+      check(owned.length === 1 && owned[0].fields?.some(f => f.name === '開示リンク'
+        && String(f.value).includes('](' + row.url + ')')), 'unreferenced or unowned host review record');
+    }
+  }
   const needs = report => state.posted?.[report.alertId] ? [] : [...String(report.fields?.find(f => f.name === '開示リンク')?.value || '')
     .matchAll(/\[([^\]\n]+)\]\((https:\/\/[^)]+)\)/g)]
-    .filter(m => requiresVisibleByProof(report, m[2]) || supportsIssuerHtml(report, m[2]) || integratedTitle(m[1]) || (/\(時刻記載なし\)$/.test(norm(m[1])) && !skipVerified(report, m[1], m[2]))
+    .filter(m => reviews.has(dataKey(report.alertId, m[2])) || requiresVisibleByProof(report, m[2]) || supportsIssuerHtml(report, m[2]) || integratedTitle(m[1]) || (/\(時刻記載なし\)$/.test(norm(m[1])) && !skipVerified(report, m[1], m[2]))
       || (/^https:\/\/[^/?#]+\/news\/[1-9]\d*\/$/.test(m[2]) && Array.isArray(report.disclosures)
         && report.disclosures.some(row => row?.url === m[2] && row.publicationRecord?.format === 'wordpress_rest')));
   if (!reports.some(report => needs(report).length)) return null;
@@ -1254,6 +1525,20 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
         const candidates = report.disclosures?.filter(item => item.url === url) || [];
         check(candidates.length === 1, 'individual disclosure metadata is missing or duplicated');
         const disclosure = candidates[0];
+        const row = reviews.get(dataKey(report.alertId, url));
+        if (row) {
+          const locations = reviewLocations(row, report, claim);
+          const source = { kind: row.kind === 'html' ? 'issuer-detail' : 'issuer-file', format: DATA_FORMAT, url, label,
+            locations, files: {}, documentSha256: row.documentSha256, sourceUrl: row.listing,
+            review: { path: reviewedIssuerRecords.path, sha256: reviewedIssuerRecords.sha256 } };
+          for (const [key, location] of Object.entries(locations)) {
+            const got = await retrieve(location, key === 'document' ? 16 * 1024 * 1024 : WP_LIMIT);
+            check(got.sha256 === row[key + 'Sha256'], 'reviewed ' + key + ' has changed');
+            source.files[key] = { path: got.path, sha256: got.sha256 };
+          }
+          sources.push(source);
+          continue;
+        }
         if (requiresVisibleByProof(report, url)) {
           visibleByLocator(report, claim, url, label);
           check(reviewedPublicCapture && Object.hasOwn(reviewedPublicCapture, 'capturePath')
@@ -1455,7 +1740,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
       const file = path.join(run, hash(Buffer.from(report.alertId)) + '.json');
       fs.writeFileSync(file, JSON.stringify(individual) + '\n', { flag: 'wx', mode: 0o600 });
       try {
-        loadIssuerDateEvidence({ file, sha256: hash(fs.readFileSync(file)), privateWorkspace, reports: [report], state, now });
+        loadIssuerDateEvidence({ file, sha256: hash(fs.readFileSync(file)), privateWorkspace, reports: [report], state, allowCloudReview: !!reviewedIssuerRecords, now });
         alerts.push(alert);
       } catch (error) {
         repairTargets.push({ alertId: report.alertId, symbolCode: report.symbolCode,
@@ -1474,7 +1759,7 @@ export async function resolveIssuerDateEvidence({ reports, state, privateWorkspa
     fs.writeFileSync(file, JSON.stringify(proof, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     const sha256 = hash(fs.readFileSync(file));
     // A diagnostic subset must satisfy the same proof and ownership checks.
-    const verified = loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports, state, now });
+    const verified = loadIssuerDateEvidence({ file, sha256, privateWorkspace, reports, state, allowCloudReview: !!reviewedIssuerRecords, now });
     return { path: file, sha256, ...verified };
   }
   if (repairTargets.length) {

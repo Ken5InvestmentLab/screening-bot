@@ -7,7 +7,7 @@ const { runMain } = require('node:module');
 
 const ownerBinding = 'CLOUD_DB';
 const memberBinding = 'CLOUD_MEMBER_DB';
-const memberDatabaseId = '72edf9bf-b033-463b-a053-ff259db17cb5';
+const memberDatabaseId = 'b2dd18ff-3424-4132-8d38-f10596902d8a';
 const stateBinding = 'CLOUD_MEMBER_STATE_DB';
 const stateDatabaseId = '7f3ee8d9-f935-44c9-b27b-1f4166e27767';
 
@@ -31,7 +31,7 @@ function canonicalMemberConfig(repo, binding) {
     || owners[0].database_name !== 'tentei-cloud-settings' || databases.some(db => db.preview_database_id === memberDatabaseId)
     || !Array.isArray(previewDatabases) || previewDatabases.length !== 0) throw invalid();
   const member = matches[0];
-  if (member.binding !== memberBinding || member.database_name !== 'tentei-cloud-member-view'
+  if (member.binding !== memberBinding || member.database_name !== 'tentei-cloud-member-live'
     || member.database_id !== memberDatabaseId || member.remote !== false || member.migrations_dir !== 'member-migrations'
     || Object.hasOwn(member, 'preview_database_id') || Object.hasOwn(member, 'database_internal_env')) throw invalid();
   if (binding === stateBinding) {

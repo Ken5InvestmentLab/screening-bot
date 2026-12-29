@@ -174,7 +174,7 @@ _LOGGER=logging.getLogger(__name__)
 
 _OWNER_BINDING='CLOUD_DB'
 _MEMBER_BINDING='CLOUD_MEMBER_DB'
-_MEMBER_DATABASE_ID='72edf9bf-b033-463b-a053-ff259db17cb5'
+_MEMBER_DATABASE_ID='b2dd18ff-3424-4132-8d38-f10596902d8a'
 _STATE_BINDING='CLOUD_MEMBER_STATE_DB'
 _STATE_DATABASE_ID='7f3ee8d9-f935-44c9-b27b-1f4166e27767'
 _MEMBER_BINDINGS=(_MEMBER_BINDING,_STATE_BINDING)
@@ -204,7 +204,7 @@ def _canonical_member_config(repo,binding=_MEMBER_BINDING):
      or not isinstance(preview,dict) or preview.get('d1_databases')!=[]):
   raise ValueError('canonical member D1 config required')
  member=matches[0]
- if (member.get('binding')!=_MEMBER_BINDING or member.get('database_name')!='tentei-cloud-member-view'
+ if (member.get('binding')!=_MEMBER_BINDING or member.get('database_name')!='tentei-cloud-member-live'
      or member.get('database_id')!=_MEMBER_DATABASE_ID or member.get('remote') is not False
      or member.get('migrations_dir')!='member-migrations'
      or 'preview_database_id' in member or 'database_internal_env' in member):

@@ -7,7 +7,7 @@ import tempfile
 from .approval_git import approval_blobs
 from .continuing_transition import ordinary_runtime_release
 from .files import atomic_write, digest, file_sha, private_root, read
-from .member_publisher import import_member_projection, read_member_marker
+from .member_publisher import _identity, import_member_projection, read_member_marker
 from .member_reference_publication import build_member_references, import_member_references
 from .operational_admission import now, observe_normal_response, read_active_metadata
 from .publisher import logical_manifest, validate_manifest
@@ -54,6 +54,25 @@ def _verified_release(repo):
     # and a regular blob path share the short-lived Git process.
     with approval_blobs(repo):
         return ordinary_runtime_release(repo)
+
+
+def _maintain_before_staging(owner_db, member_db, original, official_ready):
+    """Keep display history bounded only for a new remote generation."""
+    if not getattr(member_db, 'external', False):
+        return
+    previous = read_member_marker(member_db)
+    if previous is None or previous['identity'] == _identity(original):
+        return
+    from . import member_retention
+    from .publisher import WranglerD1
+    if (type(owner_db) is not WranglerD1 or not owner_db.require_primary
+            or owner_db.binding != 'CLOUD_DB' or not owner_db.external
+            or owner_db.repo != member_db.repo):
+        raise ValueError('Member archive requires a primary owner reading')
+    member_retention.retain_member_history(
+        member_db, member_retention._ROOT, original, official_ready)
+    if read_member_marker(member_db) != previous or official_ready() != original:
+        raise ValueError('Publication changed during member history verification')
 
 
 def publish_current_member_view(repo, owner_db, member_db, *, node):
@@ -120,6 +139,7 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
         references = build_member_references(repo, node, bundle, proof, workdir / 'reference', calendar)
         if _verified_release(repo) != release:
             raise ValueError('Ordinary Worker approval changed before member publication')
+        _maintain_before_staging(owner_db, member_db, original, official_ready)
         import_member_references(member_db, references, original, official_ready)
         result = import_member_projection(
             member_db, output, read_official_ready=official_ready, receipt_sha256=receipt_sha,

@@ -23,6 +23,106 @@ from weak_early_beta.new_a.member_release_source_review import (
 )
 
 
+class LiveViewHandoverTests(unittest.TestCase):
+    """Synthetic receipts only. Never read or write the host's live activation."""
+    def setUp(self):
+        self.schema = member.LIVE_VIEW_REVIEW_SCHEMA
+        self.prior_id = MEMBER_BINDING["database_id"]
+        self.new_id = member.LIVE_VIEW_BINDING["database_id"]
+        self.previous = dict(
+            source_commit=member._LIVE_VIEW_BASELINE, version_id="00000000-0000-4000-8000-000000000301",
+            deployment_id="00000000-0000-4000-9000-000000000301", build_input_sha256="a" * 64,
+            deployed_at="2026-01-01T00:00:00Z", policy_sha256="c" * 64)
+        self.deployment = dict(
+            source_commit="b" * 40, version_id="00000000-0000-4000-8000-000000000302",
+            deployment_id="00000000-0000-4000-9000-000000000302", build_input_sha256="b" * 64,
+            deployed_at="2026-01-01T01:00:00Z", policy_sha256="c" * 64)
+        self.row = dict(mode="enabled", revision=106, source_commit=self.previous["source_commit"],
+                        worker_version_id=self.previous["version_id"])
+        common = dict(primary=True, synthetic=False, platform_signature_claimed=False)
+        self.incumbent = dict(
+            common, schema=member.INCUMBENT_POLICY_SCHEMA, database_id=self.prior_id,
+            source_commit=self.previous["source_commit"], worker_version_id=self.previous["version_id"],
+            deployment_id=self.previous["deployment_id"], policy=self.row.copy(),
+            raw_receipt_sha256="1" * 64, observed_at="2026-01-01T00:59:30Z")
+        self.off = dict(
+            common, schema=member.EFFECTIVE_OFF_POLICY_SCHEMA, database_id=self.new_id,
+            source_commit=self.deployment["source_commit"], worker_version_id=self.deployment["version_id"],
+            deployment_id=self.deployment["deployment_id"], policy=self.row.copy(),
+            raw_receipt_sha256="2" * 64, observed_at="2026-01-01T01:00:30Z")
+
+    def inspect(self, *, schema=None, old=None, new=None, previous=None, deployment=None, db=None):
+        return member._effective_off(new or self.off, db or self.new_id, deployment or self.deployment,
+                                     (previous or self.previous, old or self.incumbent),
+                                     source_review_schema=schema or self.schema)
+
+    def test_live_view_is_next_changed_build_only(self):
+        self.assertEqual(self.schema, "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.NOTIFICATION_RESUME_REVIEW_SCHEMA], self.schema)
+        self.assertNotIn(self.schema, member.MEMBER_SUCCESSORS)
+        self.assertIn(self.schema, member.TIERED_SUCCESSOR_SCHEMAS)
+        self.assertIn(self.schema, member.VERSION_BOUND_HANDOVERS)
+        self.assertNotEqual(self.prior_id, self.new_id)
+        saved = copy.deepcopy((self.incumbent, self.off, self.previous, self.deployment))
+        self.assertEqual(self.inspect(), self.row)
+        self.assertEqual(saved, (self.incumbent, self.off, self.previous, self.deployment))
+        with self.assertRaisesRegex(ValueError, "successor deployment"):
+            self.inspect(deployment=dict(self.deployment, build_input_sha256=self.previous["build_input_sha256"]))
+        with self.assertRaisesRegex(ValueError, "approved predecessor"):
+            self.inspect(previous=dict(self.previous, source_commit="e" * 40))
+        member._check_successor_policy({"schema": self.schema}, self.previous, self.deployment)
+        with self.assertRaisesRegex(ValueError, "approved live owner policy"):
+            member._check_successor_policy({"schema": self.schema}, self.previous,
+                                           dict(self.deployment, policy_sha256="d" * 64))
+
+    def test_live_view_requires_exact_old_to_new_direction_only(self):
+        for old, new, db in (
+                (self.new_id, self.new_id, self.new_id), (self.prior_id, self.prior_id, self.new_id),
+                (self.new_id, self.prior_id, self.prior_id), (self.prior_id, self.new_id, self.prior_id),
+                (self.prior_id, self.prior_id, self.prior_id), ("other", self.new_id, self.new_id),
+                (self.prior_id, "other", "other")):
+            with (self.subTest(old=old, new=new, db=db), self.assertRaises(ValueError)):
+                self.inspect(old=dict(self.incumbent, database_id=old), new=dict(self.off, database_id=new), db=db)
+        # The previous schema still requires one and the same DB, even for an otherwise valid pair.
+        with self.assertRaisesRegex(ValueError, "exact primary"):
+            self.inspect(schema=member.NOTIFICATION_RESUME_REVIEW_SCHEMA)
+        self.assertEqual(self.inspect(schema=member.NOTIFICATION_RESUME_REVIEW_SCHEMA, db=self.prior_id,
+                                      new=dict(self.off, database_id=self.prior_id)), self.row)
+
+    def test_live_view_preserves_exact_enabled_revision(self):
+        for changes in ({"revision": 105}, {"revision": 107}, {"revision": 106.0}, {"mode": "off"},
+                        {"source_commit": "f" * 40}, {"worker_version_id": self.deployment["version_id"]}):
+            row = {**self.row, **changes}
+            with (self.subTest(change=changes), self.assertRaises(ValueError)):
+                self.inspect(old=dict(self.incumbent, policy=row), new=dict(self.off, policy=row))
+            with (self.subTest(old_change=changes), self.assertRaises(ValueError)):
+                self.inspect(old=dict(self.incumbent, policy=row))
+            with (self.subTest(new_change=changes), self.assertRaises(ValueError)):
+                self.inspect(new=dict(self.off, policy=row))
+
+    def test_live_view_preserves_receipt_checks(self):
+        for key, bad in (("primary", False), ("synthetic", True), ("platform_signature_claimed", True),
+                         ("raw_receipt_sha256", ""), ("deployment_id", "unexpected"), ("source_commit", "other"),
+                         ("worker_version_id", "other"), ("extra", True)):
+            with (self.subTest(incumbent=key), self.assertRaisesRegex(ValueError, "exact primary")):
+                self.inspect(old={**self.incumbent, key: bad})
+            with (self.subTest(effective_off=key), self.assertRaisesRegex(ValueError, "exact primary")):
+                self.inspect(new={**self.off, key: bad})
+        with self.assertRaisesRegex(ValueError, "successor deployment"):
+            self.inspect(old=dict(self.incumbent, observed_at="2025-12-31T23:59:59Z"))
+
+    def test_live_view_rejects_missing_handover_before_direct_off_fallback(self):
+        deployment = dict(self.deployment, normal_origin=member.ORIGIN, live_traffic_percent=100,
+                          active_owner_sha256="f" * 64, ci_run_id="fixture", tag="fixture")
+        ci = dict(run_id="fixture", tag="fixture", version_id=deployment["version_id"],
+                  build_input_sha256=deployment["build_input_sha256"])
+        with (patch.object(member, "checked_ci"), patch.object(transition, "checked_normal_deployment"),
+              self.assertRaisesRegex(ValueError, "dual database handover")):
+            member._normal_evidence(deployment["source_commit"], "fixture", self.new_id, ci, deployment,
+                                    self.off, ca.timestamp(self.off["observed_at"]), live=True,
+                                    source_review_schema=self.schema)
+
+
 class MemberOrdinaryAcceptanceTests(unittest.TestCase):
     def setUp(self):
         self.prior = fixtures.ContinuingTransitionTests()

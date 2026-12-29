@@ -144,6 +144,10 @@ test('member viewing requires a separate production database outside the canonic
   verifyReleaseConfig(member);
   for (const change of [
     c => { c.d1_databases[1].database_id = c.d1_databases[0].database_id; },
+    c => { c.d1_databases[1].database_id = '72edf9bf-b033-463b-a053-ff259db17cb5'; },
+    c => { c.d1_databases[1].database_id = '00000000-0000-4000-8000-000000000000'; },
+    c => { c.d1_databases[1].database_name = 'tentei-cloud-member-view'; },
+    c => { c.env.preview.d1_databases.push(c.d1_databases[1]); },
     c => { c.d1_databases[1].database_name = 'tentei-cloud-member-stage-member'; },
     c => { c.d1_databases[1].remote = true; },
     c => { c.d1_databases[1].preview_database_id = c.d1_databases[1].database_id; },

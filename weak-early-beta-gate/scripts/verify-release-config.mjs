@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const productionDatabaseId = 'e0cdb3a7-b682-4db8-96ac-f2afcc9c23cb';
-const memberDatabaseId = '72edf9bf-b033-463b-a053-ff259db17cb5';
+const memberDatabaseId = 'b2dd18ff-3424-4132-8d38-f10596902d8a';
 const memberStateDatabaseId = '7f3ee8d9-f935-44c9-b27b-1f4166e27767';
 const ownerRegistration = 'new_a_owner_registration';
 const ownerScheduledDelivery = 'new_a_owner_scheduled';
@@ -48,7 +48,7 @@ export function verifyReleaseConfig(config) {
   if (memberDatabases.length) {
     const member = memberDatabases[0];
     assert.equal(member.database_id, memberDatabaseId, 'wrong production member view database ID');
-    assert.equal(member.database_name, 'tentei-cloud-member-view', 'wrong production member view database');
+    assert.equal(member.database_name, 'tentei-cloud-member-live', 'wrong production member view database');
     assert.equal(member.migrations_dir, 'member-migrations');
     assert.equal(member.remote, false, 'local member development must not use remote D1');
     assert.equal(member.preview_database_id, undefined, 'member storage is not shared with preview');

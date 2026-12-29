@@ -86,6 +86,7 @@ DIVIDEND_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_LABEL_SUCCESSOR_SOURCE_REV
 DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE_REVIEW_V1"
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
+LIVE_VIEW_REVIEW_SCHEMA = "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1"
 NOTIFICATION_RESUME_REVIEW_SCHEMA = "NEW_A_MEMBER_NOTIFICATION_RESUME_SUCCESSOR_SOURCE_REVIEW_V1"
 STATE_STORAGE_REVIEW_SCHEMA = "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1"
 FILTER_CONTROLS_REVIEW_SCHEMA = "NEW_A_MEMBER_FILTER_CONTROLS_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -104,6 +105,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    LIVE_VIEW_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -1417,6 +1419,38 @@ _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-is
 _INDIVIDUAL_HTML_PUBLICATION_ADDITIONS = frozenset({'scripts/windows/test-issuer-html-evidence.mjs', 'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs'})
 _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256 = 'dd95988a31e035db3c971ce7af135a97b9a6c6933ada04a80dbd385fd0414774'
 
+_LIVE_VIEW_BASELINE = '18694c50a4723b94e5a42d8d591c8a3c235bb66c'
+LIVE_VIEW_BINDING = {
+    **MEMBER_BINDING,
+    'database_name': 'tentei-cloud-member-live',
+    'database_id': 'b2dd18ff-3424-4132-8d38-f10596902d8a',
+}
+_LIVE_VIEW_PRODUCT_PATHS = frozenset({
+    'tests/cloud_release_config.test.cjs',
+    'tests/test-wrangler-query-bridge.cjs',
+    'tests/test_new_a_member_archive.py',
+    'tests/test_new_a_member_retention.py',
+    'tests/test_new_a_wrangler_response.py',
+    'weak-early-beta-gate/member-live-migrations/0001_history.sql',
+    'weak-early-beta-gate/scripts/verify-release-config.mjs',
+    'weak-early-beta-gate/wrangler.jsonc',
+    'weak_early_beta/new_a/member_archive.py',
+    'weak_early_beta/new_a/member_publication.py',
+    'weak_early_beta/new_a/member_retention.py',
+    'weak_early_beta/new_a/publisher.py',
+    'weak_early_beta/new_a/wrangler-query.cjs',
+})
+_LIVE_VIEW_ADDITIONS = frozenset({
+    'tests/test_new_a_member_archive.py',
+    'tests/test_new_a_member_retention.py',
+    'weak-early-beta-gate/member-live-migrations/0001_history.sql',
+    'weak_early_beta/new_a/member_archive.py',
+    'weak_early_beta/new_a/member_retention.py',
+})
+_LIVE_VIEW_PRODUCT_SHA256 = 'dbc1590227347c852284d767846c315c4937e43d6a52559ae359456ab8bb40c6'
+_LIVE_VIEW_CONFIG_BEFORE_SHA256 = '0f9e46d3a89aa1a4cc558c19603d64373894f7e5cad055cb02da1029336e25f0'
+_LIVE_VIEW_CONFIG_AFTER_SHA256 = '71e6b268b05c22884e6d33331c3763f80d324696eca78ed656b50e60d2932e49'
+
 _NOTIFICATION_RESUME_BASELINE = 'b7a7dff4525050ab142abeef681bcba82e45f86e'
 _NOTIFICATION_RESUME_PRODUCT_PATHS = frozenset({
     'tests/cloud_role_runtime.test.cjs',
@@ -1777,6 +1811,24 @@ _HISTORY_CAPACITY_PRODUCT_PATHS = frozenset({
 })
 _HISTORY_CAPACITY_PRODUCT_SHA256 = 'bda908770871a6fce3931db6ec94aa441a4ca534abc4c1a297c39d69a63d520b'
 
+def _live_view_config(original):
+    if hashlib.sha256(original).hexdigest() != _LIVE_VIEW_CONFIG_BEFORE_SHA256:
+        raise ValueError("Live view predecessor differs from the approved Worker configuration")
+    expected = original
+    for key in ("database_name", "database_id"):
+        before = json.dumps(MEMBER_BINDING[key]).encode("ascii")
+        after = json.dumps(LIVE_VIEW_BINDING[key]).encode("ascii")
+        if original.count(before) != 1 or after in original:
+            raise ValueError("Live view requires two unique member D1 identity changes")
+        expected = expected.replace(before, after)
+    current = json.loads(expected)
+    members = [db for db in current["d1_databases"] if db.get("binding") == "CLOUD_MEMBER_DB"]
+    if (hashlib.sha256(expected).hexdigest() != _LIVE_VIEW_CONFIG_AFTER_SHA256
+            or members != [LIVE_VIEW_BINDING] or current["env"]["preview"]["d1_databases"] != []):
+        raise ValueError("Live view delta differs from the approved Worker configuration")
+    return expected
+
+
 def _state_storage_config(original):
     if (hashlib.sha256(original).hexdigest() != _STATE_STORAGE_CONFIG_BEFORE_SHA256
             or original.count(_STATE_STORAGE_ANCHOR) != 1):
@@ -1788,7 +1840,32 @@ def _state_storage_config(original):
 
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _NOTIFICATION_RESUME_BASELINE:
+    if baseline == _LIVE_VIEW_BASELINE:
+        if (not _LIVE_VIEW_PRODUCT_PATHS or CONFIG not in _LIVE_VIEW_PRODUCT_PATHS
+                or not _LIVE_VIEW_ADDITIONS or not _LIVE_VIEW_ADDITIONS < _LIVE_VIEW_PRODUCT_PATHS
+                or len(acceptance.AUTH_FILES) != 7 or len(_SUCCESSOR_REVIEW_PATHS) != 4
+                or _LIVE_VIEW_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES)
+                or not re.fullmatch(r"[a-f0-9]{64}", _LIVE_VIEW_PRODUCT_SHA256 or "")):
+            raise ValueError("Live view product bytes are not pinned")
+        scope = hashlib.sha256()
+        for path in sorted(_LIVE_VIEW_PRODUCT_PATHS):
+            scope.update((b"A" if path in _LIVE_VIEW_ADDITIONS else b"M") + b"\0" + path.encode() + b"\0")
+        if scope.hexdigest() != "ec99db57f5712db5f4b0418db363ed027181bf4eae107efd672fb732a9695f8b":
+            raise ValueError("Live view source inventory is not pinned")
+        header = git(repo, "--no-replace-objects", "cat-file", "commit", candidate).partition(b"\n\n")[0]
+        parents = [line for line in header.split(b"\n") if line.startswith(b"parent ")]
+        if parents != [b"parent " + baseline.encode("ascii")]:
+            raise ValueError("Live view requires the exact single Git parent")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_LIVE_VIEW_ADDITIONS)
+        if paths != _LIVE_VIEW_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Live view successor differs from the exact reviewed source scope")
+        added = git(repo, "diff", "--name-only", "--diff-filter=A", "--no-renames", baseline, candidate, "--")
+        if added.decode().splitlines() != sorted(_LIVE_VIEW_ADDITIONS):
+            raise ValueError("Live view requires the exact new regular files")
+        if _product_digest(repo, candidate, _LIVE_VIEW_PRODUCT_PATHS) != _LIVE_VIEW_PRODUCT_SHA256:
+            raise ValueError("Live view successor differs from the reviewed bytes")
+        schema = LIVE_VIEW_REVIEW_SCHEMA
+    elif baseline == _NOTIFICATION_RESUME_BASELINE:
         if (not _NOTIFICATION_RESUME_PRODUCT_PATHS or len(_NOTIFICATION_RESUME_PRODUCT_PATHS) != 18
                 or _NOTIFICATION_RESUME_ADDITIONS != frozenset()
                 or _NOTIFICATION_RESUME_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {
@@ -2560,7 +2637,7 @@ def _member_successor(repo, baseline, candidate):
         "accepted_owner_source": baseline,
         "candidate_source": candidate,
         "reviewed_diff_sha256": hashlib.sha256(delta).hexdigest(),
-        "member_database_id": MEMBER_BINDING["database_id"],
+        "member_database_id": (LIVE_VIEW_BINDING if schema == LIVE_VIEW_REVIEW_SCHEMA else MEMBER_BINDING)["database_id"],
         "member_support_configured": True,
         "owner_only_gate_preserved": True,
         **({"member_audience": "role_only"} if schema in _ROLE_ONLY_SUCCESSOR_SCHEMAS else {}),
@@ -2601,6 +2678,8 @@ def review_member_release_source(repo, baseline, candidate):
                                              _ROLE_ONLY_CONFIG_LINE + _ROLE_ONLY_AUDIENCE_LINE)
         elif baseline == _FREE_COMPLETED_ANALYTICS_BASELINE:
             expected_config = unique_replace(expected_config, _ROLE_ONLY_AUDIENCE_LINE, _TIERED_AUDIENCE_LINE)
+        elif baseline == _LIVE_VIEW_BASELINE:
+            expected_config = _live_view_config(baseline_config_bytes)
         elif baseline == _STATE_STORAGE_BASELINE:
             expected_config = _state_storage_config(baseline_config_bytes)
         if (expected_config != candidate_config_bytes or common_config.get("name") != acceptance.SERVICE
@@ -2612,7 +2691,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

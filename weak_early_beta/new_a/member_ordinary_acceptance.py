@@ -49,6 +49,8 @@ from .member_release_source_review import (
     VISIBLE_BY_REVIEW_SCHEMA,
     RETAINED_RUNTIME_REVIEW_SCHEMA,
     EVIDENCE_DATA_REVIEW_SCHEMA,
+    LIVE_VIEW_BINDING, MEMBER_BINDING, _LIVE_VIEW_BASELINE,
+    LIVE_VIEW_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -150,6 +152,7 @@ MEMBER_SUCCESSORS = {
     INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA: VISIBLE_BY_REVIEW_SCHEMA,
     VISIBLE_BY_REVIEW_SCHEMA: RETAINED_RUNTIME_REVIEW_SCHEMA,
     RETAINED_RUNTIME_REVIEW_SCHEMA: EVIDENCE_DATA_REVIEW_SCHEMA,
+    NOTIFICATION_RESUME_REVIEW_SCHEMA: LIVE_VIEW_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA: NOTIFICATION_RESUME_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA: STATE_STORAGE_REVIEW_SCHEMA,
     EVENT_DISPLAY_REVIEW_SCHEMA: FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -295,12 +298,18 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
                    restored=None):
     prior_deployment, incumbent = handover
     prior_id = prior_deployment["deployment_id"] if restored is None else restored[0]
-    for receipt, pins, deployment_id, schema in (
-        (incumbent, prior_deployment, prior_id, INCUMBENT_POLICY_SCHEMA),
-        (policy, deployment, deployment["deployment_id"], EFFECTIVE_OFF_POLICY_SCHEMA),
+    incumbent_database_id = database_id
+    if source_review_schema == LIVE_VIEW_REVIEW_SCHEMA:
+        incumbent_database_id = MEMBER_BINDING["database_id"]
+        ca.require(prior_deployment["source_commit"] == _LIVE_VIEW_BASELINE
+                   and database_id == LIVE_VIEW_BINDING["database_id"] and database_id != incumbent_database_id,
+                   "live view requires the approved predecessor and exact database transition")
+    for receipt, pins, deployment_id, schema, expected_database_id in (
+        (incumbent, prior_deployment, prior_id, INCUMBENT_POLICY_SCHEMA, incumbent_database_id),
+        (policy, deployment, deployment["deployment_id"], EFFECTIVE_OFF_POLICY_SCHEMA, database_id),
     ):
         ca.require(isinstance(receipt, dict) and set(receipt) == HANDOVER_POLICY_KEYS
-                   and receipt["schema"] == schema and receipt["database_id"] == database_id
+                   and receipt["schema"] == schema and receipt["database_id"] == expected_database_id
                    and receipt["source_commit"] == pins["source_commit"]
                    and receipt["worker_version_id"] == pins["version_id"]
                    and receipt["deployment_id"] == deployment_id
@@ -342,6 +351,9 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
                and row["worker_version_id"] == prior_deployment["version_id"]
                and type(row["revision"]) is int and 1 <= row["revision"] <= 2**53 - 1,
                "member policy differs from the pinned enabled predecessor")
+    if source_review_schema == LIVE_VIEW_REVIEW_SCHEMA:
+        ca.require(row["revision"] == 106 and type(incumbent["policy"]["revision"]) is int,
+                   "live view requires the same approved predecessor revision 106")
     return row
 
 
@@ -357,6 +369,8 @@ def _normal_evidence(source, target, member_database_id, ci, deployment, policy,
                and deployment["ci_run_id"] == ci["run_id"]
                and all(deployment[key] == ci[key] for key in ("tag", "version_id", "build_input_sha256")),
                "exact normal CI, production deployment or owner generation differs")
+    if source_review_schema == LIVE_VIEW_REVIEW_SCHEMA:
+        ca.require(handover is not None, "live view requires dual database handover evidence")
     if handover is not None:
         row = _effective_off(policy, member_database_id, deployment, handover, source_review_schema=source_review_schema,
                              restored=restored)

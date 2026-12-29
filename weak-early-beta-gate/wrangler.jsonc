@@ -28,8 +28,8 @@
     },
     {
       "binding": "CLOUD_MEMBER_DB",
-      "database_name": "tentei-cloud-member-view",
-      "database_id": "72edf9bf-b033-463b-a053-ff259db17cb5",
+      "database_name": "tentei-cloud-member-live",
+      "database_id": "b2dd18ff-3424-4132-8d38-f10596902d8a",
       "remote": false,
       "migrations_dir": "member-migrations"
     },

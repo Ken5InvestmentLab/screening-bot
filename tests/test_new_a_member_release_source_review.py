@@ -44,6 +44,188 @@ def state_storage_config_pair(audience="tiered"):
     return before, json.dumps(config, indent=2).encode()
 
 
+class LiveViewSourceReviewTest(unittest.TestCase):
+    """Exercise the review with in-memory Git responses, including raw file modes."""
+    def setUp(self):
+        self.before = state_storage_config_pair()[1]
+        configured = json.loads(self.before)
+        configured["d1_databases"][1] = review.LIVE_VIEW_BINDING
+        self.after = self.expected = json.dumps(configured, indent=2).encode()
+        self.paths = review._LIVE_VIEW_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        self.additions = review._LIVE_VIEW_ADDITIONS
+        self.parents = [BEFORE]
+        self.edits = {}
+        self.mode = {}
+        self.calls = []
+        mocked = patch.object(review, "git", side_effect=self.git)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        self.product_hash = review._product_digest(".", AFTER, review._LIVE_VIEW_PRODUCT_PATHS)
+        self.calls.clear()
+
+    def git(self, repo, op, *args):
+        self.calls.append((op, *args))
+        if op == "merge-base":
+            return BEFORE.encode()
+        if op == "--no-replace-objects":
+            self.assertEqual(args, ("cat-file", "commit", AFTER))
+            return ("tree " + "c" * 40 + "\n" + "".join("parent " + p + "\n" for p in self.parents)
+                    + "author fixture\n\nparent " + BEFORE + "\n").encode()
+        if (op, *args) == review.path_delta(BEFORE, AFTER):
+            result = bytearray()
+            for path in sorted(self.paths):
+                header = (b":000000 100644 " + b"0" * 40 + b" " + b"b" * 40 + b" A"
+                          if path in self.additions else b":100644 100644 " + b"a" * 40 + b" " + b"b" * 40 + b" M")
+                result.extend(self.mode.get(path, header) + b"\0" + path.encode() + b"\0")
+            return bytes(result)
+        if op == "diff" and "--diff-filter=A" in args:
+            return "".join(p + "\n" for p in sorted(self.additions)).encode()
+        if (op, *args) == review.review_delta(BEFORE, AFTER):
+            return b"full reviewed delta"
+        self.assertEqual(op, "show")
+        commit, path = args[0].split(":", 1)
+        if path == review.CONFIG:
+            return self.before if commit == BEFORE else self.after
+        if commit == AFTER and path in self.edits:
+            return self.edits[path]
+        return path.encode()
+
+    def inspect(self):
+        with (patch.object(review, "_LIVE_VIEW_BASELINE", BEFORE),
+              patch.object(review, "_LIVE_VIEW_CONFIG_BEFORE_SHA256", hashlib.sha256(self.before).hexdigest()),
+              patch.object(review, "_LIVE_VIEW_CONFIG_AFTER_SHA256", hashlib.sha256(self.expected).hexdigest()),
+              patch.object(review, "_LIVE_VIEW_PRODUCT_SHA256", self.product_hash)):
+            return review.review_member_release_source(".", BEFORE, AFTER)
+
+    def test_live_view_fixed_pins(self):
+        self.assertEqual(review._LIVE_VIEW_BASELINE, "18694c50a4723b94e5a42d8d591c8a3c235bb66c")
+        self.assertEqual(review._LIVE_VIEW_CONFIG_BEFORE_SHA256, review._NOTIFICATION_RESUME_CONFIG_SHA256)
+        self.assertEqual(review._LIVE_VIEW_CONFIG_AFTER_SHA256, "71e6b268b05c22884e6d33331c3763f80d324696eca78ed656b50e60d2932e49")
+        self.assertEqual(review._LIVE_VIEW_PRODUCT_SHA256, "dbc1590227347c852284d767846c315c4937e43d6a52559ae359456ab8bb40c6")
+        self.assertEqual(review._LIVE_VIEW_PRODUCT_PATHS, {
+            'tests/cloud_release_config.test.cjs',
+            'tests/test-wrangler-query-bridge.cjs',
+            'tests/test_new_a_member_archive.py',
+            'tests/test_new_a_member_retention.py',
+            'tests/test_new_a_wrangler_response.py',
+            'weak-early-beta-gate/member-live-migrations/0001_history.sql',
+            'weak-early-beta-gate/scripts/verify-release-config.mjs',
+            'weak-early-beta-gate/wrangler.jsonc',
+            'weak_early_beta/new_a/member_archive.py',
+            'weak_early_beta/new_a/member_publication.py',
+            'weak_early_beta/new_a/member_retention.py',
+            'weak_early_beta/new_a/publisher.py',
+            'weak_early_beta/new_a/wrangler-query.cjs',
+        })
+        self.assertEqual(review._LIVE_VIEW_ADDITIONS, {
+            'tests/test_new_a_member_archive.py',
+            'tests/test_new_a_member_retention.py',
+            'weak-early-beta-gate/member-live-migrations/0001_history.sql',
+            'weak_early_beta/new_a/member_archive.py',
+            'weak_early_beta/new_a/member_retention.py',
+        })
+        self.assertEqual(len(review.acceptance.AUTH_FILES), 7)
+        self.assertEqual(review.MEMBER_BINDING["database_name"], "tentei-cloud-member-view")
+        self.assertEqual(review.LIVE_VIEW_BINDING, dict(review.MEMBER_BINDING, database_name="tentei-cloud-member-live",
+                                                       database_id="b2dd18ff-3424-4132-8d38-f10596902d8a"))
+
+    def test_live_view_only_new_id_and_tiered_policy(self):
+        result = self.inspect()
+        self.assertEqual(result, {
+            "schema": "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1",
+            "accepted_owner_source": BEFORE, "candidate_source": AFTER,
+            "reviewed_diff_sha256": hashlib.sha256(b"full reviewed delta").hexdigest(),
+            "member_database_id": review.LIVE_VIEW_BINDING["database_id"], "member_support_configured": True,
+            "member_audience": "tiered", "owner_only_gate_preserved": True,
+        })
+        for path in review.acceptance.AUTH_FILES:
+            for commit in (BEFORE, AFTER):
+                self.assertIn(("show", commit + ":" + path), self.calls)
+
+    def test_live_view_no_extra_worker_edits_or_binding_reuse(self):
+        variants = [
+            self.before, self.expected + b" ", self.expected.replace(b"fixture-owner", b"fixture-other"),
+            self.expected.replace(b"tentei-cloud-member-live", b"tentei-cloud-member-view"),
+            self.expected.replace(review.LIVE_VIEW_BINDING["database_id"].encode(),
+                                  review.MEMBER_BINDING["database_id"].encode()),
+            self.expected.replace(b"tentei-cloud-member-state", b"other-state"),
+            self.expected.replace(b"7f3ee8d9-", b"12345678-"),
+            self.expected.replace(b"member-migrations", b"member-live-migrations"),
+            self.expected.replace(b'"remote": false', b'"remote": true'),
+            self.expected.replace(b'"d1_databases": []', b'"d1_databases": [{}]'),
+            self.expected.replace(b"tiered", b"role_only"),
+        ]
+        for index, candidate in enumerate(variants):
+            self.after = candidate
+            self.assertNotEqual(candidate, self.expected)
+            with (self.subTest(variant=index), self.assertRaisesRegex(ValueError, "approved Worker configuration")):
+                self.inspect()
+        self.after = self.expected = self.expected.replace(b"tiered", b"role_only")
+        self.before = self.before.replace(b"tiered", b"role_only")
+        with self.assertRaisesRegex(ValueError, "existing tiered audience"):
+            self.inspect()
+
+    def test_live_view_no_unreviewed_predecessor_or_configuration_pin(self):
+        with self.assertRaisesRegex(ValueError, "predecessor differs"):
+            review._live_view_config(self.before)
+        with (patch.object(review, "_LIVE_VIEW_CONFIG_BEFORE_SHA256", hashlib.sha256(self.before).hexdigest()),
+              self.assertRaisesRegex(ValueError, "delta differs")):
+            review._live_view_config(self.before)
+        self.before = self.after
+        with self.assertRaisesRegex(ValueError, "two unique member"):
+            self.inspect()
+
+    def test_live_view_requires_one_exact_parent(self):
+        for parents in ([], ["c" * 40], [BEFORE, "c" * 40], ["c" * 40, BEFORE], [BEFORE, BEFORE]):
+            self.parents = parents
+            with (self.subTest(parents=parents), self.assertRaisesRegex(ValueError, "exact single Git parent")):
+                self.inspect()
+
+    def test_live_view_rejects_all_seven_auth_edits(self):
+        for path in sorted(review.acceptance.AUTH_FILES):
+            self.edits = {path: b"changed"}
+            with (self.subTest(path=path), self.assertRaisesRegex(ValueError, "existing Discord or owner")):
+                self.inspect()
+
+    def test_live_view_product_bytes_and_no_other_paths(self):
+        expected = self.paths
+        for path in sorted(expected):
+            self.paths = expected - {path}
+            with (self.subTest(missing=path), self.assertRaisesRegex(ValueError, "exact reviewed source scope")):
+                self.inspect()
+        self.paths = expected | {"extra.py"}
+        with self.assertRaisesRegex(ValueError, "exact reviewed source scope"):
+            self.inspect()
+        self.paths = expected
+        for path in sorted(review._LIVE_VIEW_PRODUCT_PATHS - {review.CONFIG}):
+            self.edits = {path: b"changed"}
+            with (self.subTest(path=path), self.assertRaisesRegex(ValueError, "reviewed bytes")):
+                self.inspect()
+
+    def test_live_view_no_unexpected_additions_or_mode_changes(self):
+        self.additions = review._LIVE_VIEW_ADDITIONS - {"weak-early-beta-gate/member-live-migrations/0001_history.sql"}
+        with self.assertRaisesRegex(ValueError, "exact new regular files"):
+            self.inspect()
+        self.additions = review._LIVE_VIEW_ADDITIONS | {review.CONFIG}
+        with self.assertRaisesRegex(ValueError, "file mode or inventory"):
+            self.inspect()
+        self.additions = review._LIVE_VIEW_ADDITIONS
+        for header in (b":100644 100755 a b M", b":100644 120000 a b M", b":100644 000000 a b D"):
+            self.mode = {review.CONFIG: header}
+            with (self.subTest(mode=header), self.assertRaisesRegex(ValueError, "file mode or inventory")):
+                self.inspect()
+
+    def test_live_view_rejects_unpinned_bytes_and_substituted_scope(self):
+        for bad in ("", None, "UNREVIEWED", "f" * 63):
+            self.product_hash = bad
+            with (self.subTest(pin=bad), self.assertRaisesRegex(ValueError, "product bytes are not pinned")):
+                self.inspect()
+        self.product_hash = "a" * 64
+        with (patch.object(review, "_LIVE_VIEW_ADDITIONS", review._LIVE_VIEW_ADDITIONS | {review.CONFIG}),
+              self.assertRaisesRegex(ValueError, "source inventory is not pinned")):
+            self.inspect()
+
+
 class MemberReleaseSourceReviewTest(unittest.TestCase):
     def setUp(self):
         self.old_config = {"d1_databases": [], "vars": {"DISCORD_ALLOWED_ROLE_IDS": "fixed"}, "env": {}}

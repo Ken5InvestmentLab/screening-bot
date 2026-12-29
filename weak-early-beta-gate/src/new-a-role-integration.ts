@@ -6,7 +6,7 @@ import type { CloudEnv } from './cloud-api';
 import { createMemberReferenceReader } from './new-a-member-reference';
 import { createNewAMemberCurrentReader } from './new-a-member-current';
 import { createNewAMemberProjectionReader } from './new-a-member-projection';
-import { createMemberPersonalReader, createMemberSettings } from './new-a-member-storage';
+import { createMemberPersonalReader, createMemberSettings, memberStateBinding, memberStateSession, type MemberDatabases } from './new-a-member-storage';
 import { memberReleaseScope } from './new-a-member-release';
 import { memberResponseObserver, OBSERVED_OWNER_MANIFEST } from './new-a-member-observation';
 import type { OperationalBuild } from './operational-readback';
@@ -15,7 +15,7 @@ import { FRAME_PATHS } from './research-a/frame.generated';
 import { memberPushPreferences, memberPushReceipt } from './new-a-member-push';
 import { dispatchMemberPush } from './new-a-member-push-dispatch';
 
-type MemberEnv = CloudEnv & RoleEnv & { CLOUD_MEMBER_DB?: D1Database };
+type MemberEnv = CloudEnv & RoleEnv & MemberDatabases;
 
 // A home-screen install fetches its manifest without the Discord cookie.
 // These five fixed files contain only branding. Launching the app still
@@ -180,10 +180,10 @@ function memberAdapters(env: MemberEnv): Omit<MemberAdapters, 'identity'> | unde
     current,
     reference: createMemberReferenceReader(member),
     common: createNewAMemberProjectionReader(member, current),
-    preferences: (request, subject, tier) => request.headers.has('x-cloud-member-push')
+    preferences: async (request, subject, tier) => request.headers.has('x-cloud-member-push')
       ? memberPushPreferences(request, env, subject, tier)
-      : createMemberSettings(member.withSession('first-primary'), secret)(request, subject, tier),
-    personal: (subject, source) => createMemberPersonalReader(member.withSession('first-primary'))(subject, source),
+      : createMemberSettings(await memberStateSession(env), secret)(request, subject, tier),
+    personal: async (subject, source) => createMemberPersonalReader(await memberStateSession(env))(subject, source),
     asset: async request => {
       const pathname = new URL(request.url).pathname;
       const asset = await env.ASSETS.fetch(new URL(pathname, 'https://assets.local').toString());
@@ -249,7 +249,7 @@ function routeMemberView(
     if (scope !== 'production' || audience !== 'tiered' || denial.status !== 401 || verifiedOwner
       || request.method !== 'POST' || url.href !== url.origin + url.pathname || h.has('cookie')
       || env.CLOUD_OWNER_ONLY_ENABLED !== 'true' || !hasMemberRoleConfiguration(env)
-      || !env.CLOUD_DB || !env.CLOUD_MEMBER_DB || env.CLOUD_DB === env.CLOUD_MEMBER_DB
+      || !memberStateBinding(env)
       || (h.has('host') && h.get('host') !== url.host)
       || (receipt ? h.get('origin') !== url.origin : h.has('origin') || h.has('referer') || h.has('sec-fetch-site'))) {
       return Promise.resolve(denial);

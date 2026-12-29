@@ -271,6 +271,51 @@ class MemberTransport(PrivateTransportFixture):
   with patch('weak_early_beta.new_a.publisher.subprocess.run',side_effect=fake):
    self.assertEqual(db.query('UPDATE t SET v=?',(identity,)),[])
   self.assertEqual(list(self.root.glob('*.sql')),[])
+ def test_member_state_queries_and_imports_stay_on_the_verified_primary(self):
+  config=self.write_config()
+  db=WranglerD1(self.repo,self.root,execute=True,binding='CLOUD_MEMBER_STATE_DB')
+  self.assertTrue(db.require_primary)
+  def fake(args,**options):
+   self.assertEqual(options['env']['CLOUDFLARE_API_BASE_URL'],'https://api.cloudflare.com/client/v4')
+   if args[1].endswith('wrangler-query.cjs'):
+    self.assertEqual(args[-1],'CLOUD_MEMBER_STATE_DB')
+    self.assertEqual(Path(args[-2]).read_bytes(),b'SELECT phase FROM new_a_push_gate;')
+    return self.fake(json.dumps([{'success':True,'results':[{'phase':'off'}],'meta':{'served_by_primary':True}}]))
+   self.assertEqual(args[2:7],['d1','execute','CLOUD_MEMBER_STATE_DB','--remote','--file'])
+   self.assertEqual(args[8:],['--yes','--json','--config',str(config),'--env='])
+   self.assertEqual(Path(args[7]).read_bytes(),b'INSERT INTO synthetic VALUES (1);')
+   return self.fake(json.dumps([{'success':True,'results':[{'Total queries executed':1,'Rows read':1,'Rows written':1}],
+      'meta':{'rows_read':1,'rows_written':1},'finalBookmark':'SYNTHETIC'}]))
+  with patch('weak_early_beta.new_a.publisher.subprocess.run',side_effect=fake):
+   self.assertEqual(db.query('SELECT phase FROM new_a_push_gate'),[{'phase':'off'}])
+   self.assertEqual(db.query('INSERT INTO synthetic VALUES (1)'),[])
+  with patch('weak_early_beta.new_a.publisher.subprocess.run',return_value=self.fake(response([]))) as run:
+   with self.assertRaisesRegex(RemoteD1Error,'primary_read_unconfirmed'):db.query('SELECT 1')
+   run.assert_called_once()
+  self.assertEqual(list(self.root.glob('*.sql')),[])
+ def test_state_binding_never_falls_back_to_owner_or_member_database(self):
+  self.write_config()
+  def state():return WranglerD1(self.repo,self.root,execute=True,binding='CLOUD_MEMBER_STATE_DB')
+  def target(c):return next(d for d in c['d1_databases'] if d['binding']=='CLOUD_MEMBER_STATE_DB')
+  db=state()
+  with patch('weak_early_beta.new_a.publisher.subprocess.run') as run:
+   for change in [lambda c:c['d1_databases'].remove(target(c)),
+       lambda c:target(c).update(database_id=c['d1_databases'][0]['database_id']),
+       lambda c:target(c).update(database_id=c['d1_databases'][1]['database_id']),
+       lambda c:target(c).update(database_name='tentei-cloud-member-view'),
+       lambda c:target(c).update(database_id='unexpected-d1-id'),
+       lambda c:target(c).update(migrations_dir='member-migrations'),
+       lambda c:target(c).update(remote=True),
+       lambda c:target(c).update(database_internal_env='other'),
+       lambda c:c['d1_databases'].append({'database_name':'CLOUD_MEMBER_STATE_DB'}),
+       lambda c:c['d1_databases'][0].update(preview_database_id=target(c)['database_id']),
+       lambda c:c['env']['preview']['d1_databases'].append(target(c))]:
+    self.write_config(change)
+    with self.assertRaises(ValueError):state()
+    for sql in ['SELECT 1','INSERT INTO synthetic VALUES (1)']:
+     with self.assertRaises(ValueError):db.query(sql)
+   run.assert_not_called()
+  self.assertEqual(list(self.root.glob('*.sql')),[])
  def test_member_target_drift_and_unrecognized_binding_stop_before_subprocess(self):
   self.write_config()
   db=self.member()

@@ -34,7 +34,7 @@ test('selection PUT in workerd distinguishes an unavailable INSERT or UPDATE fro
     let unexpected = 0;
     const local = new Miniflare(convertV4MiniflareOptions({
       script: bundle.outputFiles[0].text, modules: true, cf: false, compatibilityDate: config.compatibility_date,
-      bindings: vars, d1Databases: ['CLOUD_DB','CLOUD_MEMBER_DB'], d1Persist: false, log: new Log(LogLevel.ERROR),
+      bindings: vars, d1Databases: ['CLOUD_DB','CLOUD_MEMBER_DB','CLOUD_MEMBER_STATE_DB'], d1Persist: false, log: new Log(LogLevel.ERROR),
       durableObjects: {CLOUD_ROLE_AUTHORITY:{className:'CloudRoleAuthority',useSQLite:true}}, durableObjectsPersist: false,
       outboundService: async request => {
         const token = request.headers.get('authorization');
@@ -50,13 +50,18 @@ test('selection PUT in workerd distinguishes an unavailable INSERT or UPDATE fro
     t.after(() => local.dispose());
     const endpoint = await local.ready;
     assert.equal(endpoint.hostname,'127.0.0.1');
-    const db = await local.getD1Database('CLOUD_MEMBER_DB');
+    const published = await local.getD1Database('CLOUD_MEMBER_DB');
+    const db = await local.getD1Database('CLOUD_MEMBER_STATE_DB');
     for (const name of fs.readdirSync(path.join(gate,'member-migrations')).filter(n => /^000[1-8].*\.sql$/.test(n)).sort()) {
       for (const statement of read('member-migrations/' + name).replace(/^--.*$/gm,'').split(';')) {
-        if (statement.trim()) await db.prepare(statement).run();
+        if (!statement.trim()) continue;
+        await published.prepare(statement).run();
+        if (/^000[78]/.test(name) || /CREATE TABLE new_a_member_(settings|results)\b/.test(statement)) {
+          await db.prepare(statement).run();
+        }
       }
     }
-    await db.prepare("INSERT INTO new_a_member_release_policy(singleton,revision,mode,source_commit,worker_version_id) VALUES (1,1,'enabled',?,?)")
+    await published.prepare("INSERT INTO new_a_member_release_policy(singleton,revision,mode,source_commit,worker_version_id) VALUES (1,1,'enabled',?,?)")
       .bind(version.tag,version.id).run();
     const tag = 'x-cloud-member-session';
     async function client(sub, role) {
@@ -129,5 +134,6 @@ test('selection PUT in workerd distinguishes an unavailable INSERT or UPDATE fro
     assert.deepEqual(await blocked.json(),{error:'authentication_unavailable'});
     const totals = await db.prepare('SELECT count(*) AS n, sum(revision) AS revisions FROM new_a_member_settings').first();
     assert.deepEqual(totals,{n:3,revisions:6});
+    assert.deepEqual(await published.prepare('SELECT count(*) AS n FROM new_a_member_settings').first(), {n:0});
     assert.equal(unexpected,0);
   });

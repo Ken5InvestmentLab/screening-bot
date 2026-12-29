@@ -143,10 +143,10 @@ test('member viewing requires a separate production database outside the canonic
   assert.throws(() => verifyReleaseConfig(missing), /dedicated database/);
   verifyReleaseConfig(member);
   for (const change of [
-    c => { c.d1_databases.at(-1).database_id = c.d1_databases[0].database_id; },
-    c => { c.d1_databases.at(-1).database_name = 'tentei-cloud-member-stage-member'; },
-    c => { c.d1_databases.at(-1).remote = true; },
-    c => { c.d1_databases.at(-1).preview_database_id = c.d1_databases.at(-1).database_id; },
+    c => { c.d1_databases[1].database_id = c.d1_databases[0].database_id; },
+    c => { c.d1_databases[1].database_name = 'tentei-cloud-member-stage-member'; },
+    c => { c.d1_databases[1].remote = true; },
+    c => { c.d1_databases[1].preview_database_id = c.d1_databases[1].database_id; },
     c => { c.vars.CLOUD_MEMBER_STAGE_ORIGIN = 'https://stage.example.invalid'; },
     c => { delete c.vars.CLOUD_MEMBER_AUDIENCE; },
     c => { c.vars.CLOUD_MEMBER_AUDIENCE = 'role_only'; },
@@ -156,4 +156,32 @@ test('member viewing requires a separate production database outside the canonic
     change(invalid);
     assert.throws(() => verifyReleaseConfig(invalid));
   }
+});
+
+test('member state is a separate production D1 with only settings and push tables', async () => {
+  const { verifyReleaseConfig } = await import('../weak-early-beta-gate/scripts/verify-release-config.mjs');
+  for (const mutate of [
+    c => { c.d1_databases.pop(); },
+    c => { c.d1_databases[2].database_id = c.d1_databases[0].database_id; },
+    c => { c.d1_databases[2].database_id = c.d1_databases[1].database_id; },
+    c => { c.d1_databases[2].database_name = 'tentei-cloud-member-stage-state'; },
+    c => { c.d1_databases[2].migrations_dir = 'member-migrations'; },
+    c => { c.d1_databases[2].remote = true; },
+    c => { c.d1_databases[2].preview_database_id = c.d1_databases[2].database_id; },
+    c => { c.d1_databases[0].preview_database_id = c.d1_databases[2].database_id; },
+    c => { c.d1_databases[2].database_internal_env = 'preview'; },
+    c => { c.d1_databases.push(structuredClone(c.d1_databases[2])); },
+  ]) {
+    const invalid = structuredClone(config);
+    mutate(invalid);
+    assert.throws(() => verifyReleaseConfig(invalid));
+  }
+  const gate = path.join(__dirname, '../weak-early-beta-gate');
+  const sql = (name) => fs.readFileSync(path.join(gate, name), 'utf8').replaceAll('\r\n', '\n');
+  const originals = ['0001_new_a_member_storage.sql', '0007_new_a_member_push.sql', '0008_new_a_push_self_tests.sql']
+    .map(name => sql('member-migrations/' + name))
+    .map(source => source.slice(source.indexOf('CREATE TABLE new_a_')).trim()).join('\n\n');
+  const initial = sql('member-state-migrations/0001_member_state.sql');
+  assert.equal(initial.slice(initial.indexOf('CREATE TABLE')).trim(), originals);
+  assert.doesNotMatch(initial, /private_projection|member_release_policy/);
 });

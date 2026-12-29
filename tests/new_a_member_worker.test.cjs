@@ -38,10 +38,11 @@ const reportFixture = {
 };
 const documentPath = '/weak_early_beta_latest.html';
 
-function openDb(t, sql) {
+function openDb(t, sql, stateOnly = false) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  db.exec(loadSql(sql));
+  const schema = loadSql(sql);
+  db.exec(stateOnly ? schema.slice(schema.indexOf('CREATE TABLE new_a_member_settings')) : schema);
   t.after(() => db.close());
   let count = 0;
   return {
@@ -65,6 +66,7 @@ function openDb(t, sql) {
 function setup(t, { report } = {}) {
   const ownerDb = openDb(t, 'schema/new-a-private.sql');
   const memberDb = openDb(t, 'member-migrations/0001_new_a_member_storage.sql');
+  const stateDb = openDb(t, 'member-migrations/0001_new_a_member_storage.sql', true);
   const version = 'e'.repeat(64);
   const manifest = JSON.stringify({
     schema: 'A_BROWSER_PRIVATE_INPUT_V1', audience: 'EXISTING_CLOUD_OWNER_ONLY', strategy: 'A_BASE', as_of: day,
@@ -118,7 +120,8 @@ function setup(t, { report } = {}) {
   const env = {
     ASSETS: { fetch: async url => /\/(member-loader|member-settings|reference-analytics)\.js$/.test(url)
       ? new Response('fixture code') : new Response(null, { status: 404 }) },
-    CLOUD_DB: ownerDb.binding, CLOUD_MEMBER_DB: memberDb.binding, CLOUD_OWNER_DISCORD_ID: owner, CLOUD_OWNER_ONLY_ENABLED: 'true',
+    CLOUD_DB: ownerDb.binding, CLOUD_MEMBER_DB: memberDb.binding, CLOUD_MEMBER_STATE_DB: stateDb.binding,
+    CLOUD_OWNER_DISCORD_ID: owner, CLOUD_OWNER_ONLY_ENABLED: 'true',
     CLOUD_MEMBER_VIEW_ENABLED: 'true', CLOUD_MEMBER_STAGE_ORIGIN: stage, PUBLIC_BASE_URL: stage,
     DISCORD_GUILD_ID: '1479418833352785944', DISCORD_ALLOWED_ROLE_IDS: '1487089073385373828',
     DISCORD_CLIENT_ID: 'fixture-client', SESSION_SECRET: 'isolated-worker-test-key',
@@ -143,7 +146,7 @@ function setup(t, { report } = {}) {
     }
     return new Request(origin + route, { headers });
   };
-  return { env, request, ownerDb, memberDb, revoke: subject => paid.delete(subject) };
+  return { env, request, ownerDb, memberDb, stateDb, revoke: subject => paid.delete(subject) };
 }
 
 function productionFixture(t) {
@@ -173,7 +176,7 @@ function productionFixture(t) {
 test('the real app entry point gates notification preferences by member session even for the owner',async t => {
   const f = productionFixture(t);
   f.migrate();
-  f.memberDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
+  f.stateDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
   f.setPolicy('enabled');
   const env = { ...f.env, CLOUD_MEMBER_AUDIENCE:'tiered' };
   const tags = {};
@@ -209,7 +212,7 @@ test('the real app entry point gates notification preferences by member session 
     assert.equal(value.device,'absent');
     assert.equal(value.test,'none');
   }
-  assert.equal(f.memberDb.db.prepare('select count(*) n from new_a_push_devices').get().n,0);
+  assert.equal(f.stateDb.db.prepare('select count(*) n from new_a_push_devices').get().n,0);
   assert.equal((await status(undefined,tags[owner])).status,401);
 });
 
@@ -312,7 +315,7 @@ test('the standalone push script is scoped to notifications and reports only the
 
 test('test receipts and single-use batches reach only the production gate without a login cookie',async t=>{
   const f = productionFixture(t);
-  f.memberDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
+  f.stateDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
   const env = {...f.env,CLOUD_MEMBER_AUDIENCE:'tiered'};
   const receipt = '/cloud-app/notify-receipt', dispatch = '/cloud-app/notify-dispatch';
   const post = (route,headers={},context=env,host=production) => worker.fetch(new Request(host+route,{
@@ -327,16 +330,17 @@ test('test receipts and single-use batches reach only the production gate withou
     await post(dispatch,same),await post(dispatch,{cookie:'irrelevant=1'}),await post(dispatch+'?v=1')]) {
     assert.ok([401,403].includes(response.status),String(response.status));
   }
-  assert.equal(f.memberDb.reads(),0);
+  assert.equal(f.stateDb.reads(),0);
   const proofNotFound = await post(receipt,same);
   assert.equal(proofNotFound.status,204);
   assert.equal(await proofNotFound.text(),'');
-  assert.equal(f.memberDb.reads(),1);
+  assert.equal(f.stateDb.reads(),2);
   assert.ok([403,409].includes((await post(dispatch)).status));
-  assert.equal(f.memberDb.reads(),2);
+  assert.equal(f.stateDb.reads(),4);
+  assert.equal(f.memberDb.reads(),0);
   assert.equal(f.ownerDb.reads(),0);
-  assert.equal(f.memberDb.db.prepare('SELECT count(*) AS n FROM new_a_push_test').get().n,0);
-  assert.equal(f.memberDb.db.prepare('SELECT phase FROM new_a_push_gate').get().phase,'off');
+  assert.equal(f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_push_test').get().n,0);
+  assert.equal(f.stateDb.db.prepare('SELECT phase FROM new_a_push_gate').get().phase,'off');
 });
 
 test('installation resources contain only public artwork and always launch the gated dashboard', async t => {
@@ -835,6 +839,56 @@ test('the shared URLs use the Premium display for the owner and keep the raw-dat
   assert.equal((await f.call(documentPath)).status, 302);
 });
 
+test('missing or aliased state storage cannot read or update historical member rows', async t => {
+  const f = productionFixture(t);
+  f.migrate();
+  f.setPolicy('enabled');
+  const valid = await (await f.call(preferences, owner)).json();
+  const request = await f.request(preferences, owner, production);
+  const body = JSON.stringify({ expected_revision:0, save_binding:valid.save_binding,
+    preferences:valid.preferences, view_preferences:valid.view_preferences });
+  const headers = new Headers(request.headers);
+  headers.set('origin', production);
+  headers.set('content-type', 'application/json');
+  for (const binding of [undefined, f.env.CLOUD_DB, f.env.CLOUD_MEMBER_DB,
+    { ...f.env.CLOUD_MEMBER_DB }, { ...f.env.CLOUD_DB }]) {
+    const env = { ...f.env, CLOUD_MEMBER_STATE_DB: binding };
+    assert.equal((await f.call(preferences, owner, env)).status, 503);
+    const put = new Request(request.url, { method:'PUT', headers, body });
+    assert.equal((await worker.fetch(put, env)).status, 503);
+    assert.equal((await f.call(sessionPath, owner, env)).status, 204);
+  }
+  for (const db of [f.memberDb.db, f.stateDb.db]) {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM new_a_member_settings').get().n, 0);
+  }
+});
+
+test('personal results require the dedicated settings and the published generation', async t => {
+  const f = productionFixture(t);
+  f.migrate();
+  f.setPolicy('enabled');
+  const scope = digest(JSON.stringify(['new-a-member-storage-v1', owner]));
+  const source = JSON.parse(f.memberDb.db.prepare('SELECT identity FROM private_projection_ready').get().identity);
+  const seed = (db, profit) => {
+    db.prepare('INSERT INTO new_a_member_settings VALUES (?,1,?,?,?)')
+      .run(scope, JSON.stringify({ cost_percent:0 }), '{}', dateTime);
+    const metrics = { max_drawdown_pct:-2, net_profit:profit, trade_count:2, win_rate_pct:50 };
+    db.prepare('INSERT INTO new_a_member_results VALUES (?,1,?,?,?,?,?)').run(scope,
+      source.dataset_id, source.revision, source.as_of, source.source_version, JSON.stringify(metrics));
+  };
+  const get = async () => {
+    const response = await f.call('/api/cloud/new-a-view/personal.json', owner);
+    assert.equal(response.status, 200);
+    return (await response.json()).metrics;
+  };
+  seed(f.memberDb.db, 10);
+  assert.equal(await get(), null);
+  seed(f.stateDb.db, 20);
+  assert.equal((await get()).net_profit, 20);
+  f.stateDb.db.exec('UPDATE new_a_member_results SET dataset_revision=dataset_revision+1');
+  assert.equal(await get(), null);
+});
+
 test('owner settings in the shared frame affect only the verified owner member account', async t => {
   const f = productionFixture(t);
   f.migrate();
@@ -864,6 +918,8 @@ test('owner settings in the shared frame affect only the verified owner member a
   assert.equal((await saved.json()).view_preferences.theme, 'light');
   assert.equal((await (await f.call(preferences, owner)).json()).revision, 1);
   assert.deepEqual(await (await f.call(preferences, allowed)).json(), other);
+  assert.equal(f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_member_settings').get().n, 1);
+  assert.equal(f.memberDb.db.prepare('SELECT count(*) AS n FROM new_a_member_settings').get().n, 0);
   assert.deepEqual(f.ownerDb.db.prepare('SELECT * FROM new_a_active_pointer').get(), rawPointer);
   assert.equal(f.ownerDb.reads(), ownerReads);
 });

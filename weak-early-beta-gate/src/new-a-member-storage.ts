@@ -3,6 +3,35 @@ import { digest, type NewADatabase } from './new-a-private';
 import type { MemberAdapters, ReadyPointer } from './new-a-member-services';
 import type { MemberTier } from './new-a-role-facade';
 
+export type MemberDatabases = {
+  CLOUD_DB?: D1Database;
+  CLOUD_MEMBER_DB?: D1Database;
+  CLOUD_MEMBER_STATE_DB?: D1Database;
+};
+
+// The publication DB retains historical settings during cutover. Never fall
+// back to those rows, including when a binding is absent or points at an alias.
+export function memberStateBinding(env: MemberDatabases): D1Database | undefined {
+  const { CLOUD_DB: owner, CLOUD_MEMBER_DB: published, CLOUD_MEMBER_STATE_DB: state } = env;
+  return owner && published && state && owner !== published && state !== owner && state !== published
+    && typeof state.withSession === 'function' ? state : undefined;
+}
+
+export async function memberStateSession(env: MemberDatabases): Promise<D1DatabaseSession> {
+  const state = memberStateBinding(env);
+  if (!state) throw new Error('member_state_unavailable');
+  const session = state.withSession('first-primary');
+  // Two different binding objects can refer to one physical database. Reject
+  // both existing schemas before reading personal data or attempting a write.
+  const schema = await session.prepare(
+    "SELECT count(*) AS matched FROM sqlite_master WHERE type=? AND name IN ('new_a_member_settings','new_a_member_results') "
+    + "AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name IN "
+    + "('private_projection_manifest','new_a_member_release_policy','new_a_private_datasets','cloud_member_links'))"
+  ).bind('table').first<{ matched: number }>();
+  if (schema?.matched !== 2) throw new Error('member_state_unavailable');
+  return session;
+}
+
 type Settings = { revision: number; preferences: TrialPreferences; view_preferences: ViewPreferences };
 type SettingsRow = { revision: number; trial_json: string; view_json: string };
 type Selection = { preset: 'defensive' | 'medium' | 'return_priority'; event_filter: 0 | 1 | 2 | 3 };

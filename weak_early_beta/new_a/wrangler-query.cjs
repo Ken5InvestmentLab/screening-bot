@@ -8,8 +8,10 @@ const { runMain } = require('node:module');
 const ownerBinding = 'CLOUD_DB';
 const memberBinding = 'CLOUD_MEMBER_DB';
 const memberDatabaseId = '72edf9bf-b033-463b-a053-ff259db17cb5';
+const stateBinding = 'CLOUD_MEMBER_STATE_DB';
+const stateDatabaseId = '7f3ee8d9-f935-44c9-b27b-1f4166e27767';
 
-function canonicalMemberConfig(repo) {
+function canonicalMemberConfig(repo, binding) {
   // Match publisher.py's production-only binding checks for standalone calls.
   const configPath = path.join(repo, 'weak-early-beta-gate/wrangler.jsonc');
   const invalid = () => Error('canonical_member_d1_config_required');
@@ -32,6 +34,17 @@ function canonicalMemberConfig(repo) {
   if (member.binding !== memberBinding || member.database_name !== 'tentei-cloud-member-view'
     || member.database_id !== memberDatabaseId || member.remote !== false || member.migrations_dir !== 'member-migrations'
     || Object.hasOwn(member, 'preview_database_id') || Object.hasOwn(member, 'database_internal_env')) throw invalid();
+  if (binding === stateBinding) {
+    const states = databases.filter(db => db.binding === stateBinding
+      || [stateBinding, 'tentei-cloud-member-state'].includes(db.database_name) || db.database_id === stateDatabaseId);
+    if (states.length !== 1 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(stateDatabaseId)
+      || [owners[0].database_id, memberDatabaseId].includes(stateDatabaseId)
+      || databases.some(db => db.preview_database_id === stateDatabaseId)) throw invalid();
+    const state = states[0];
+    if (state.binding !== stateBinding || state.database_name !== 'tentei-cloud-member-state'
+      || state.database_id !== stateDatabaseId || state.remote !== false || state.migrations_dir !== 'member-state-migrations'
+      || Object.hasOwn(state, 'preview_database_id') || Object.hasOwn(state, 'database_internal_env')) throw invalid();
+  }
   return configPath;
 }
 
@@ -58,7 +71,7 @@ function selectStatementsOnly(sql) {
 }
 
 function prepareQueryArgs(cliBin, sqlFile, binding = ownerBinding) {
-  if (binding !== ownerBinding && binding !== memberBinding) throw Error('unsupported_d1_binding');
+  if (![ownerBinding, memberBinding, stateBinding].includes(binding)) throw Error('unsupported_d1_binding');
   const cli = fs.realpathSync(cliBin);
   const repo = path.resolve(path.dirname(cli), '../../../..');
   const expected = path.join(repo, 'weak-early-beta-gate/node_modules/wrangler/bin/wrangler.js');
@@ -74,7 +87,7 @@ function prepareQueryArgs(cliBin, sqlFile, binding = ownerBinding) {
   if (!selectStatementsOnly(sql)) throw Error('read_only_select_required');
   const main = path.resolve(path.dirname(cli), '../wrangler-dist/cli.js');
   if (!fs.statSync(main).isFile()) throw Error('existing_wrangler_main_unavailable');
-  const config = binding === memberBinding ? ['--config', canonicalMemberConfig(repo), '--env='] : [];
+  const config = binding !== ownerBinding ? ['--config', canonicalMemberConfig(repo, binding), '--env='] : [];
   return [process.execPath, main, 'd1', 'execute', binding, '--remote', '--command', sql, '--yes', '--json', ...config];
 }
 
@@ -83,7 +96,7 @@ if (require.main === module) {
     if (process.argv.length !== 4 && process.argv.length !== 5) throw Error('expected_cli_and_private_sql_file');
     const binding = process.argv[4];
     process.argv = prepareQueryArgs(process.argv[2], process.argv[3], binding);
-    if (binding === memberBinding) process.env.CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4';
+    if (binding === memberBinding || binding === stateBinding) process.env.CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4';
     runMain(process.argv[1]);
   } catch {
     console.error('private_wrangler_query_start_failed');

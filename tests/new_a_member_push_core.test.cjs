@@ -28,6 +28,7 @@ function fixture() {
   const signing = createECDH('prime256v1'), browser = createECDH('prime256v1');
   const env = {
     ...vars, CLOUD_DB: {}, CLOUD_MEMBER_DB: {}, CLOUD_OWNER_ONLY_ENABLED: 'true',
+    CLOUD_MEMBER_STATE_DB: { withSession() { throw new Error('unexpected storage access'); } },
     CLOUD_OWNER_DISCORD_ID: owner, CLOUD_DISCORD_BOT_TOKEN: randomBytes(24).toString('hex'),
     SESSION_SECRET: randomBytes(32).toString('hex'), CLOUD_PUSH_ALLOWED_ORIGINS: origin,
     CLOUD_VAPID_PUBLIC_KEY: signing.generateKeys().toString('base64url'),
@@ -122,6 +123,9 @@ test('the four choices require exact booleans, including an explicit all-off sel
 test('preflight checks the actual VAPID pair and isolated production policy without network access', async () => {
   const { env, core, calls } = fixture();
   assert.equal(await core.pushConfigured(env), true);
+  for (const state of [undefined, env.CLOUD_DB, env.CLOUD_MEMBER_DB, {}]) {
+    assert.equal(await core.pushConfigured({ ...env, CLOUD_MEMBER_STATE_DB: state }), false);
+  }
   assert.equal(await core.pushConfigured({ ...env, CLOUD_PUSH_ALLOWED_ORIGINS: origin + ', https://backup.example.invalid' }), true);
   const overrides = {
     CLOUD_DB: null, CLOUD_MEMBER_DB: env.CLOUD_DB, CLOUD_MEMBER_STAGE_ORIGIN: 'https://stage.example.invalid',

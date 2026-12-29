@@ -26,14 +26,14 @@ function requireValue(condition, reason) {
 }
 
 export function createMemberStageConfig(options, canonical, outputDir) {
-  const { accountId, publicBaseUrl, ownerDatabaseId, memberDatabaseId, ownerDiscordId, audience = 'tiered' } = options;
+  const { accountId, publicBaseUrl, ownerDatabaseId, memberDatabaseId, stateDatabaseId, ownerDiscordId, audience = 'tiered' } = options;
   requireValue(audience === 'tiered' || audience === 'role_only', 'Use a supported member stage audience.');
   requireValue(publicBaseUrl === stageOrigin || publicBaseUrl === stageOrigin + '/', 'Use the exact HTTPS member stage origin.');
   requireValue(/^[a-f0-9]{32}$/.test(accountId) && accountId !== '0'.repeat(32), 'Provide the verified Cloudflare account ID.');
   requireValue(snowflake.test(ownerDiscordId), 'Provide the trusted stage owner Discord ID.');
-  requireValue([ownerDatabaseId, memberDatabaseId].every(id => uuid.test(id) && /[1-9a-f]/.test(id)),
-    'Provide two valid, newly provisioned D1 database IDs for the stage.');
-  requireValue(ownerDatabaseId !== memberDatabaseId, 'Stage owner and member databases must be distinct.');
+  requireValue([ownerDatabaseId, memberDatabaseId, stateDatabaseId].every(id => uuid.test(id) && /[1-9a-f]/.test(id)),
+    'Provide three valid, newly provisioned D1 database IDs for the stage.');
+  requireValue(new Set([ownerDatabaseId, memberDatabaseId, stateDatabaseId]).size === 3, 'Stage databases must be distinct.');
 
   const productionD1 = canonical.d1_databases?.find(database => database.binding === 'CLOUD_DB');
   requireValue(productionD1 && uuid.test(productionD1.database_id), 'Could not verify the canonical database exclusion.');
@@ -42,7 +42,7 @@ export function createMemberStageConfig(options, canonical, outputDir) {
     .flatMap(database => [database.database_id, database.preview_database_id])
     .filter(id => typeof id === 'string')
     .map(id => id.toLowerCase());
-  requireValue(![ownerDatabaseId, memberDatabaseId].some(id => canonicalDatabases.includes(id)),
+  requireValue(![ownerDatabaseId, memberDatabaseId, stateDatabaseId].some(id => canonicalDatabases.includes(id)),
     'Stage cannot bind a canonical database.');
   requireValue(canonical.name !== stageName && canonical.env?.preview?.name !== stageName
     && /^\d{4}-\d\d-\d\d$/.test(canonical.compatibility_date), 'Canonical Worker configuration is unexpected.');
@@ -70,6 +70,7 @@ export function createMemberStageConfig(options, canonical, outputDir) {
     d1_databases: [
       { binding: 'CLOUD_DB', database_name: 'tentei-cloud-member-stage-owner', database_id: ownerDatabaseId },
       { binding: 'CLOUD_MEMBER_DB', database_name: 'tentei-cloud-member-stage-member', database_id: memberDatabaseId },
+      { binding: 'CLOUD_MEMBER_STATE_DB', database_name: 'tentei-cloud-member-stage-state', database_id: stateDatabaseId },
     ],
     vars: {
       DISCORD_API_BASE, DISCORD_GUILD_ID, DISCORD_ALLOWED_ROLE_IDS,
@@ -106,19 +107,21 @@ function argumentsFrom(argv) {
         'public-base-url': { type: 'string' },
         'owner-database-id': { type: 'string' },
         'member-database-id': { type: 'string' },
+        'state-database-id': { type: 'string' },
         'owner-discord-id': { type: 'string' },
         audience: { type: 'string' },
       },
     }));
   } catch {
     // Never echo command-line values if the caller supplied an unexpected argument.
-    throw Error('Use --account-id, --public-base-url, --owner-database-id, --member-database-id, --owner-discord-id and optional --audience.');
+    throw Error('Use --account-id, --public-base-url, --owner-database-id, --member-database-id, --state-database-id, --owner-discord-id and optional --audience.');
   }
   return {
     accountId: values['account-id'],
     publicBaseUrl: values['public-base-url'],
     ownerDatabaseId: values['owner-database-id'],
     memberDatabaseId: values['member-database-id'],
+    stateDatabaseId: values['state-database-id'],
     ownerDiscordId: values['owner-discord-id'],
     audience: values.audience,
   };

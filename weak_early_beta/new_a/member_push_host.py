@@ -1,6 +1,7 @@
 """One-shot, post-publication member notifications. Only D1 and the Worker see devices."""
 
 import argparse
+from contextlib import closing
 import hashlib
 import http.client
 import re
@@ -99,8 +100,7 @@ _ELIGIBLE = """FROM new_a_push_devices d
                     WHERE x.device_hash=d.device_hash AND x.as_of=?)"""
 _PRIOR = "(SELECT COUNT(*) FROM new_a_push_batches WHERE json_extract(plan_json,'$.source.as_of')=?)"
 _GATE = f"""EXISTS (SELECT 1 FROM new_a_push_gate g JOIN new_a_push_test t ON t.singleton=1
-    JOIN private_projection_ready r ON r.singleton=1
-    WHERE g.singleton=1 AND g.revision=? AND {_PROVEN} AND r.identity=? AND r.digest=?)"""
+    WHERE g.singleton=1 AND g.revision=? AND {_PROVEN})"""
 _START = f"""SELECT g.phase,g.revision,CASE WHEN {_PROVEN} THEN 1 ELSE 0 END AS proven,
     {_PRIOR} AS prior,(SELECT COUNT(*) {_ELIGIBLE}) AS remaining
     FROM new_a_push_gate g LEFT JOIN new_a_push_test t ON t.singleton=1 WHERE g.singleton=1"""
@@ -136,7 +136,14 @@ def _timestamp(clock, day):
     return int(local.timestamp() * 1000)
 
 
-def _run_batches(db, document, *, clock, post, current):
+def _check_projection(member, document):
+    _require(read_member_marker(member) == {
+        "identity": _identity(document["plan"]["source"]), "digest": document["projection_sha256"],
+    }, "current member projection changed")
+
+
+def _run_batches(state, document, *, member, clock, post, current):
+    _require(state is not member, "independent state and publication databases required")
     plan = document["plan"]
     source = plan["source"]
     _validate_plan(plan, source)
@@ -146,25 +153,29 @@ def _run_batches(db, document, *, clock, post, current):
     def eligible(now):
         return cutoff, cutoff, now, day
 
-    start = _one(db, _START, (day, *eligible(cutoff)))
+    start = _one(state, _START, (day, *eligible(cutoff)))
     if start["phase"] in ("off", "owner_test"):
         return {"status": "disabled"}
     _require(start["phase"] == "paid" and start["proven"] == 1 and start["revision"] > 0
              and start["prior"] == 0, "prior attempt or unverified member release")
-    gate = (start["revision"], _identity(source), document["projection_sha256"])
     remaining = start["remaining"]
     _require(type(remaining) is int and remaining >= 0, "invalid recipient count")
     totals = dict.fromkeys(_OUTCOMES, 0)
     attempts = 0
     while remaining:
+        # Two separate primaries cannot share a SQL transaction. Check the
+        # exact READY marker on both sides of issuing the one-shot capability.
+        # The Worker still verifies the live publication before sending.
+        _check_projection(member, document)
         current()
         issued = _timestamp(clock, day)
         token = secrets.token_hex(32)
         batch = (hash_text(token), issued, issued + 120_000, document["worker_version"],
                  document["source_commit"], start["revision"], encode(plan))
-        db.query(_ISSUE, (*batch, *eligible(issued), *gate, day, attempts))
-        count = _one(db, _READBACK, (*batch, *gate))["devices"]
+        state.query(_ISSUE, (*batch, *eligible(issued), start["revision"], day, attempts))
+        count = _one(state, _READBACK, (*batch, start["revision"]))["devices"]
         _require(type(count) is int and 1 <= count <= min(3, remaining), "invalid batch size")
+        _check_projection(member, document)
         current()
         _require(issued <= _timestamp(clock, day) < batch[2], "batch no longer current")
         try:
@@ -172,7 +183,7 @@ def _run_batches(db, document, *, clock, post, current):
         finally:
             # Even an interrupted POST may have reached the Worker. An unused,
             # incomplete, unknown or contradictory receipt never authorizes a retry.
-            checked = _one(db, _CONFIRM, (*eligible(_timestamp(clock, day)), batch[0], day))
+            checked = _one(state, _CONFIRM, (*eligible(_timestamp(clock, day)), batch[0], day))
         _require(isinstance(result, dict) and set(result) == set(_OUTCOMES)
                  and all(type(result[k]) is int and 0 <= result[k] <= count
                          and result[k] == checked[k] for k in _OUTCOMES)
@@ -251,10 +262,9 @@ def after_publication(repo, path):
              and worker["vars"]["CLOUD_MEMBER_VIEW_ENABLED"] == "true"
              and worker["vars"]["CLOUD_PUSH_MEMBERSHIP_POLICY"] == "whop_managed_discord_role",
              "canonical member configuration required")
-    member = WranglerD1(repo, root / "sql", execute=True, node=str(node), binding="CLOUD_MEMBER_DB")
-    try:
+    with closing(WranglerD1(repo, root / "sql", execute=True, node=str(node), binding="CLOUD_MEMBER_STATE_DB")) as state:
         # The pre-release phase needs no access to the legacy notification path.
-        phase = _one(member, "SELECT phase FROM new_a_push_gate WHERE singleton=1", ())["phase"]
+        phase = _one(state, "SELECT phase FROM new_a_push_gate WHERE singleton=1", ())["phase"]
         if phase in ("off", "owner_test"):
             return {"status": "disabled"}
         _require(phase == "paid", "member notification gate unavailable")
@@ -268,16 +278,15 @@ def after_publication(repo, path):
         finally:
             owner.close()
         source = document["plan"]["source"]
-        _require(ready_identity(row, manifest) == source and manifest["daily_snapshot_sha256"] == snapshot
-                 and read_member_marker(member) == {"identity": _identity(source), "digest": document["projection_sha256"]},
+        _require(ready_identity(row, manifest) == source and manifest["daily_snapshot_sha256"] == snapshot,
                  "current publication changed")
-        observe_normal_response(source=release["source_commit"], version_id=release["version_id"],
-                                build_input_sha256=release["build_input_sha256"],
-                                policy_sha256=release["policy_sha256"], active=active)
-        current()
-        return _run_batches(member, document, clock=_clock, post=_post, current=current)
-    finally:
-        member.close()
+        with closing(WranglerD1(repo, root / "sql", execute=True, node=str(node), binding="CLOUD_MEMBER_DB")) as member:
+            _check_projection(member, document)
+            observe_normal_response(source=release["source_commit"], version_id=release["version_id"],
+                                    build_input_sha256=release["build_input_sha256"],
+                                    policy_sha256=release["policy_sha256"], active=active)
+            current()
+            return _run_batches(state, document, member=member, clock=_clock, post=_post, current=current)
 
 
 def main():

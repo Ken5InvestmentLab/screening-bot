@@ -68,7 +68,7 @@ function primary(db, state, readOnly) {
     return { prepare(sql) {
       if (readOnly && !/^\s*SELECT /i.test(sql)) {
         state.unexpected++;
-        throw new Error('owner write');
+        throw new Error('write outside member state');
       }
       state.queries++;
       const statement = db.prepare(sql);
@@ -119,24 +119,30 @@ async function fixture(t, now = time) {
   const source = { status: ready.status, dataset_id: ready.dataset_id, revision: ready.revision,
     as_of, source_version: ready.source_version };
   const owner = new DatabaseSync(':memory:');
+  const member = new DatabaseSync(':memory:');
   const db = new DatabaseSync(':memory:');
   const state = { now, roles: [], posts: [], ttls: [], messages: [], unexpected: 0, queries: 0,
     onRole: id => Response.json({ user: { id }, roles: [config.DISCORD_ALLOWED_ROLE_IDS] }),
     onPost: () => new Response(null, { status: 201 }) };
   t.after(() => {
     db.close();
+    member.close();
     owner.close();
     assert.equal(state.unexpected, 0);
   });
   owner.exec(read('schema/new-a-private.sql'));
   for (const migration of ['0001_new_a_member_storage', '0002_new_a_member_release_policy',
-    '0004_new_a_member_access_tiers', '0007_new_a_member_push']) {
-    db.exec(read('member-migrations/' + migration + '.sql'));
+    '0004_new_a_member_access_tiers', '0007_new_a_member_push', '0008_new_a_push_self_tests']) {
+    const schema = read('member-migrations/' + migration + '.sql');
+    member.exec(schema);
+    if (migration.startsWith('0001')) db.exec(schema.slice(schema.indexOf('CREATE TABLE new_a_member_settings')));
+    if (/^000[78]/.test(migration)) db.exec(schema);
   }
   db.function('unixepoch', () => Math.floor(state.now / 1000));
-  published(owner, db, source);
+  published(owner, member, source);
   const key = createECDH('prime256v1');
-  const env = state.env = { ...config, CLOUD_DB: primary(owner, state, true), CLOUD_MEMBER_DB: primary(db, state, false),
+  const env = state.env = { ...config, CLOUD_DB: primary(owner, state, true), CLOUD_MEMBER_DB: primary(member, state, true),
+    CLOUD_MEMBER_STATE_DB: primary(db, state, false),
     CLOUD_OWNER_DISCORD_ID: ownerId, CLOUD_OWNER_ONLY_ENABLED: 'true', CLOUD_DISCORD_BOT_TOKEN: 'synthetic',
     SESSION_SECRET: randomBytes(32).toString('hex'), CLOUD_PUSH_ALLOWED_ORIGINS: origin,
     CLOUD_VAPID_PUBLIC_KEY: key.generateKeys().toString('base64url'),
@@ -185,8 +191,33 @@ async function fixture(t, now = time) {
   }
   const receipts = () => db.prepare('SELECT * FROM new_a_push_deliveries ORDER BY rowid').all();
   const used = value => db.prepare('SELECT used_at_ms FROM new_a_push_batches WHERE token_hash=?').get(sha(value)).used_at_ms;
-  return { db, owner, state, env, admin, device, issue, plan, run, receipts, used };
+  return { db, owner, member, state, env, admin, device, issue, plan, run, receipts, used };
 }
+
+test('no dispatch or reservation through a missing, shared or aliased state binding', async t => {
+  const f = await fixture(t);
+  f.issue([f.admin]);
+  for (const binding of [undefined, f.env.CLOUD_DB, f.env.CLOUD_MEMBER_DB, primary(f.member, f.state, true)]) {
+    f.env.CLOUD_MEMBER_STATE_DB = binding;
+    assert.notEqual((await f.run()).status, 200);
+    assert.equal(f.used(token), null);
+    assert.deepEqual(f.receipts(), []);
+  }
+  assert.deepEqual(f.state.roles, []);
+  assert.deepEqual(f.state.posts, []);
+});
+
+test('a release switch stops subsequent state reservations in the same batch', async t => {
+  const f = await fixture(t);
+  f.issue([await f.device(1), await f.device(2)]);
+  f.state.onPost = () => {
+    f.member.exec("UPDATE new_a_member_release_policy SET mode='off'");
+    return new Response(null, { status:201 });
+  };
+  assert.equal((await f.run()).status, 409);
+  assert.equal(f.state.posts.length, 1);
+  assert.deepEqual(f.receipts().map(r => r.status), ['accepted']);
+});
 
 test('one use, counts only, account level + exclusions, independently selected devices and no zero-count lines', async t => {
   const f = await fixture(t);
@@ -252,6 +283,7 @@ test('strict host-only POST body has no user, endpoint, message or ambiguous key
 
 test('a consumed token cannot be revived after a failed release, owner proof, generation, or runtime check', async t => {
   const update = sql => f => f.db.exec(sql);
+  const publication = sql => f => f.member.exec(sql);
   const checks = {
     off: update("UPDATE new_a_push_gate SET phase='off'"),
     ownerOnly: update("UPDATE new_a_push_gate SET phase='owner_test'"),
@@ -263,12 +295,12 @@ test('a consumed token cannot be revived after a failed release, owner proof, ge
     failedDisplay: update('UPDATE new_a_push_test SET display_failed_at_ms=accepted_at_ms'),
     unconfirmed: update("UPDATE new_a_push_test SET status='unknown', accepted_at_ms=NULL"),
     otherOwner: f => { f.env.CLOUD_OWNER_DISCORD_ID = '200000000000000001'; },
-    release: update("UPDATE new_a_member_release_policy SET mode='off'"),
+    release: publication("UPDATE new_a_member_release_policy SET mode='off'"),
     build: f => { f.env.CLOUD_VERSION_METADATA.tag = 'f'.repeat(40); },
     batch: update("UPDATE new_a_push_batches SET source_commit=printf('%040d',1)"),
     version: update("UPDATE new_a_push_batches SET worker_version='00000000-0000-4000-8000-000000000002'"),
-    marker: update("DELETE FROM private_projection_part WHERE identity LIKE '%filter=2'"),
-    member: update("UPDATE private_projection_ready SET digest=printf('%064d',0)"),
+    marker: publication("DELETE FROM private_projection_part WHERE identity LIKE '%filter=2'"),
+    member: publication("UPDATE private_projection_ready SET digest=printf('%064d',0)"),
     retainedPrior: f => f.owner.exec('UPDATE new_a_active_pointer SET revision=revision+1'),
     staging: f => f.owner.exec("UPDATE new_a_private_datasets SET status='STAGING'"),
     ownerManifest: f => f.owner.exec("UPDATE new_a_private_datasets SET manifest_json='{}'"),
@@ -391,10 +423,10 @@ test('gate, capability, publication and new-day changes during qualification als
     f => f.db.exec('UPDATE new_a_push_test SET clicked_at_ms=NULL'),
     f => f.db.exec('UPDATE new_a_push_batches SET plan_json=json_set(plan_json,\'$.for_date\',\'2027-01-05\')'),
     f => f.db.exec('UPDATE new_a_push_deliveries SET status=\'suppressed\''),
-    f => f.db.exec('DELETE FROM private_projection_ready'),
-    f => f.db.exec("UPDATE new_a_member_release_policy SET mode='off'"),
+    f => f.member.exec('DELETE FROM private_projection_ready'),
+    f => f.member.exec("UPDATE new_a_member_release_policy SET mode='off'"),
     f => f.owner.exec('UPDATE new_a_active_pointer SET revision=revision+1'),
-    f => f.db.exec("DELETE FROM private_projection_part WHERE identity LIKE '%filter=3'"),
+    f => f.member.exec("DELETE FROM private_projection_part WHERE identity LIKE '%filter=3'"),
     f => { f.state.now += 120000; },
     f => { f.state.now = Date.parse('2026-12-31T00:00:00+09:00'); },
   ]) {
@@ -492,7 +524,7 @@ test('the real Worker route accepts the cookie-free publishing host only and ret
   const worker = load('index').default;
   const active = load('operational-build.generated').operationalBuild;
   f.env.CLOUD_VERSION_METADATA.tag = active.source_commit;
-  f.db.prepare('UPDATE new_a_member_release_policy SET source_commit=?').run(active.source_commit);
+  f.member.prepare('UPDATE new_a_member_release_policy SET source_commit=?').run(active.source_commit);
   const target = await f.device(1);
   f.issue([target]);
   f.db.prepare('UPDATE new_a_push_batches SET source_commit=?').run(active.source_commit);
@@ -527,7 +559,7 @@ test('the enrollment API and a later signed display preference write feed the sa
   const id = '100000000000000031';
   const { memberPushPreferences } = load('new-a-member-push');
   const { createMemberSettings } = load('new-a-member-storage');
-  const display = createMemberSettings(f.env.CLOUD_MEMBER_DB.withSession('first-primary'), f.env.SESSION_SECRET);
+  const display = createMemberSettings(f.env.CLOUD_MEMBER_STATE_DB.withSession('first-primary'), f.env.SESSION_SECRET);
   const subscription = { endpoint: origin + '/enrolled', keys: {
     p256dh: createECDH('prime256v1').generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') } };
   const app = new URL(endpoint).origin;

@@ -1,5 +1,6 @@
 import { allowedEndpoint } from './cloud-web-push';
 import { digest } from './new-a-private';
+import { memberStateSession } from './new-a-member-storage';
 import {
   campaignActive, campaignEnd, campaignStart, hasMemberRoleConfiguration, memberOrigin, type MemberTier,
 } from './new-a-role-facade';
@@ -46,12 +47,12 @@ function validOrigin(request: Request, env: PushEnv, path: string): boolean {
     && (!site || site === 'same-origin') && ((reading && origin === null) || origin === url.origin);
 }
 
-function database(env: PushEnv): Db {
-  if (!env.CLOUD_MEMBER_DB || env.CLOUD_MEMBER_DB === env.CLOUD_DB || !hasMemberRoleConfiguration(env)
+async function database(env: PushEnv): Promise<Db> {
+  if (!hasMemberRoleConfiguration(env)
     || env.CLOUD_MEMBER_VIEW_ENABLED !== 'true' || env.CLOUD_MEMBER_AUDIENCE !== 'tiered') {
     throw new Error('member_db_unavailable');
   }
-  return env.CLOUD_MEMBER_DB.withSession('first-primary');
+  return memberStateSession(env);
 }
 
 async function readJson(request: Request, max: number): Promise<Body | Response> {
@@ -159,7 +160,8 @@ async function testOnce(db: Db, env: PushEnv, owner: string, gate: Gate, device:
   }, async subject => {
     if (subject !== owner || subject !== env.CLOUD_OWNER_DISCORD_ID) return false;
     // Start a new primary session to see concurrent revocations after the claim.
-    return !!await database(env).prepare(`SELECT t.singleton FROM new_a_push_test t
+    const current = await database(env);
+    return !!await current.prepare(`SELECT t.singleton FROM new_a_push_test t
         JOIN new_a_push_devices d ON d.device_hash=t.device_hash AND d.scope=t.scope
         CROSS JOIN new_a_push_gate g WHERE ` + match + ` AND d.sealed=? AND t.singleton=1
         AND t.proof_hash=? AND t.status='reserved' AND t.reserved_at_ms=?`)
@@ -189,7 +191,7 @@ export async function memberPushPreferences(
     }
     const headerHash = request.headers.get('x-cloud-device-hash');
     if (headerHash !== null && !hash(headerHash)) return fail(400, 'invalid_device');
-    const db = database(env);
+    const db = await database(env);
     const ownerId = env.CLOUD_OWNER_DISCORD_ID;
     const owner = subject === ownerId;
     const premium = tier === 'premium';
@@ -352,7 +354,7 @@ export async function memberPushReceipt(request: Request, env: PushEnv): Promise
       || (stage !== 'received' && stage !== 'displayed' && stage !== 'display_failed' && stage !== 'clicked')) {
       return fail(400, 'invalid_receipt');
     }
-    const db = database(env);
+    const db = await database(env);
     const scope = await pushScope(env.CLOUD_OWNER_DISCORD_ID || '');
     const proofHash = await digest(proof);
     const now = Date.now();

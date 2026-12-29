@@ -26,6 +26,24 @@ NEW_ENTRY = (b"import {memberRouteCandidate} from './new-a-role-integration';\n"
 )
 
 
+def state_storage_config_pair(audience="tiered"):
+    config = {
+        "name": review.acceptance.SERVICE,
+        "d1_databases": [{"binding": "CLOUD_DB", "database_name": "fixture-owner"}, review.MEMBER_BINDING],
+        "vars": {"CLOUD_MEMBER_VIEW_ENABLED": "true", "CLOUD_MEMBER_AUDIENCE": audience},
+        "env": {"preview": {"d1_databases": []}},
+    }
+    before = json.dumps(config, indent=2).encode()
+    config["d1_databases"].append({
+        "binding": "CLOUD_MEMBER_STATE_DB",
+        "database_name": "tentei-cloud-member-state",
+        "database_id": "7f3ee8d9-f935-44c9-b27b-1f4166e27767",
+        "remote": False,
+        "migrations_dir": "member-state-migrations",
+    })
+    return before, json.dumps(config, indent=2).encode()
+
+
 class MemberReleaseSourceReviewTest(unittest.TestCase):
     def setUp(self):
         self.old_config = {"d1_databases": [], "vars": {"DISCORD_ALLOWED_ROLE_IDS": "fixed"}, "env": {}}
@@ -121,6 +139,72 @@ class MemberReleaseSourceReviewTest(unittest.TestCase):
         })
         self.assertEqual(review._MONTHLY_SIZING_PRODUCT_SHA256,
                          "b208e91a5da51eb479c720dac80dadfc03a4dec88cc94e99915ee5626ada5811")
+
+    def test_state_storage_rejects_missing_or_unrelated_additions(self):
+        for additions in (frozenset(), review._STATE_STORAGE_ADDITIONS | {"unrelated.py"},
+                          {review.CONFIG}, {"weak_early_beta/new_a/publisher.py"}):
+            with (self.subTest(additions=additions),
+                  patch.object(review, "_STATE_STORAGE_ADDITIONS", additions),
+                  patch.object(review, "_successor_paths", side_effect=AssertionError("invalid additions reached Git"))):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review._member_successor(Path("."), review._STATE_STORAGE_BASELINE, AFTER)
+
+    def test_state_storage_rejects_migration_as_modification(self):
+        paths = review._STATE_STORAGE_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        with (patch.object(review, "_successor_paths", return_value=paths),
+              patch.object(review, "git", return_value=b""),
+              self.assertRaisesRegex(ValueError, "only new regular file")):
+            review._member_successor(Path("."), review._STATE_STORAGE_BASELINE, AFTER)
+
+    def _state_storage_reject(self, previous, expected, actual, error):
+        self.source_after = OLD_ENTRY
+
+        def read(repo, operation, *args):
+            if operation == "show" and args[0].endswith(":" + review.CONFIG):
+                return previous if args[0].startswith(BEFORE + ":") else actual
+            return self.git(repo, operation, *args)
+
+        with (patch.object(review, "git", side_effect=read),
+              patch.object(review, "_STATE_STORAGE_BASELINE", BEFORE),
+              patch.object(review, "_STATE_STORAGE_CONFIG_BEFORE_SHA256", hashlib.sha256(previous).hexdigest()),
+              patch.object(review, "_STATE_STORAGE_CONFIG_AFTER_SHA256", hashlib.sha256(expected).hexdigest()),
+              patch.object(review, "_member_successor", side_effect=AssertionError("unexpected source review")),
+              self.assertRaisesRegex(ValueError, error)):
+            self.inspect()
+
+    def test_state_storage_requires_existing_tiered_audience(self):
+        before, after = state_storage_config_pair("role_only")
+        self._state_storage_reject(before, after, after, "existing tiered audience")
+
+    def test_state_storage_rejects_other_config_changes(self):
+        before, after = state_storage_config_pair()
+        with self.assertRaisesRegex(ValueError, "predecessor differs"):
+            review._state_storage_config(before)
+        with (patch.object(review, "_STATE_STORAGE_CONFIG_BEFORE_SHA256", hashlib.sha256(before).hexdigest()),
+              self.assertRaisesRegex(ValueError, "delta differs")):
+            review._state_storage_config(before)
+        variants = [
+            before, after + b" ", after.replace(b"fixture-owner", b"other-owner"),
+            after.replace(b"tentei-cloud-member-view", b"other-member-view"),
+            after.replace(b"tiered", b"role_only"),
+            after.replace(b"CLOUD_MEMBER_STATE_DB", b"CLOUD_MEMBER_DB"),
+            after.replace(b"tentei-cloud-member-state", b"other-state-db"),
+            after.replace(b"7f3ee8d9-", b"aaaaaaaa-"),
+            after.replace(b"member-state-migrations", b"member-migrations"),
+            after.replace(b'"remote": false', b'"remote": true'),
+            after.replace(b'"d1_databases": []', b'"d1_databases": [{}]'),
+        ]
+        swapped = json.loads(after)
+        swapped["d1_databases"][1:] = swapped["d1_databases"][:0:-1]
+        variants.append(json.dumps(swapped, indent=2).encode())
+        for index, actual in enumerate(variants):
+            with self.subTest(variant=index):
+                self.assertNotEqual(actual, after)
+                self._state_storage_reject(before, after, actual, "approved Worker configuration")
+        for path in sorted(review.acceptance.AUTH_FILES - {review.ENTRY}):
+            with self.subTest(auth=path):
+                self.changed_protected = path
+                self._state_storage_reject(before, after, after, "existing Discord or owner authorization")
 
     def test_filter_controls_rejects_missing_or_unrelated_additions(self):
         for additions in (frozenset(), review._FILTER_CONTROLS_ADDITIONS | {"unrelated.py"}):
@@ -2942,16 +3026,19 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       additions=review._ZERO_UPDATE_NOTIFICATION_ADDITIONS)
 
     def _check_disclosure_source(self, prefix, schema, product_paths, issuer_test, additions=frozenset(),
-                                 *, other="scripts/windows/weak-early-beta-daily-runner.mjs"):
+                                 *, other="scripts/windows/weak-early-beta-daily-runner.mjs", config_delta=None):
         config = copy.deepcopy(self.config)
         config["vars"]["CLOUD_MEMBER_AUDIENCE"] = "tiered"
+        if config_delta is not None:
+            self.assertEqual(prefix, "_STATE_STORAGE")
+            self.assertIn(review.CONFIG, product_paths)
         self.write(review.CONFIG, json.dumps(config).encode())
         self.write(other, b"unchanged runner")
         for name in sorted((product_paths - additions) | review._SUCCESSOR_REVIEW_PATHS):
-            self.write(name, b"prior " + name.encode())
+            self.write(name, config_delta[0] if config_delta and name == review.CONFIG else b"prior " + name.encode())
         baseline = self.commit("Accepted disclosure predecessor")
         for name in sorted(product_paths):
-            self.write(name, b"reviewed product " + name.encode())
+            self.write(name, config_delta[1] if config_delta and name == review.CONFIG else b"reviewed product " + name.encode())
         product_only = self.commit("Disclosure repair without review metadata")
         for name in sorted(review._SUCCESSOR_REVIEW_PATHS):
             self.write(name, b"reviewed " + name.encode())
@@ -3066,6 +3153,59 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_XML_PUBLICATION", review.XML_PUBLICATION_REVIEW_SCHEMA,
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
+
+    def test_state_storage_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._STATE_STORAGE_BASELINE, 'd7ccd7e41952760010f932af56b6a128784ac959')
+        self.assertEqual(review.STATE_STORAGE_REVIEW_SCHEMA, "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._STATE_STORAGE_PRODUCT_SHA256, 'c83c418952be96fb5efe7a1086eb30ab5746ad9a8c9031249bcfedbc1669c932')
+        self.assertEqual(review._STATE_STORAGE_CONFIG_BEFORE_SHA256, '8a75add1d80b9afa827a98baf0c8f4cd20b89ef71f47e584ae33d084f9acf70f')
+        self.assertEqual(review._STATE_STORAGE_CONFIG_AFTER_SHA256, '0f9e46d3a89aa1a4cc558c19603d64373894f7e5cad055cb02da1029336e25f0')
+        self.assertEqual(review._STATE_STORAGE_ADDITIONS, {'weak-early-beta-gate/member-state-migrations/0001_member_state.sql'})
+        self.assertEqual(review._STATE_STORAGE_PRODUCT_PATHS, {
+            'tests/cloud_release_config.test.cjs',
+            'tests/new_a_member_push.test.cjs',
+            'tests/new_a_member_push_core.test.cjs',
+            'tests/new_a_member_push_dispatch.test.cjs',
+            'tests/new_a_member_selection_runtime.test.cjs',
+            'tests/new_a_member_stage_config.test.mjs',
+            'tests/new_a_member_worker.test.cjs',
+            'tests/test-wrangler-query-bridge.cjs',
+            'tests/test_new_a_member_push_host.py',
+            'tests/test_new_a_wrangler_response.py',
+            'weak-early-beta-gate/member-state-migrations/0001_member_state.sql',
+            'weak-early-beta-gate/scripts/prepare-new-a-member-stage.mjs',
+            'weak-early-beta-gate/scripts/verify-release-config.mjs',
+            'weak-early-beta-gate/src/new-a-member-push-core.ts',
+            'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+            'weak-early-beta-gate/src/new-a-member-push.ts',
+            'weak-early-beta-gate/src/new-a-member-storage.ts',
+            'weak-early-beta-gate/src/new-a-role-integration.ts',
+            'weak-early-beta-gate/wrangler.jsonc',
+            'weak_early_beta/new_a/member_push_host.py',
+            'weak_early_beta/new_a/publisher.py',
+            'weak_early_beta/new_a/wrangler-query.cjs',
+        })
+        self.assertEqual(review.acceptance.AUTH_FILES, {
+            'report-gate/src/index.ts',
+            'weak-early-beta-gate/src/cloud-api.ts',
+            'weak-early-beta-gate/src/cloud-membership.ts',
+            'weak-early-beta-gate/src/cloud-owner-only.ts',
+            'weak-early-beta-gate/src/cloud-role-authority.ts',
+            'weak-early-beta-gate/src/index.ts',
+            'weak-early-beta-gate/src/new-a-cloud.ts',
+        })
+        self.assertTrue(review._STATE_STORAGE_PRODUCT_PATHS.isdisjoint(
+            review._SUCCESSOR_REVIEW_PATHS | review.acceptance.AUTH_FILES))
+        self.assertIn(review.CONFIG, review._STATE_STORAGE_PRODUCT_PATHS)
+        before, after = state_storage_config_pair()
+        with (approval_blobs(self.repo),
+              patch.object(review, "_STATE_STORAGE_CONFIG_BEFORE_SHA256", hashlib.sha256(before).hexdigest()),
+              patch.object(review, "_STATE_STORAGE_CONFIG_AFTER_SHA256", hashlib.sha256(after).hexdigest())):
+            self.assertEqual(review._state_storage_config(before), after)
+            self._check_disclosure_source("_STATE_STORAGE", review.STATE_STORAGE_REVIEW_SCHEMA,
+                                          review._STATE_STORAGE_PRODUCT_PATHS,
+                                          "weak-early-beta-gate/src/new-a-member-storage.ts",
+                                          additions=review._STATE_STORAGE_ADDITIONS, config_delta=(before, after))
 
     def test_filter_controls_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._FILTER_CONTROLS_BASELINE, '42724e21da4f8e53bb25b013452698e5f308378c')

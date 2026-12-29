@@ -175,10 +175,13 @@ _LOGGER=logging.getLogger(__name__)
 _OWNER_BINDING='CLOUD_DB'
 _MEMBER_BINDING='CLOUD_MEMBER_DB'
 _MEMBER_DATABASE_ID='72edf9bf-b033-463b-a053-ff259db17cb5'
+_STATE_BINDING='CLOUD_MEMBER_STATE_DB'
+_STATE_DATABASE_ID='7f3ee8d9-f935-44c9-b27b-1f4166e27767'
+_MEMBER_BINDINGS=(_MEMBER_BINDING,_STATE_BINDING)
 _CLOUDFLARE_API='https://api.cloudflare.com/client/v4'
 
 
-def _canonical_member_config(repo):
+def _canonical_member_config(repo,binding=_MEMBER_BINDING):
  """Match the standalone read bridge's production-only binding checks."""
  path=repo/'weak-early-beta-gate/wrangler.jsonc'
  try:
@@ -206,6 +209,20 @@ def _canonical_member_config(repo):
      or member.get('migrations_dir')!='member-migrations'
      or 'preview_database_id' in member or 'database_internal_env' in member):
   raise ValueError('canonical member D1 config required')
+ if binding==_STATE_BINDING:
+  states=[db for db in databases if db.get('binding')==_STATE_BINDING
+          or db.get('database_name') in (_STATE_BINDING,'tentei-cloud-member-state')
+          or db.get('database_id')==_STATE_DATABASE_ID]
+  if (len(states)!=1 or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',_STATE_DATABASE_ID)
+      or _STATE_DATABASE_ID in (owners[0]['database_id'],_MEMBER_DATABASE_ID)
+      or any(db.get('preview_database_id')==_STATE_DATABASE_ID for db in databases)):
+   raise ValueError('canonical member state D1 config required')
+  state=states[0]
+  if (state.get('binding')!=_STATE_BINDING or state.get('database_name')!='tentei-cloud-member-state'
+      or state.get('database_id')!=_STATE_DATABASE_ID or state.get('remote') is not False
+      or state.get('migrations_dir')!='member-state-migrations'
+      or 'preview_database_id' in state or 'database_internal_env' in state):
+   raise ValueError('canonical member state D1 config required')
  return path
 
 
@@ -219,15 +236,15 @@ class LocalD1:
 class WranglerD1:
  def __init__(self,repo,private_directory,*,execute=False,node='node',binding=_OWNER_BINDING,require_primary=False):
   if not execute:raise ValueError('remote publication not authorized in preparation')
-  if binding not in (_OWNER_BINDING,_MEMBER_BINDING):raise ValueError('unsupported D1 binding')
+  if binding!=_OWNER_BINDING and binding not in _MEMBER_BINDINGS:raise ValueError('unsupported D1 binding')
   self.repo=Path(repo).resolve();self.directory=Path(private_directory).resolve();self.node=node;self.external=True
-  self.binding=binding;self.require_primary=binding==_MEMBER_BINDING or require_primary
+  self.binding=binding;self.require_primary=binding in _MEMBER_BINDINGS or require_primary
   self._select_retries=0
   self._select_retry_lock=Lock()
   if not self.directory.is_relative_to(self.repo/'.cache/weak_early_beta/new-a-private'):raise ValueError('private SQL directory required')
   self.cli=self.repo/'weak-early-beta-gate/node_modules/wrangler/bin/wrangler.js'
   if not self.cli.is_file():raise ValueError('existing Wrangler unavailable')
-  if self.binding==_MEMBER_BINDING:_canonical_member_config(self.repo)
+  if self.binding in _MEMBER_BINDINGS:_canonical_member_config(self.repo,self.binding)
   self.directory.mkdir(parents=True,exist_ok=True)
  def query(self,sql,values=()):return self.batch([(sql,values)])[0]
  def batch(self,statements):
@@ -245,8 +262,8 @@ class WranglerD1:
   if not read_only and not all(_import_statement_allowed(statement) for statement in compiled):raise ValueError('D1 import requires single DML statements without RETURNING')
   options=dict(cwd=self.repo/'weak-early-beta-gate',capture_output=True,text=True,encoding='utf8',timeout=120)
   member_arguments=[]
-  if self.binding==_MEMBER_BINDING:
-   config=_canonical_member_config(self.repo)
+  if self.binding in _MEMBER_BINDINGS:
+   config=_canonical_member_config(self.repo,self.binding)
    member_arguments=['--config',str(config),'--env=']
    options['env']={**os.environ,'CLOUDFLARE_API_BASE_URL':_CLOUDFLARE_API}
   # 値を引数/履歴へ入れずprivate fileから渡し、stdout/stderrはチャット/CIへ出さない。

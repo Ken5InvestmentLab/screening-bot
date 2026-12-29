@@ -32,6 +32,13 @@
       "database_id": "72edf9bf-b033-463b-a053-ff259db17cb5",
       "remote": false,
       "migrations_dir": "member-migrations"
+    },
+    {
+      "binding": "CLOUD_MEMBER_STATE_DB",
+      "database_name": "tentei-cloud-member-state",
+      "database_id": "7f3ee8d9-f935-44c9-b27b-1f4166e27767",
+      "remote": false,
+      "migrations_dir": "member-state-migrations"
     }
   ],
   "vars": {

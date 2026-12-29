@@ -17,6 +17,7 @@ const fixtures = {
   publicBaseUrl: stageOrigin,
   ownerDatabaseId: '11111111-1111-4111-8111-111111111111',
   memberDatabaseId: '22222222-2222-4222-8222-222222222222',
+  stateDatabaseId: '33333333-3333-4333-8333-333333333333',
   ownerDiscordId: '100000000000000001',
 };
 
@@ -31,8 +32,8 @@ test('stage preserves canonical Worker routes and role pins with isolated resour
   assert.equal(config.preview_urls, false);
   assert.equal(config.account_id, fixtures.accountId);
   assert.deepEqual(config.triggers.crons, []);
-  assert.deepEqual(config.d1_databases.map(db => db.binding), ['CLOUD_DB', 'CLOUD_MEMBER_DB']);
-  assert.deepEqual(config.d1_databases.map(db => db.database_id), [fixtures.ownerDatabaseId, fixtures.memberDatabaseId]);
+  assert.deepEqual(config.d1_databases.map(db => db.binding), ['CLOUD_DB', 'CLOUD_MEMBER_DB', 'CLOUD_MEMBER_STATE_DB']);
+  assert.deepEqual(config.d1_databases.map(db => db.database_id), [fixtures.ownerDatabaseId, fixtures.memberDatabaseId, fixtures.stateDatabaseId]);
   assert.equal(config.vars.DISCORD_GUILD_ID, canonical.vars.DISCORD_GUILD_ID);
   assert.equal(config.vars.DISCORD_ALLOWED_ROLE_IDS, canonical.vars.DISCORD_ALLOWED_ROLE_IDS);
   assert.equal(config.vars.PUBLIC_BASE_URL, stageOrigin);
@@ -70,6 +71,7 @@ test('role-only stage packages the verified analytics client from the canonical 
     '--public-base-url', fixtures.publicBaseUrl,
     '--owner-database-id', fixtures.ownerDatabaseId,
     '--member-database-id', fixtures.memberDatabaseId,
+    '--state-database-id', fixtures.stateDatabaseId,
     '--owner-discord-id', fixtures.ownerDiscordId,
     '--audience', 'role_only',
   ], { encoding: 'utf8' });
@@ -99,6 +101,11 @@ test('missing, foreign or production resource values and role-pin drift fail clo
   assert.throws(() => make({ accountId: '' }), /Cloudflare account/);
   assert.throws(() => make({ ownerDiscordId: '' }), /Discord ID/);
   assert.throws(() => make({ memberDatabaseId: fixtures.ownerDatabaseId }), /distinct/);
+  assert.throws(() => make({ stateDatabaseId: fixtures.memberDatabaseId }), /distinct/);
+  assert.throws(() => make({ stateDatabaseId: undefined }), /valid/);
+  for (const { database_id } of canonical.d1_databases) {
+    assert.throws(() => make({ stateDatabaseId: database_id }), /canonical database/);
+  }
   assert.throws(() => make({ ownerDatabaseId: production }), /canonical database/);
   assert.throws(() => make({ memberDatabaseId: production }), /canonical database/);
   assert.throws(() => make({ memberDatabaseId: '00000000-0000-0000-0000-000000000000' }), /valid/);

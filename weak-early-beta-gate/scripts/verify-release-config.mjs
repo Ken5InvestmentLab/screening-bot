@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const productionDatabaseId = 'e0cdb3a7-b682-4db8-96ac-f2afcc9c23cb';
 const memberDatabaseId = '72edf9bf-b033-463b-a053-ff259db17cb5';
+const memberStateDatabaseId = '7f3ee8d9-f935-44c9-b27b-1f4166e27767';
 const ownerRegistration = 'new_a_owner_registration';
 const ownerScheduledDelivery = 'new_a_owner_scheduled';
 const ownerNoticeCrons = ['*/5 8-14 * * *', '0 23 * * *'];
@@ -51,6 +52,19 @@ export function verifyReleaseConfig(config) {
     assert.equal(member.migrations_dir, 'member-migrations');
     assert.equal(member.remote, false, 'local member development must not use remote D1');
     assert.equal(member.preview_database_id, undefined, 'member storage is not shared with preview');
+  }
+  const states = (config.d1_databases ?? []).filter(value => value.binding === 'CLOUD_MEMBER_STATE_DB');
+  if (memberDatabases.length || states.length) {
+    assert.equal(memberDatabases.length, 1, 'member state requires the publication database');
+    assert.equal(states.length, 1, 'member state requires its own dedicated database');
+    assert.deepEqual(states[0], {
+      binding: 'CLOUD_MEMBER_STATE_DB', database_name: 'tentei-cloud-member-state',
+      database_id: memberStateDatabaseId, remote: false, migrations_dir: 'member-state-migrations',
+    });
+    assert.equal(config.d1_databases.length, 3, 'unexpected production D1 binding');
+    assert.equal(new Set(config.d1_databases.map(d => d.database_id)).size, 3);
+    assert.ok(config.d1_databases.every(d => d.preview_database_id === undefined && d.database_internal_env === undefined),
+      'production databases cannot use a preview or internal binding');
   }
   assert.equal(config.vars?.DISCORD_GUILD_ID, '1479418833352785944');
   assert.equal(config.vars?.DISCORD_ALLOWED_ROLE_IDS, '1487089073385373828');

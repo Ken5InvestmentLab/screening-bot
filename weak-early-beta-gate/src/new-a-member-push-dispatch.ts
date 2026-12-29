@@ -1,5 +1,6 @@
 import { plannedHoldingExit } from './new-a-market-calendar';
 import { createNewAMemberCurrentReader } from './new-a-member-current';
+import { memberStateBinding, memberStateSession } from './new-a-member-storage';
 import { parseChoices, pushConfigured, pushScope, sendMemberPush,
   type NoticeChoices, type PushEnv, type PushPayload } from './new-a-member-push-core';
 import { createMemberReferenceReader } from './new-a-member-reference';
@@ -162,8 +163,6 @@ const deviceSql = `
   JOIN new_a_push_gate g ON g.singleton=1 AND g.phase='paid' AND g.revision=b.gate_revision
   JOIN new_a_push_test t ON t.singleton=1 AND t.status='accepted' AND t.scope=?
   JOIN new_a_push_devices pilot ON pilot.device_hash=t.device_hash AND pilot.scope=t.scope AND pilot.test_device=1
-  JOIN new_a_member_release_policy p ON p.singleton=1 AND p.mode='enabled'
-    AND p.source_commit=b.source_commit AND p.worker_version_id=b.worker_version
   WHERE d.device_hash=? AND t.display_failed_at_ms IS NULL AND pilot.enrolled_at_ms<=t.reserved_at_ms
     AND t.accepted_at_ms BETWEEN t.reserved_at_ms AND g.updated_at_ms
     AND t.clicked_at_ms BETWEEN t.reserved_at_ms AND g.updated_at_ms
@@ -188,13 +187,14 @@ function eligible(row: Device, target: Target, batch: Batch, ownerScope: string,
 export async function dispatchMemberPush(request: Request, env: Environment, build: OperationalBuild): Promise<Response> {
   try {
     const token = await tokenFrom(request, env);
-    const db = env.CLOUD_MEMBER_DB;
-    if (!token || !db || db === env.CLOUD_DB) return reply(403);
+    const db = memberStateBinding(env);
+    if (!token || !db) return reply(403);
+    const state = await memberStateSession(env);
     const sql = (query: string) => db.withSession('first-primary').prepare(query);
     const tokenHash = await digest(token);
     // Burn the capability before validation, even on configuration or release
     // failures. A lost HTTP response must never turn into another delivery.
-    const batch = await sql(`UPDATE new_a_push_batches SET used_at_ms=?
+    const batch = await state.prepare(`UPDATE new_a_push_batches SET used_at_ms=?
       WHERE token_hash=? AND used_at_ms IS NULL
       RETURNING created_at_ms, expires_at_ms, used_at_ms, worker_version, source_commit, gate_revision,
         CASE WHEN length(plan_json)<=8192 THEN plan_json END AS plan_json,
@@ -214,6 +214,11 @@ export async function dispatchMemberPush(request: Request, env: Environment, bui
     const day = plan.source.as_of;
     const counts: Record<Status, number> = { accepted: 0, suppressed: 0, rejected: 0, expired: 0, unknown: 0 };
     for (const target of devices) {
+      // The release policy belongs to the publication DB. The initial
+      // published() check covers the first target. Recheck on the primary
+      // before each later reservation and again before every provider call.
+      if (target !== devices[0] && await memberReleaseScope(env.CLOUD_MEMBER_DB, build,
+        env.CLOUD_VERSION_METADATA, owner, 'premium') !== 'enabled') return reply(409);
       const read = (prior?: Device) => sql(deviceSql).bind(tokenHash, ownerScope, target.device_hash,
         batch.used_at_ms, batch.created_at_ms, batch.expires_at_ms, batch.gate_revision, batch.worker_version,
         batch.source_commit, batch.plan_json, batch.devices_json, prior ? 1 : 0, day, target.revision,

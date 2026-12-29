@@ -71,6 +71,36 @@ test('member query uses canonical production config and pins top-level environme
  assert.equal(child.status, 0, child.stderr);
 });
 
+test('member state queries use the separate fixed primary and reject ambiguous destinations', t => {
+ const f = fixture(t), binding = 'CLOUD_MEMBER_STATE_DB';
+ const config = writeMemberConfig(f);
+ const args = prepareQueryArgs(f.cli, f.file, binding);
+ assert.deepEqual(args, [process.execPath, f.main, 'd1', 'execute', binding, '--remote',
+  '--command', 'SELECT 1 AS connection_test;', '--yes', '--json', '--config', config, '--env=']);
+ fs.writeFileSync(f.main, `const assert=require('node:assert/strict');
+  assert.deepEqual(process.argv.slice(2), ${JSON.stringify(args.slice(2))});
+  assert.equal(process.env.CLOUDFLARE_API_BASE_URL,'https://api.cloudflare.com/client/v4');`);
+ const child = spawnSync(process.execPath, [bridge, f.cli, f.file, binding], {encoding:'utf8',
+  env:{SystemRoot:process.env.SystemRoot, TEMP:os.tmpdir(), CLOUDFLARE_ENV:'preview',
+       CLOUDFLARE_API_BASE_URL:'https://example.invalid'}});
+ assert.equal(child.status, 0, child.stderr);
+ const state = c => c.d1_databases.find(d => d.binding === binding);
+ for (const change of [c => { c.d1_databases = c.d1_databases.filter(d => d.binding !== binding); },
+  c => { state(c).database_id = c.d1_databases[0].database_id; },
+  c => { state(c).database_id = c.d1_databases[1].database_id; },
+  c => { state(c).database_id = 'unexpected-d1-id'; },
+  c => { state(c).database_name = 'tentei-cloud-member-view'; },
+  c => { state(c).migrations_dir = 'member-migrations'; },
+  c => { state(c).remote = true; },
+  c => { state(c).database_internal_env = 'preview'; },
+  c => { c.d1_databases.unshift({database_name:binding}); },
+  c => { c.d1_databases[0].preview_database_id = state(c).database_id; },
+  c => { c.env.preview.d1_databases.push(state(c)); }]) {
+  writeMemberConfig(f, change);
+  assert.throws(() => prepareQueryArgs(f.cli, f.file, binding), /canonical_member_d1_config_required/);
+ }
+});
+
 test('standalone member query refuses alternate targets and conflicting aliases', t => {
  const f = fixture(t);
  assert.throws(() => prepareQueryArgs(f.cli, f.file, 'arbitrary'), /unsupported_d1_binding/);

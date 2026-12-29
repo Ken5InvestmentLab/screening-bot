@@ -68,7 +68,10 @@ function fixture(t) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys=ON');
   db.exec('CREATE TABLE old_devices (id INTEGER); INSERT INTO old_devices VALUES(123)');
+  const storage = read('member-migrations/0001_new_a_member_storage.sql');
+  db.exec(storage.slice(storage.indexOf('CREATE TABLE new_a_member_settings')));
   db.exec(migration);
+  db.exec(read('member-migrations/0008_new_a_push_self_tests.sql'));
   const state = { time: now, db, roles: [], posts: [], unexpected: 0, onRole: allow,
     onPost: () => new Response(null, { status: 201 }), sub: subscription('owner'), other: subscription('second') };
   db.function('unixepoch', () => Math.floor((state.sqlTime ?? state.time) / 1000));
@@ -87,7 +90,8 @@ function fixture(t) {
     CLOUD_VAPID_PUBLIC_KEY: key.generateKeys().toString('base64url'),
     CLOUD_VAPID_PRIVATE_KEY: Buffer.from(key.getPrivateKey('hex').padStart(64, '0'), 'hex').toString('base64url'),
     CLOUD_DB: { prepare() { state.unexpected++; throw new Error('legacy_db_forbidden'); } },
-    CLOUD_MEMBER_DB: { withSession(mode) {
+    CLOUD_MEMBER_DB: { withSession() { state.unexpected++; throw new Error('publication_db_forbidden'); } },
+    CLOUD_MEMBER_STATE_DB: { withSession(mode) {
       assert.equal(mode, 'first-primary');
       return { prepare(sql) {
         if (state.dbFail?.test(sql)) throw new Error('synthetic_unavailable');
@@ -194,6 +198,13 @@ check('production session, route, origin, method, request shape and small byte l
   s.env.CLOUD_MEMBER_STAGE_ORIGIN = 'https://stage.example.invalid';
   assert.equal((await s.api(enroll(s.sub))).status, 403);
   delete s.env.CLOUD_MEMBER_STAGE_ORIGIN;
+  const state = s.env.CLOUD_MEMBER_STATE_DB;
+  for (const invalid of [undefined, s.env.CLOUD_MEMBER_DB, s.env.CLOUD_DB]) {
+    s.env.CLOUD_MEMBER_STATE_DB = invalid;
+    assert.equal((await s.api(enroll(s.sub))).status, 503);
+    assert.equal(await s.ack('clicked', sha('synthetic')), 503);
+  }
+  s.env.CLOUD_MEMBER_STATE_DB = state;
   s.env.CLOUD_MEMBER_DB = s.env.CLOUD_DB;
   assert.equal((await s.api(enroll(s.sub))).status, 503);
   assert.deepEqual(s.devices(), []);

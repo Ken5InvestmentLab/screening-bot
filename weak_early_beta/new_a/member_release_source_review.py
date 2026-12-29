@@ -86,6 +86,7 @@ DIVIDEND_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_LABEL_SUCCESSOR_SOURCE_REV
 DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE_REVIEW_V1"
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
+STATE_STORAGE_REVIEW_SCHEMA = "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1"
 FILTER_CONTROLS_REVIEW_SCHEMA = "NEW_A_MEMBER_FILTER_CONTROLS_SUCCESSOR_SOURCE_REVIEW_V1"
 EVENT_DISPLAY_REVIEW_SCHEMA = "NEW_A_MEMBER_EVENT_DISPLAY_SUCCESSOR_SOURCE_REVIEW_V1"
 EVENT_FILTER_REVIEW_SCHEMA = "NEW_A_MEMBER_EVENT_FILTER_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -102,6 +103,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    STATE_STORAGE_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA,
     EVENT_DISPLAY_REVIEW_SCHEMA,
     EVENT_FILTER_REVIEW_SCHEMA,
@@ -1413,6 +1415,47 @@ _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-is
 _INDIVIDUAL_HTML_PUBLICATION_ADDITIONS = frozenset({'scripts/windows/test-issuer-html-evidence.mjs', 'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs'})
 _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256 = 'dd95988a31e035db3c971ce7af135a97b9a6c6933ada04a80dbd385fd0414774'
 
+_STATE_STORAGE_BASELINE = 'd7ccd7e41952760010f932af56b6a128784ac959'
+_STATE_STORAGE_PRODUCT_PATHS = frozenset({
+    'tests/cloud_release_config.test.cjs',
+    'tests/new_a_member_push.test.cjs',
+    'tests/new_a_member_push_core.test.cjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_selection_runtime.test.cjs',
+    'tests/new_a_member_stage_config.test.mjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/test-wrangler-query-bridge.cjs',
+    'tests/test_new_a_member_push_host.py',
+    'tests/test_new_a_wrangler_response.py',
+    'weak-early-beta-gate/member-state-migrations/0001_member_state.sql',
+    'weak-early-beta-gate/scripts/prepare-new-a-member-stage.mjs',
+    'weak-early-beta-gate/scripts/verify-release-config.mjs',
+    'weak-early-beta-gate/src/new-a-member-push-core.ts',
+    'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+    'weak-early-beta-gate/src/new-a-member-push.ts',
+    'weak-early-beta-gate/src/new-a-member-storage.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak-early-beta-gate/wrangler.jsonc',
+    'weak_early_beta/new_a/member_push_host.py',
+    'weak_early_beta/new_a/publisher.py',
+    'weak_early_beta/new_a/wrangler-query.cjs',
+})
+_STATE_STORAGE_ADDITIONS = frozenset({
+    'weak-early-beta-gate/member-state-migrations/0001_member_state.sql',
+})
+_STATE_STORAGE_PRODUCT_SHA256 = 'c83c418952be96fb5efe7a1086eb30ab5746ad9a8c9031249bcfedbc1669c932'
+_STATE_STORAGE_CONFIG_BEFORE_SHA256 = '8a75add1d80b9afa827a98baf0c8f4cd20b89ef71f47e584ae33d084f9acf70f'
+_STATE_STORAGE_CONFIG_AFTER_SHA256 = '0f9e46d3a89aa1a4cc558c19603d64373894f7e5cad055cb02da1029336e25f0'
+_STATE_STORAGE_ANCHOR = b'      "migrations_dir": "member-migrations"\n    }'
+_STATE_STORAGE_INSERT = b''',
+    {
+      "binding": "CLOUD_MEMBER_STATE_DB",
+      "database_name": "tentei-cloud-member-state",
+      "database_id": "7f3ee8d9-f935-44c9-b27b-1f4166e27767",
+      "remote": false,
+      "migrations_dir": "member-state-migrations"
+    }'''
+
 _FILTER_CONTROLS_BASELINE = '42724e21da4f8e53bb25b013452698e5f308378c'
 _FILTER_CONTROLS_PRODUCT_PATHS = frozenset({
     'tests/new_a_member_consistency.test.cjs',
@@ -1707,8 +1750,34 @@ _HISTORY_CAPACITY_PRODUCT_PATHS = frozenset({
 })
 _HISTORY_CAPACITY_PRODUCT_SHA256 = 'bda908770871a6fce3931db6ec94aa441a4ca534abc4c1a297c39d69a63d520b'
 
+def _state_storage_config(original):
+    if (hashlib.sha256(original).hexdigest() != _STATE_STORAGE_CONFIG_BEFORE_SHA256
+            or original.count(_STATE_STORAGE_ANCHOR) != 1):
+        raise ValueError("State storage predecessor differs from approved Worker configuration")
+    expected = original.replace(_STATE_STORAGE_ANCHOR, _STATE_STORAGE_ANCHOR + _STATE_STORAGE_INSERT)
+    if hashlib.sha256(expected).hexdigest() != _STATE_STORAGE_CONFIG_AFTER_SHA256:
+        raise ValueError("State storage delta differs from approved Worker configuration")
+    return expected
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _FILTER_CONTROLS_BASELINE:
+    if baseline == _STATE_STORAGE_BASELINE:
+        if (len(_STATE_STORAGE_PRODUCT_PATHS) != 22 or CONFIG not in _STATE_STORAGE_PRODUCT_PATHS
+                or _STATE_STORAGE_ADDITIONS != {"weak-early-beta-gate/member-state-migrations/0001_member_state.sql"}
+                or not _STATE_STORAGE_ADDITIONS <= _STATE_STORAGE_PRODUCT_PATHS
+                or _STATE_STORAGE_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES)
+                or not re.fullmatch(r"[a-f0-9]{64}", _STATE_STORAGE_PRODUCT_SHA256 or "")):
+            raise ValueError("State storage product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_STATE_STORAGE_ADDITIONS)
+        if paths != _STATE_STORAGE_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("State storage successor differs from the exact reviewed source scope")
+        added = git(repo, "diff", "--name-only", "--diff-filter=A", "--no-renames", baseline, candidate, "--")
+        if added.decode().splitlines() != sorted(_STATE_STORAGE_ADDITIONS):
+            raise ValueError("State storage migration must be the only new regular file")
+        if _product_digest(repo, candidate, _STATE_STORAGE_PRODUCT_PATHS) != _STATE_STORAGE_PRODUCT_SHA256:
+            raise ValueError("State storage successor differs from the reviewed bytes")
+        schema = STATE_STORAGE_REVIEW_SCHEMA
+    elif baseline == _FILTER_CONTROLS_BASELINE:
         if (not _FILTER_CONTROLS_PRODUCT_PATHS or not _FILTER_CONTROLS_ADDITIONS
                 or not _FILTER_CONTROLS_ADDITIONS <= _FILTER_CONTROLS_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _FILTER_CONTROLS_PRODUCT_SHA256 or "")):
@@ -2491,6 +2560,8 @@ def review_member_release_source(repo, baseline, candidate):
                                              _ROLE_ONLY_CONFIG_LINE + _ROLE_ONLY_AUDIENCE_LINE)
         elif baseline == _FREE_COMPLETED_ANALYTICS_BASELINE:
             expected_config = unique_replace(expected_config, _ROLE_ONLY_AUDIENCE_LINE, _TIERED_AUDIENCE_LINE)
+        elif baseline == _STATE_STORAGE_BASELINE:
+            expected_config = _state_storage_config(baseline_config_bytes)
         if (expected_config != candidate_config_bytes or common_config.get("name") != acceptance.SERVICE
                 or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [MEMBER_BINDING]):
             raise ValueError("Member successor changes the approved Worker configuration or member D1")
@@ -2500,7 +2571,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

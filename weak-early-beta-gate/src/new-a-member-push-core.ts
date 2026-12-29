@@ -5,10 +5,11 @@ import {
   registrationConfigured, validateSubscription, vapidAuthorization, type PushSubscription,
 } from './cloud-web-push';
 import { digest } from './new-a-private';
+import { memberStateBinding, type MemberDatabases } from './new-a-member-storage';
 import { plannedHoldingExit } from './new-a-market-calendar';
 import { campaignActive, campaignEnd, hasMemberRoleConfiguration, type RoleEnv } from './new-a-role-facade';
 
-export type PushEnv = BackgroundPushEnv & RoleEnv & { CLOUD_MEMBER_DB?: D1Database };
+export type PushEnv = BackgroundPushEnv & RoleEnv & MemberDatabases;
 export type NoticeChoices = { entry: boolean; exit: boolean; rights: boolean; earnings: boolean };
 export type PushPayload = { v: 1; title: string; body: string; tag: string } &
   ({ kind: 'test'; proof: string } | { kind: 'daily' });
@@ -44,7 +45,7 @@ export async function pushScope(subject: string): Promise<string> {
 // Keep the production paid policy intact, including for legacy senders. Only
 // freshPushEligibility below allows the time-limited member campaign exception.
 function configured(env: PushEnv): boolean {
-  if (!env.CLOUD_DB || !env.CLOUD_MEMBER_DB || env.CLOUD_DB === env.CLOUD_MEMBER_DB
+  if (!memberStateBinding(env)
     || env.CLOUD_MEMBER_STAGE_ORIGIN !== undefined || !hasMemberRoleConfiguration(env)
     || env.CLOUD_MEMBER_VIEW_ENABLED !== 'true' || env.CLOUD_MEMBER_AUDIENCE !== 'tiered'
     || env.CLOUD_PUSH_MODE !== NEW_A_OWNER_REGISTRATION_MODE || env.CLOUD_NEW_A_OWNER_PUSH_ENABLED !== 'false'

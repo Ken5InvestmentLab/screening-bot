@@ -38,13 +38,15 @@ class MemberPushHostTest(unittest.TestCase):
             })
         self.pin = self.retain()
         self.doc = read(self.root / host._PLAN)
-        self.db = LocalD1(":memory:", MIGRATIONS / "0001_new_a_member_storage.sql")
+        # Neither SQLite connection can reach the other database's tables.
+        self.member = LocalD1(":memory:", MIGRATIONS / "0001_new_a_member_storage.sql")
+        self.addCleanup(self.member.close)
+        self.db = LocalD1(":memory:", MIGRATIONS / "0007_new_a_member_push.sql")
         self.addCleanup(self.db.close)
-        self.db.db.executescript((MIGRATIONS / "0007_new_a_member_push.sql").read_text(encoding="utf-8"))
         self.sql = self.db.query
         identity = host._identity(READY)
-        self.sql("INSERT INTO private_projection_manifest VALUES(?,?,'{}')", (identity, PROJECTION))
-        self.sql("INSERT INTO private_projection_ready VALUES(1,?,?)", (identity, PROJECTION))
+        self.member.query("INSERT INTO private_projection_manifest VALUES(?,?,'{}')", (identity, PROJECTION))
+        self.member.query("INSERT INTO private_projection_ready VALUES(1,?,?)", (identity, PROJECTION))
         self.sql("UPDATE new_a_push_gate SET phase='paid',revision=2,updated_at_ms=?", (MS-10,))
         for n in range(1, 6):
             self.sql("""INSERT INTO new_a_push_devices
@@ -79,7 +81,8 @@ class MemberPushHostTest(unittest.TestCase):
         return {key: len(devices) if key == state else 0 for key in host._OUTCOMES}
 
     def dispatch(self, *, post=None, now=NOW, current=lambda: None):
-        return host._run_batches(self.db, self.doc, clock=lambda: now, post=post or self.send, current=current)
+        return host._run_batches(self.db, self.doc, member=self.member, clock=lambda: now,
+                                 post=post or self.send, current=current)
 
     def test_four_builds_have_exact_counts_after_new_year(self):
         self.assertEqual(file_sha(self.root / host._PLAN), self.pin)
@@ -192,10 +195,45 @@ class MemberPushHostTest(unittest.TestCase):
         for instant in ("2026-12-30T15:29:59+09:00", "2026-12-31T00:00:00+09:00"):
             with self.assertRaises(ValueError):
                 self.dispatch(now=datetime.fromisoformat(instant))
-        self.sql("UPDATE private_projection_ready SET digest=?", ("9" * 64,))
+        self.member.query("UPDATE private_projection_ready SET digest=?", ("9" * 64,))
         with self.assertRaises(ValueError):
             self.dispatch()
         self.assertFalse(self.tokens)
+        self.assertFalse(self.sql("SELECT * FROM new_a_push_batches"))
+
+    def test_projection_changed_between_state_insert_and_handoff_stops_without_replay(self):
+        def replace_after_issue(statement, values):
+            result = self.sql(statement, values)
+            if statement == host._ISSUE:
+                self.member.query("UPDATE private_projection_ready SET digest=?", ("9"*64,))
+            return result
+
+        with patch.object(self.db, "query", replace_after_issue), self.assertRaisesRegex(ValueError, "projection changed"):
+            self.dispatch()
+        self.assertEqual(self.sql("SELECT used_at_ms FROM new_a_push_batches"), [{"used_at_ms": None}])
+        self.member.query("UPDATE private_projection_ready SET digest=?", (PROJECTION,))
+        with self.assertRaisesRegex(ValueError, "prior attempt"):
+            self.dispatch()
+        self.assertFalse(self.tokens)
+
+    def test_shared_database_or_unavailable_projection_cannot_issue_a_token(self):
+        with self.assertRaisesRegex(ValueError, "independent"):
+            host._run_batches(self.db, self.doc, member=self.db, clock=lambda: NOW, post=self.send, current=lambda: None)
+        with patch.object(self.member, "query", side_effect=TimeoutError()), self.assertRaises(TimeoutError):
+            self.dispatch()
+        self.assertFalse(self.tokens)
+        self.assertFalse(self.sql("SELECT * FROM new_a_push_batches"))
+
+    def test_member_projection_is_read_only_and_rechecked_for_every_batch(self):
+        def post(token):
+            totals = self.send(token)
+            self.member.query("DELETE FROM private_projection_ready")
+            return totals
+
+        with self.assertRaisesRegex(ValueError, "projection changed"):
+            self.dispatch(post=post)
+        self.assertEqual(len(self.tokens), 1)
+        self.assertEqual(len(self.sql("SELECT * FROM new_a_push_batches")), 1)
 
     def test_gate_drift_before_issue_or_lock_loss_before_post(self):
         with self.assertRaises(ValueError):
@@ -310,15 +348,16 @@ class MemberPushHostTest(unittest.TestCase):
         owner = Mock()
         with patch.object(host, "_clock", return_value=NOW), \
              patch.object(host, "__file__", str(self.repo / "weak_early_beta/new_a/member_push_host.py")), \
-             patch.object(host, "WranglerD1", side_effect=[self.db, owner]) as factory, \
+             patch.object(host, "WranglerD1", side_effect=[self.db, owner, self.member]) as factory, \
              patch.object(host, "_verified_release", return_value=RELEASE), \
              patch.object(host, "current_owner_input", return_value=(
                  READY, {"as_of": DAY, "daily_snapshot_sha256": "6"*64}, "9"*64, None)), \
              patch.object(host, "observe_normal_response") as observed, patch.object(host, "_post", self.send):
             result = host.after_publication(self.repo, path)
         self.assertEqual(result["counts"]["accepted"], 5)
-        self.assertEqual(factory.call_args_list[0].kwargs["binding"], "CLOUD_MEMBER_DB")
+        self.assertEqual(factory.call_args_list[0].kwargs["binding"], "CLOUD_MEMBER_STATE_DB")
         self.assertTrue(factory.call_args_list[1].kwargs["require_primary"])
+        self.assertEqual(factory.call_args_list[2].kwargs["binding"], "CLOUD_MEMBER_DB")
         self.assertEqual(observed.call_count, 1)
         owner.query.assert_not_called()
         owner.close.assert_called_once()

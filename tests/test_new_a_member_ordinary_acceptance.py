@@ -1628,6 +1628,15 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self._assert_same_build_handover(member.EIR_INSTALLATION_REVIEW_SCHEMA,
                                         member.XML_PUBLICATION_REVIEW_SCHEMA)
 
+    def test_state_storage_changed_build_handover(self):
+        schema = member.STATE_STORAGE_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual([key for key, value in member.MEMBER_SUCCESSORS.items() if value == schema],
+                         [member.FILTER_CONTROLS_REVIEW_SCHEMA])
+        self.assertIn(schema, member.VERSION_BOUND_HANDOVERS)
+        self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)
+        self._check_changed_build_handover(member.FILTER_CONTROLS_REVIEW_SCHEMA, schema)
+
     def test_filter_controls_changed_build_handover(self):
         schema = member.FILTER_CONTROLS_REVIEW_SCHEMA
         self.assertEqual(schema, "NEW_A_MEMBER_FILTER_CONTROLS_SUCCESSOR_SOURCE_REVIEW_V1")

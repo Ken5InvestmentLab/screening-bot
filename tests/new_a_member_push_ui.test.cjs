@@ -155,7 +155,7 @@ async function mount(options={}) {
   Object.assign(context,{setInterval(){},addEventListener(){}});
   const loader=readFileSync(path.join(base,'assets/member-loader.js'),'utf8');
   vm.runInContext(options.deferredControls
-    ? loader.replace('const eventControlsEnabled = false;', 'const eventControlsEnabled = true;') : loader,context);
+    ? loader.replace('const notificationControlsEnabled = false;', 'const notificationControlsEnabled = true;') : loader,context);
   await new Promise(resolve=>setImmediate(resolve));
  } else await context.mountMemberSettings(out,status,{
   signal:controller.signal,active:()=>local.alive && !controller.signal.aborted,
@@ -236,7 +236,7 @@ test('free beta members can opt in and edit kinds until the exclusive server bou
  assert.equal(ui.local.sub,null);
 });
 
-test('date-only release keeps display settings without account event choices or notification actions',async()=>{
+test('display settings stay independent of account event choices and notification actions',async()=>{
  for(const page of ['betaMember','free']){
   const ui=await mount({page,anchor:'#notifications',clock:campaignClock(),server:beta(10000)});
   assert.equal(ui.out.hidden,false);

@@ -112,7 +112,7 @@ function element(tag) {
  };
 }
 function items(node) { return [node,...node.children.flatMap(items)]; }
-function settingsHarness(owner, override = {}) {
+function settingsHarness(owner, override = {}, device = null) {
  const dialog = element('dialog');
  dialog.showModal = () => { dialog.open=true; };
  dialog.close = () => { dialog.open=false; dialog.events.close(); };
@@ -121,6 +121,7 @@ function settingsHarness(owner, override = {}) {
   'cloud-settings-close':close,'cloud-settings-retry':retry };
  const events = {}, paths = [];
  const document = { createElement:element,getElementById:id=>nodes[id],addEventListener:(name,fn)=>{events[name]=fn;} };
+ if (device) device.attach(document,content);
  let pref = {...saved};
  let savedCallback = null;
  const route = owner ? '/api/cloud/new-a-finite/preferences' : '/api/cloud/new-a-view/preferences';
@@ -143,7 +144,7 @@ function settingsHarness(owner, override = {}) {
   return Response.json({...fields,...pref});
  };
  const context = vm.createContext({document,structuredClone,AbortController,fetch:transport,setTimeout,clearTimeout,
-  addEventListener(){},removeEventListener(){},...override});
+  addEventListener(){},removeEventListener(){},...device?.globals,...override});
  for (const name of ['../settings-dialog.js','member-settings.js','finite-controller.js','owner-settings.js']) vm.runInContext(source(name),context);
  context.CloudSettingsDialog.connect((out,message,ui)=>owner
   ? context.mountOwnerSettings(out,message,{...ui,transport,onRevoked(){assert.fail('unexpected role loss');},
@@ -324,5 +325,161 @@ test('compact Help opens the current page dialog and returns focus on Esc, outsi
   dismiss();
   assert.equal(dialog.open,false);
   assert.equal(trigger.focused,true);
+ }
+});
+
+// The member shell runs settings-dialog.js before loading account settings, even
+// on the direct settings page where the modal is absent.
+function layoutDevice(storage = new Map(), page = 'home', mode = 'member') {
+ const viewport = element('meta'), nav = element('span'), handlers = {};
+ viewport.attrs.content = 'width=device-width,initial-scale=1';
+ viewport.getAttribute = name => viewport.attrs[name];
+ const globals = {
+  localStorage:{
+   getItem:key => storage.get(key) ?? null,
+   setItem:(key,value) => storage.set(key,value),
+   removeItem:key => storage.delete(key),
+  },
+  addEventListener(name,fn) { handlers[name] = fn; },
+ };
+ function attach(document,content) {
+  document.body = {dataset:{cloudMode:mode,page}};
+  document.querySelector = selector => selector === 'meta[name="viewport"]' ? viewport
+   : selector === '.cloud-primary-nav' ? nav : null;
+  const get = document.getElementById;
+  document.getElementById = id => get?.(id) || items(content).find(node=>node.id === id);
+ }
+ function openDirect() {
+  const out=element('div'), status=element('p'), document={createElement:element};
+  attach(document,out);
+  const context=vm.createContext({...globals,document,AbortController,structuredClone,setTimeout,clearTimeout,
+   fetch:async(_url,init) => {
+    assert.equal(init.method ?? 'GET','GET');
+    return Response.json(saved);
+   }});
+  vm.runInContext(source('../settings-dialog.js'),context);
+  vm.runInContext(source('member-settings.js'),context);
+  return {context,out,status};
+ }
+ return {attach,globals,viewport,nav,handlers,openDirect};
+}
+test('member screen layout is a local choice, cancel is inert and a layout-only save issues no PUT',async()=>{
+ const storage = new Map(), device = layoutDevice(storage);
+ const ui = settingsHarness(false,{},device);
+ const reset = device.nav.children[0];
+ assert.equal(reset.hidden,true);
+ ui.click(); await flush(); await flush();
+ const field = () => items(ui.content).find(node=>node.id==='cloud-screen-layout');
+ assert.equal(field().value,'auto');
+ assert.deepEqual(field().children.map(node=>node.textContent),['自動','PC表示']);
+ field().value='pc';
+ items(ui.content).find(node=>node.textContent==='キャンセル').events.click();
+ assert.equal(storage.size,0);
+ ui.click(); await flush(); await flush();
+ assert.equal(field().value,'auto');
+ field().value='pc';
+ await ui.content.children[0].events.submit({preventDefault(){}});
+ assert.deepEqual(ui.paths,[['GET',ui.route],['GET',ui.route]]);
+ assert.equal(ui.saved(),null);
+ assert.deepEqual([...storage],[['cloud-screen-layout-v1','pc']]);
+ assert.equal(device.viewport.attrs.content,'width=1280,user-scalable=yes');
+ assert.equal(reset.hidden,false);
+ assert.equal(ui.dialog.open,false);
+ assert.equal(ui.trigger.focused,true);
+ ui.click(); await flush(); await flush();
+ assert.equal(field().disabled,false);
+ assert.equal(field().value,'pc');
+ const reopened = layoutDevice(storage,'analytics');
+ const second = settingsHarness(false,{},reopened);
+ assert.equal(reopened.viewport.attrs.content,'width=1280,user-scalable=yes');
+ second.click(); await flush(); await flush();
+ assert.equal(items(second.content).find(node=>node.id==='cloud-screen-layout').value,'pc');
+ second.close.events.click();
+ reopened.nav.children[0].events.click();
+ assert.equal(storage.size,0);
+ assert.equal(reopened.nav.children[0].hidden,true);
+ assert.equal(reopened.viewport.attrs.content,'width=device-width,initial-scale=1');
+ device.handlers.storage({key:'cloud-screen-layout-v1'});
+ assert.equal(field().value,'auto');
+ assert.equal(reset.hidden,true);
+ storage.set('cloud-screen-layout-v1','pc');
+ device.handlers.pageshow({persisted:true});
+ assert.equal(field().value,'pc');
+ storage.clear();
+ device.handlers.storage({key:null});
+ assert.equal(field().value,'auto');
+});
+test('direct settings shares the device layout and cancel restores both local and display fields',async()=>{
+ const storage = new Map([['cloud-screen-layout-v1','pc']]), device=layoutDevice(storage,'settings');
+ const {context,out,status} = device.openDirect();
+ assert.equal(device.nav.children[0].hidden,false);
+ await context.mountMemberSettings(out,status,{signal:new AbortController().signal,active:()=>true,
+  session:'s'.repeat(64),verifyAccess:async()=>true,accessDenied:()=>assert.fail('access denied')});
+ const layout=items(out).find(node=>node.id==='cloud-screen-layout');
+ const theme=items(out).find(node=>node.name==='theme');
+ assert.equal(layout.value,'pc');
+ layout.value='auto';
+ theme.value='light';
+ items(out).find(node=>node.textContent==='キャンセル').events.click();
+ assert.equal(layout.value,'pc');
+ assert.equal(theme.value,'dark');
+ layout.value='auto';
+ await out.children[0].events.submit({preventDefault(){}});
+ assert.equal(storage.size,0);
+ assert.equal(device.viewport.attrs.content,'width=device-width,initial-scale=1');
+});
+test('mixed display and layout saves keep the local value outside the account revision',async()=>{
+ const storage = new Map(), device = layoutDevice(storage,'analytics');
+ const ui = settingsHarness(false,{},device);
+ ui.click(); await flush(); await flush();
+ const form = ui.content.children[0];
+ items(form).find(node=>node.id==='cloud-screen-layout').value='pc';
+ items(form).find(node=>node.name==='theme').value='light';
+ items(form).find(node=>node.name==='font_size').value='large';
+ items(form).find(node=>node.name==='page_size').value='50';
+ await form.events.submit({preventDefault(){}});
+ assert.equal(ui.dialog.open,false);
+ assert.deepEqual(ui.saved().state.view_preferences,{...view_preferences,theme:'light',font_size:'large',page_size:50});
+ assert.deepEqual(ui.paths,[['GET',ui.route],['PUT',ui.route],['GET',ui.route]]);
+ assert.deepEqual([...storage],[['cloud-screen-layout-v1','pc']]);
+});
+test('invalid or blocked layout storage keeps the ordinary page usable, including the return button',()=>{
+ const device = layoutDevice(new Map([['cloud-screen-layout-v1','bad']]));
+ const {context} = device.openDirect();
+ assert.equal(context.CloudScreenLayout.get(),'auto');
+ assert.equal(context.CloudScreenLayout.save('other'),false);
+ assert.equal(context.CloudScreenLayout.save('pc'),true);
+ const other = layoutDevice().openDirect();
+ assert.equal(other.context.CloudScreenLayout.get(),'auto');
+ const owner = layoutDevice(new Map([['cloud-screen-layout-v1','pc']]),'home','owner').openDirect();
+ assert.equal(owner.context.CloudScreenLayout,undefined);
+ Object.defineProperty(context,'localStorage',{get(){throw Error('blocked');}});
+ device.nav.children[0].events.click();
+ assert.equal(context.CloudScreenLayout.get(),'auto');
+ assert.equal(device.viewport.attrs.content,'width=device-width,initial-scale=1');
+ assert.equal(context.CloudScreenLayout.save('pc'),false);
+ assert.equal(context.CloudScreenLayout.get(),'auto');
+ assert.match(source('../frame.html'),/#cloud-layout-auto\[hidden\]\{display:none\}/);
+});
+
+test('blocked local storage or conflicting account revision leaves the settings dialog open',async()=>{
+ for (const conflict of [false,true]) {
+  const storage = new Map(), device = layoutDevice(storage);
+  if (!conflict) device.globals.localStorage.setItem = ()=>{throw Error('quota');};
+  const requests = [];
+  const ui = settingsHarness(false,{fetch:async(_,init)=>{
+   requests.push(init.method ?? 'GET');
+   return init.method === 'PUT' ? new Response(null,{status:409}) : Response.json(saved);
+  }},device);
+  ui.click(); await flush(); await flush();
+  const form = ui.content.children[0];
+  items(form).find(node=>node.id==='cloud-screen-layout').value='pc';
+  if (conflict) items(form).find(node=>node.name==='theme').value='light';
+  await form.events.submit({preventDefault(){}});
+  assert.deepEqual(requests,conflict ? ['GET','PUT','GET'] : ['GET']);
+  assert.equal(ui.dialog.open,true);
+  assert.match(ui.status.textContent,conflict ? /別の更新/ : /この端末に画面レイアウトを保存できませんでした/);
+  assert.equal(device.nav.children[0].hidden,true);
+  assert.equal(storage.size,0);
  }
 });

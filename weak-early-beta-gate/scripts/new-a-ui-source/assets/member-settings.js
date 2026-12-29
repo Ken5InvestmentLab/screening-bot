@@ -31,6 +31,7 @@
     return draft;
    },
    draft: () => structuredClone(draft),
+   displayUnchanged: () => equal(saved.view_preferences,draft.view_preferences),
    begin() {
     if (!saved || busy) throw Error('locked');
     busy = true;
@@ -128,6 +129,24 @@
    (spec.display ? display : trial).append(label);
    return { spec, field };
   });
+  // Screen width is local to this browser. Keep it outside account preferences.
+  let layout = null;
+  if (displayOnly && g.CloudScreenLayout) {
+   const label = document.createElement('label');
+   label.className = 'filter-field';
+   const caption = document.createElement('span');
+   caption.textContent = '画面レイアウト（この端末）';
+   layout = document.createElement('select');
+   layout.id = 'cloud-screen-layout';
+   for (const [value,text] of [['auto','自動'],['pc','PC表示']]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    layout.append(option);
+   }
+   label.append(caption,layout);
+   display.append(label);
+  }
   actions.className = 'settings-actions';
   const cancel = document.createElement('button');
   cancel.type = 'button';
@@ -141,13 +160,15 @@
   form.append(actions);
   out.replaceChildren(form);
   return {
-   form, cancel, save, selectNotifications,
+   form, cancel, save, layout, selectNotifications,
    lockTabs(locked) { for (const {button} of tabs) button.disabled = locked; },
    lock(locked) {
     for (const {field} of fields) field.disabled = locked;
+    if (layout) layout.disabled = locked;
     save.disabled = cancel.disabled = locked;
    },
    paint(saved) {
+    if (layout) layout.value = g.CloudScreenLayout.get();
     for (const {spec,field} of fields) {
      const value = saved[spec.group][spec.key];
      field.value = value ?? '';
@@ -764,8 +785,16 @@
     // the authoritative revision until this particular write is reconciled.
     if (!pending) {
      for (const [group,key,value] of ui.edits()) model.edit(group,key,value);
+     const layout = ui.layout && ui.layout.value !== g.CloudScreenLayout.get() ? ui.layout.value : null;
+     if (layout && model.displayUnchanged()) {
+      const applied = g.CloudScreenLayout.save(layout);
+      status.textContent = applied ? '画面レイアウトを保存しました。' : 'この端末に画面レイアウトを保存できませんでした。';
+      ui.lock(false);
+      if (applied) close?.();
+      return;
+     }
      const body = model.begin();
-     pending = { body, conflict:false };
+     pending = { body, conflict:false, layout };
      setBusy(true);
      status.textContent = '設定を保存しています。';
      const response = await request({ method:'PUT',headers:{'content-type':'application/json'},
@@ -777,7 +806,7 @@
     status.textContent = '保存結果を確認しています。';
     const saved = await read();
     if (!active()) return;
-    const { body,conflict } = pending;
+    const { body,conflict,layout } = pending;
     if (saved.revision < body.expected_revision) throw Error('stale');
     if (conflict || saved.revision > body.expected_revision && (saved.revision !== body.expected_revision + 1
       || !equal(saved.preferences,body.preferences) || !equal(saved.view_preferences,body.view_preferences))) {
@@ -790,9 +819,11 @@
      status.textContent = '保存を確認できませんでした。入力内容を保持しています。';
     } else {
      model.verify(saved);
+     const applied = !layout || g.CloudScreenLayout.save(layout);
      ui.paint(saved);
      onSaved(saved);
-     status.textContent = '設定を保存しました。';
+     status.textContent = applied ? '設定を保存しました。' : '設定を保存しました。画面レイアウトは保存できませんでした。';
+     if (layout && applied) close?.();
     }
     pending = null;
     ui.save.textContent = '設定を保存';

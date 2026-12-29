@@ -79,6 +79,7 @@ function primary(db, state, readOnly) {
           return row;
         },
         all: async () => ({ results: statement.all(...args) }),
+        run: async () => ({ success: true, meta: { changes: statement.run(...args).changes } }),
       });
       return { ...bound([]), bind: (...args) => bound(args) };
     } };

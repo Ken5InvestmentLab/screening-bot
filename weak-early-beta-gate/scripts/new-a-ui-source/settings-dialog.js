@@ -2,6 +2,53 @@
 (function (g) {
  'use strict';
  if (typeof document === 'undefined') return;
+ // This also runs on the direct settings page, which has no settings dialog.
+ if (document.body?.dataset?.cloudMode === 'member') {
+  const viewport = document.querySelector('meta[name="viewport"]');
+  const nav = document.querySelector('.cloud-primary-nav');
+  if (viewport && nav) {
+   const key = 'cloud-screen-layout-v1';
+   const original = viewport.getAttribute('content');
+   const reset = document.createElement('button');
+   reset.id = 'cloud-layout-auto';
+   reset.type = 'button';
+   reset.className = 'nav-link';
+   reset.textContent = '自動表示に戻す';
+   reset.hidden = true;
+   nav.append(reset);
+   let current = 'auto';
+   function apply(next) {
+    if (current === next) return;
+    current = next;
+    // A numeric width lets mobile browsers fit the desktop page, then pinch freely.
+    viewport.setAttribute('content',next === 'pc' ? 'width=1280,user-scalable=yes' : original);
+    reset.hidden = next !== 'pc';
+    const field = document.getElementById('cloud-screen-layout');
+    if (field) field.value = next;
+   }
+   function restore() {
+    try { apply(g.localStorage.getItem(key) === 'pc' ? 'pc' : 'auto'); }
+    catch { apply('auto'); }
+   }
+   function save(next) {
+    if (next !== 'auto' && next !== 'pc') return false;
+    try {
+     if (next === 'pc') g.localStorage.setItem(key,'pc');
+     else g.localStorage.removeItem(key);
+     restore();
+     return current === next;
+    } catch {
+     if (next === 'auto') apply('auto');
+     return false;
+    }
+   }
+   g.CloudScreenLayout = { get:() => current,save };
+   reset.addEventListener('click',() => save('auto'));
+   g.addEventListener('storage',event => { if (event.key === key || event.key === null) restore(); });
+   g.addEventListener('pageshow',event => { if (event.persisted) restore(); });
+   restore();
+  }
+ }
  function bindClose(dialog, button, close) {
   button.addEventListener('click',close);
   dialog.addEventListener('cancel',event => { event.preventDefault(); close(); });

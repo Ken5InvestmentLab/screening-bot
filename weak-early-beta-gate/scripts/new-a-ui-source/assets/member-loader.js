@@ -8,8 +8,8 @@
   const presets = new Set(['defensive', 'medium', 'return_priority']);
   const defaultPreset = 'return_priority';
   const historyPartSize = 100;
-  // Show dates and both win rates without changing saved account choices.
-  const eventControlsEnabled = false;
+  // The account's operating choices are independent of push enrollment.
+  const notificationControlsEnabled = false;
   const filterHeader = 'x-cloud-event-filter';
   const filterKey = ':exclude-events-v1';
   // Capability is established by the Worker response, never by the JSON body.
@@ -40,6 +40,10 @@
           signal: controller.signal }).then(consume),
         aborted,
       ]);
+    } catch (error) {
+      // Older browsers may reject an expired fetch with a generic AbortError.
+      if (deadline.aborted && !parent?.aborted) throw Object.assign(Error(unavailable), { name:'TimeoutError' });
+      throw error;
     } finally {
       if (timer !== null) g.clearTimeout(timer);
       parent?.removeEventListener('abort', abort);
@@ -588,7 +592,7 @@
   // The server owns these three choices for authenticated members. Legacy
   // shells and view-only guests keep the existing, isolated in-tab behavior.
   function useAccountChoices() {
-    return eventControlsEnabled && document.body.dataset.memberSelection === 'v1' && document.body.dataset.page !== 'settings'
+    return document.body.dataset.memberSelection === 'v1' && document.body.dataset.page !== 'settings'
       && !campaign?.viewOnly && !legacyPreferences;
   }
 
@@ -606,19 +610,54 @@
     return { session:memberSession, access:memberAccess, revision:accountChoice.revision, edit };
   }
 
+  // Never echo server payloads, browser exception strings or account tokens.
+  class ChoiceFailure extends Error {
+    constructor(label, denied = false, login = false) {
+      super(denied ? accessDenied : unavailable);
+      this.label = label;
+      this.requiresLogin = login;
+    }
+  }
+
+  function choiceLabel(error) {
+    if (error instanceof ChoiceFailure) return error.label;
+    return error?.name === 'TimeoutError' ? '時間切れ' : '通信エラー';
+  }
+
+  async function choiceHttpFailure(response, saving) {
+    const status = response.status;
+    if (requiresLogin(response)) return new ChoiceFailure(status === 401 ? '401・認証期限切れ' : '再ログイン', true, true);
+    if (status === 403) return new ChoiceFailure('403・アクセス権', true);
+    if (status === 409) return new ChoiceFailure('409・更新競合');
+    if (status === 429) return new ChoiceFailure('429・混雑');
+    if (status === 503 && saving) {
+      // Only the fixed support codes below can reach the notice.
+      let issue;
+      try { issue = (await response.json())?.error; } catch { /* An empty or non-JSON 503 is still a failed save. */ }
+      if (issue === 'selection_insert_unavailable') return new ChoiceFailure('保存エラー503-1');
+      if (issue === 'selection_update_unavailable') return new ChoiceFailure('保存エラー503-2');
+      if (issue === 'authentication_unavailable') return new ChoiceFailure('保存エラー503-3');
+      if (issue === 'member_service_unavailable') return new ChoiceFailure('保存エラー503-4');
+    }
+    return new ChoiceFailure(Number.isInteger(status) && status >= 400 && status <= 599
+      ? (saving ? '保存エラー' : 'HTTP ') + status : '応答エラー');
+  }
+
   async function selectionRequest(signal, session, access, update) {
     const headers = { 'x-cloud-member-session':session, 'x-cloud-member-selection':'v1' };
     if (update) headers['Content-Type'] = 'application/json';
     return request('preferences', { headers, signal, timeout:update ? 12000 : 8000,
       ...(update ? { method:'PUT', body:JSON.stringify(update) } : {}) }, async response => {
-      if (denied(response)) {
-        const error = Error(accessDenied);
-        error.requiresLogin = requiresLogin(response);
-        throw error;
+      if (response.status !== 200) throw await choiceHttpFailure(response, !!update);
+      let saved;
+      try { saved = await response.json(); }
+      catch (error) {
+        if (error?.name !== 'SyntaxError') throw error;
+        throw new ChoiceFailure('応答エラー');
       }
-      if (response.status !== 200) throw Error(unavailable);
-      const saved = await response.json();
-      if (!saved || !Number.isSafeInteger(saved.revision) || saved.revision < 0 || !isToken(saved.save_binding)) throw Error(unavailable);
+      if (!saved || !Number.isSafeInteger(saved.revision) || saved.revision < 0 || !isToken(saved.save_binding)) {
+        throw new ChoiceFailure('応答エラー');
+      }
       // An earlier Worker ignores the selection header and returns the display
       // preferences. Only a valid legacy read permits the in-tab fallback.
       if (!update && !accountChoice && !Object.hasOwn(saved, 'selection')
@@ -629,10 +668,10 @@
       const { revision, selection, save_binding } = saved;
       if (!presets.has(selection?.preset) || Object.keys(selection).length !== 2
           || !Number.isInteger(selection.event_filter) || selection.event_filter < 0 || selection.event_filter > 3) {
-        throw Error(unavailable);
+        throw new ChoiceFailure('応答エラー');
       }
       if (update && (revision !== update.expected_revision + 1 || !sameChoices(selection, update.selection))) {
-        throw Error(unavailable);
+        throw new ChoiceFailure('応答エラー');
       }
       return { revision, selection, save_binding, session, access, display:saved.display };
     });
@@ -664,7 +703,11 @@
       await restorePreset(session, access);
       return;
     }
-    if (edit && change.revision === saved.revision) {
+    let label = '更新競合';
+    if (edit && change.revision !== saved.revision) {
+      // A second tab may already have moved to a newer revision.
+      saved = await selectionRequest(signal, session, access);
+    } else if (edit) {
       const selection = changeChoices(saved.selection, edit);
       if (!sameChoices(selection, saved.selection)) {
         try {
@@ -674,7 +717,8 @@
         } catch (error) {
           // A timeout, lost receipt or conflict may follow a committed write.
           // Reconcile with a single read. Only the user may request another PUT.
-          if (error.message === accessDenied || !current()) throw error;
+          if (error instanceof ChoiceFailure && error.message === accessDenied || !current()) throw error;
+          label = choiceLabel(error);
           if (!await verifyAccess() || !current()) throw Error(unavailable);
           saved = await selectionRequest(signal, session, access);
         }
@@ -682,7 +726,9 @@
     }
     if (!current()) throw Error(unavailable);
     acceptAccountChoice(saved);
-    if (edit && !sameChoices(changeChoices(saved.selection, edit), saved.selection)) return edit;
+    // Compare only the edited field. An explicit retry merges into the latest
+    // state above, preserving a concurrent change to either of the other fields.
+    if (edit && !sameChoices(changeChoices(saved.selection, edit), saved.selection)) return { edit, label };
   }
 
   function changeSelection(scope, edit, options = {}) {
@@ -699,8 +745,9 @@
     return reloadChoices(options);
   }
 
-  function offerSelectionRetry(fieldset, scope, edit) {
-    if (!fieldset || !edit) return;
+  function offerSelectionRetry(fieldset, scope, failure) {
+    if (!fieldset || !failure) return;
+    const { edit, label } = failure;
     const notice = document.createElement('div');
     notice.className = 'member-selection-retry';
     notice.setAttribute('role', 'status');
@@ -709,7 +756,7 @@
     button.className = 'settings-secondary';
     button.textContent = '再試行';
     button.addEventListener('click', () => changeSelection(scope, edit));
-    notice.append('変更を保存できませんでした', button);
+    notice.append(label, button);
     fieldset.append(notice);
   }
 
@@ -727,7 +774,7 @@
     if (!presetStorageKey) return false;
     try {
       const level = g.sessionStorage.getItem(presetStorageKey);
-      const mask = eventControlsEnabled ? g.sessionStorage.getItem(presetStorageKey + filterKey) : null;
+      const mask = g.sessionStorage.getItem(presetStorageKey + filterKey);
       const nextLevel = presets.has(level) ? level : defaultPreset;
       const nextFilter = /^[0-3]$/.test(mask) ? Number(mask) : 0;
       if (nextLevel === selected && nextFilter === excludedEvents) return false;
@@ -1300,7 +1347,7 @@
     if (!active()) return;
     await g.mountMemberSettings(target, message, {
       ...context, active, session, verifyAccess,
-      readSelection: eventControlsEnabled && document.body.dataset.memberSelection === 'v1' ? async () => {
+      readSelection: notificationControlsEnabled && document.body.dataset.memberSelection === 'v1' ? async () => {
         try {
           const saved = await selectionRequest(context.signal, session, access);
           return active() ? saved.selection : null;
@@ -1591,8 +1638,9 @@
         if (!active()) return;
         status.textContent = '読込中';
       } catch (error) {
-        if (active()) clearDisplay(error.message === accessDenied ? accessDenied
-          : change ? '保存結果を確認できませんでした' : '運用条件を確認できませんでした', error.requiresLogin);
+        const message = error instanceof ChoiceFailure && error.message === accessDenied ? accessDenied
+          : change ? '保存結果を確認できませんでした' : '運用条件を確認できませんでした';
+        if (active()) clearDisplay(message + '（' + choiceLabel(error) + '）', error?.requiresLogin === true);
         return;
       }
     }
@@ -1663,16 +1711,14 @@
         if (analytics) {
           const item = 'analytics.daily.' + selected;
           g.NewAReferenceAnalytics.mount(target, () => analyticsDaily(item, scopedOptions(scope, signal), source, active),
-            scope.eventFiltersReady ? scope.eventFilter : null, eventControlsEnabled);
+            scope.eventFiltersReady ? scope.eventFilter : null, true);
         }
       }
       status.textContent = legacyDashboard ? '一部の表示を読み込めませんでした。' : '';
       retry.hidden = !legacyDashboard;
       const preset = document.getElementById('member-preset');
-      if (eventControlsEnabled) {
-        mountEventFilters(preset, scope, restoreEventFocus);
-        offerSelectionRetry(preset, scope, retryEdit);
-      }
+      mountEventFilters(preset, scope, restoreEventFocus);
+      offerSelectionRetry(preset, scope, retryEdit);
       preset?.addEventListener('change', event => {
         const { value } = event.target;
         if (!presets.has(value) || value === selected) return;
@@ -1685,7 +1731,7 @@
 
     } catch (error) {
       if (!active()) return;
-      const allowDefault = eventControlsEnabled && excludedEvents !== 0 && error.message !== accessDenied;
+      const allowDefault = excludedEvents !== 0 && error.message !== accessDenied;
       const resetOptions = useAccountChoices() && accountChoice
         ? { change:scopedEdit({ clear:true }) } : { resetFilterKey:presetStorageKey };
       if (freeHome && error.message !== accessDenied

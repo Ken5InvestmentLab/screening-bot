@@ -24,7 +24,10 @@ function makeDb(t) {
   const db = {
     prepare(sql) {
       const statement = sqlite.prepare(sql);
-      return { bind: (...params) => ({ first: async () => statement.get(...params) ?? null }) };
+      return { bind: (...params) => ({
+        first: async () => statement.get(...params) ?? null,
+        run: async () => ({ success: true, meta: { changes: statement.run(...params).changes } }),
+      }) };
     },
   };
   const memberSettings = createMemberSettings(db, 'test-secret-member-settings');
@@ -278,6 +281,58 @@ test('selection writes require the signed session path, JSON, exact fields, nume
   }
   assert.equal((await settings(selectSave({ ...body, subject: second }), first)).status, 400);
   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM new_a_member_settings').get().n, 0);
+});
+
+test('selection writes use one D1 run per attempt and never recreate missing rows from a stale revision', async t => {
+  const { db, sqlite } = makeDb(t);
+  const writes = [];
+  const settings = createMemberSettings({
+    prepare(sql) {
+      if (/^SELECT/.test(sql)) return db.prepare(sql);
+      assert.doesNotMatch(sql, /RETURNING|SELECT/i);
+      writes.push(sql.split(' ')[0]);
+      return { bind: (...args) => ({ run: () => db.prepare(sql).bind(...args).run() }) };
+    },
+  }, 'test-secret-member-settings');
+  const read = async () => (await settings(selectRequest(), first, 'premium')).json();
+  const put = state => settings(selectSave(selectBody(state)), first, 'premium');
+  const zero = await read();
+  const inserted = await put(zero);
+  assert.equal(inserted.status, 200);
+  assert.equal((await put(zero)).status, 409);
+  const one = await inserted.json();
+  const updated = await put(one);
+  assert.equal(updated.status, 200);
+  const two = await updated.json();
+  assert.equal(two.revision, 2);
+  assert.equal((await put(one)).status, 409);
+  sqlite.exec('DELETE FROM new_a_member_settings');
+  assert.equal((await put(two)).status, 409);
+  assert.equal((await read()).revision, 0);
+  assert.deepEqual(writes, ['INSERT','INSERT','UPDATE','UPDATE','UPDATE']);
+});
+
+test('a denied or unconfirmed D1 selection write exposes only its stage, never a receipt or an automatic retry', async t => {
+  const { settings } = makeDb(t);
+  const zero = await (await settings(selectRequest(), first)).json();
+  const one = await (await settings(selectSave(selectBody(zero)), first)).json();
+  for (const [state, error] of [[zero, 'selection_insert_unavailable'], [one, 'selection_update_unavailable']]) {
+    for (const result of [null, {success:false, meta:{changes:0}}, {success:true}, {success:true, meta:{changes:2}}]) {
+      let attempts = 0;
+      const attempt = createMemberSettings({
+        prepare: () => ({ bind: () => ({ run: async () => {
+          attempts++;
+          if (!result) throw Error('synthetic D1 rejection containing private details');
+          return result;
+        } }) }),
+      }, 'test-secret-member-settings');
+      const response = await attempt(selectSave(selectBody(state)), first, 'premium');
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.deepEqual(await response.json(), {error});
+      assert.equal(attempts, 1);
+    }
+  }
 });
 
 test('bad display data cannot erase the selection; corrupt selection is never shown as the default', async t => {

@@ -122,6 +122,25 @@ class MemberReleaseSourceReviewTest(unittest.TestCase):
         self.assertEqual(review._MONTHLY_SIZING_PRODUCT_SHA256,
                          "b208e91a5da51eb479c720dac80dadfc03a4dec88cc94e99915ee5626ada5811")
 
+    def test_filter_controls_rejects_missing_or_unrelated_additions(self):
+        for additions in (frozenset(), review._FILTER_CONTROLS_ADDITIONS | {"unrelated.py"}):
+            with (self.subTest(additions=additions),
+                  patch.object(review, "_FILTER_CONTROLS_ADDITIONS", additions),
+                  patch.object(review, "_FILTER_CONTROLS_PRODUCT_SHA256", "f" * 64),
+                  patch.object(review, "_successor_paths", side_effect=AssertionError("invalid additions reached Git"))):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review._member_successor(Path("."), review._FILTER_CONTROLS_BASELINE, AFTER)
+
+    def test_filter_controls_rejects_unchanged_role_only_audience(self):
+        self.old_config["name"] = review.acceptance.SERVICE
+        self.old_config["d1_databases"].append(review.MEMBER_BINDING.copy())
+        self.old_config["vars"].update(CLOUD_MEMBER_VIEW_ENABLED="true", CLOUD_MEMBER_AUDIENCE="role_only")
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with patch.object(review, "_FILTER_CONTROLS_BASELINE", BEFORE):
+            with self.assertRaisesRegex(ValueError, "existing tiered audience"):
+                self.inspect()
+
     def test_event_display_rejects_missing_or_unrelated_additions(self):
         for additions in (frozenset(), review._EVENT_DISPLAY_ADDITIONS | {"unrelated.py"}):
             with (self.subTest(additions=additions),
@@ -3048,6 +3067,37 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
 
+    def test_filter_controls_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._FILTER_CONTROLS_BASELINE, '42724e21da4f8e53bb25b013452698e5f308378c')
+        self.assertEqual(review.FILTER_CONTROLS_REVIEW_SCHEMA, "NEW_A_MEMBER_FILTER_CONTROLS_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._FILTER_CONTROLS_PRODUCT_SHA256,
+                         "f8c5d21443c8dacc90c9a6c84e9a4a9a8ac4ea0da06d7861778e4a076ca54fcb")
+        self.assertEqual(review._FILTER_CONTROLS_ADDITIONS, {
+            "tests/new_a_member_selection_runtime.test.cjs",
+        })
+        self.assertEqual(review._FILTER_CONTROLS_PRODUCT_PATHS, {
+            'tests/new_a_member_consistency.test.cjs',
+            'tests/new_a_member_push_dispatch.test.cjs',
+            'tests/new_a_member_push_ui.test.cjs',
+            'tests/new_a_member_selection_runtime.test.cjs',
+            'tests/new_a_member_storage.test.cjs',
+            'tests/new_a_role_settings_candidate.test.cjs',
+            'weak-early-beta-gate/package.json',
+            'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+            'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+            'weak-early-beta-gate/scripts/new-a-ui-source/frame.html',
+            'weak-early-beta-gate/scripts/new-a-ui-source/settings-dialog.js',
+            'weak-early-beta-gate/src/new-a-member-storage.ts',
+        })
+        self.assertTrue(review._FILTER_CONTROLS_PRODUCT_PATHS.isdisjoint(
+            review._SUCCESSOR_REVIEW_PATHS | review.acceptance.AUTH_FILES | {review.CONFIG}))
+        with approval_blobs(self.repo):
+            self._check_disclosure_source("_FILTER_CONTROLS", review.FILTER_CONTROLS_REVIEW_SCHEMA,
+                                          review._FILTER_CONTROLS_PRODUCT_PATHS,
+                                          "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js",
+                                          additions=review._FILTER_CONTROLS_ADDITIONS,
+                                          other="scripts/windows/weak-early-beta-daily-runner.mjs")
+
     def test_event_display_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._EVENT_DISPLAY_BASELINE, '63680d3585c30cb59658c409bdf321ea0650da7e')
         self.assertEqual(review.EVENT_DISPLAY_REVIEW_SCHEMA, "NEW_A_MEMBER_EVENT_DISPLAY_SUCCESSOR_SOURCE_REVIEW_V1")
@@ -3130,6 +3180,13 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
             self.assertEqual(review._product_digest(self.repo, candidate, icons), expected.hexdigest())
             delta = review.git(self.repo, *review.review_delta(self.baseline, candidate))
             self.assertEqual(delta.count(b"GIT binary patch\n"), len(icons))
+
+    def test_filter_controls_requires_existing_tiered_audience(self):
+        self.write("weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js", b"proposed notice")
+        candidate = self.commit("Untiered predecessor")
+        with (patch.object(review, "_FILTER_CONTROLS_BASELINE", self.baseline),
+              self.assertRaisesRegex(ValueError, "existing tiered audience")):
+            review.review_member_release_source(self.repo, self.baseline, candidate)
 
     def test_event_display_requires_existing_tiered_audience(self):
         self.write("weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js", b"proposed notice")

@@ -20,6 +20,12 @@ const readSettingsSql = 'SELECT revision, trial_json, view_json FROM new_a_membe
 const readSelectionSql = 'SELECT s.revision, s.view_json AS selection_json, '
   + 'd.revision AS display_revision, d.view_json AS display_json FROM (SELECT 1) '
   + 'LEFT JOIN new_a_member_settings s ON s.scope = ? LEFT JOIN new_a_member_settings d ON d.scope = ?';
+// Only a signed revision zero can insert. Never recreate a row from a stale update.
+// Keep each compare-and-set to a single D1 write, with no RETURNING result set.
+const insertSelectionSql = `INSERT INTO new_a_member_settings (scope, revision, trial_json, view_json, requested_at)
+  VALUES (?, 1, ?, ?, ?) ON CONFLICT(scope) DO NOTHING`;
+const updateSelectionSql = `UPDATE new_a_member_settings SET revision = revision + 1, view_json = ?, requested_at = ?
+  WHERE scope = ? AND revision = ?`;
 const saveSettingsSql = `INSERT INTO new_a_member_settings (scope, revision, trial_json, view_json, requested_at)
   SELECT ?, ?, ?, ?, ? WHERE COALESCE((SELECT revision FROM new_a_member_settings WHERE scope = ?), 0) = ?
   ON CONFLICT(scope) DO UPDATE SET revision = excluded.revision, view_json = excluded.view_json,
@@ -106,7 +112,7 @@ function requestState(value: unknown, selection: boolean): { revision: number; b
   return { revision: value.expected_revision, binding: value.save_binding };
 }
 
-export function createMemberSettings(db: NewADatabase, secret: string): MemberAdapters['preferences'] {
+export function createMemberSettings(db: Pick<D1DatabaseSession, 'prepare'>, secret: string): MemberAdapters['preferences'] {
   return async (request, subject, tier) => {
     const reply = (status: number, value: unknown) => response(request, status, value);
     const fail = (status: number, error: string) => reply(status, { error });
@@ -147,10 +153,21 @@ export function createMemberSettings(db: NewADatabase, secret: string): MemberAd
       if (!selection) return fail(400, 'invalid_member_selection');
       const revision = state.revision + 1;
       const payload = await withBinding(key, scope, { revision, selection }, tier);
-      const saved = await db.prepare(saveSettingsSql).bind(scope, revision, JSON.stringify(SHARED_TRIAL_DEFAULTS),
-        JSON.stringify(selection), new Date().toISOString(), scope, state.revision, 0, 1).first<{ revision: number }>();
-      if (!saved) return fail(409, 'revision_conflict');
-      if (saved.revision !== revision) throw new Error('member_selection_revision');
+      const inserting = state.revision === 0;
+      const failure = inserting ? 'selection_insert_unavailable' : 'selection_update_unavailable';
+      try {
+        const view = JSON.stringify(selection), time = new Date().toISOString();
+        const statement = inserting
+          ? db.prepare(insertSelectionSql).bind(scope, JSON.stringify(SHARED_TRIAL_DEFAULTS), view, time)
+          : db.prepare(updateSelectionSql).bind(view, time, scope, state.revision);
+        const saved = await statement.run();
+        if (!saved.success) return fail(503, failure);
+        if (saved.meta.changes === 0) return fail(409, 'revision_conflict');
+        if (saved.meta.changes !== 1) return fail(503, failure);
+      } catch {
+        // Never disclose D1 messages, query parameters or the account scope.
+        return fail(503, failure);
+      }
       return reply(200, payload);
     }
     const trialEditable = tier === 'premium';

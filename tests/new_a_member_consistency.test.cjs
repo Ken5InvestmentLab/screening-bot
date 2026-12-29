@@ -432,10 +432,7 @@ function browser(options = {}) {
   };
   vm.createContext(context);
   if (options.page === 'settings' || options.sharedSettings) vm.runInContext(settings, context);
-  // Exercise the deferred account controls separately from the released loader.
-  const script = options.deferredControls
-    ? loader.replace('const eventControlsEnabled = false;', 'const eventControlsEnabled = true;') : loader;
-  vm.runInContext(script, context);
+  vm.runInContext(loader, context);
   return {
     document, requests, nodes, freeHistoryRegion, referenceRoot, referenceMounts, dailyLoads,
     historyFilters, historyResults, historyNotice, historyRegion, historyButton, historyState,
@@ -821,7 +818,7 @@ function eventStates(view) {
 async function eventPage(options = {}) {
   const rendered = Promise.withResolvers();
   const view = browser({
-    read:eventResponse, deferredControls:true, ...options,
+    read:eventResponse, ...options,
     capture(values) { options.capture?.(values); rendered.resolve(); },
   });
   // A single turn does not await the per-session digest used to scope sessionStorage.
@@ -870,35 +867,26 @@ function choiceRetry(view) {
   return view.nodes['member-preset'].children.find(child => child.className === 'member-selection-retry')?.lastElementChild;
 }
 
-test('date-only release retains operating levels but does not read or write event choices on either screen', async () => {
+test('both screens use account event choices without enabling notifications', async () => {
   for (const tier of ['premium','free']) {
-    const writes = new Map(), reads = [], masks = [], levels = [];
-    const storage = {
-      getItem(key) {
-        reads.push(key);
-        return key.endsWith(':exclude-events-v1') ? '3' : writes.get(key) ?? null;
-      },
-      setItem(key,value) { writes.set(key,value); },
-    };
-    const common = { deferredControls:false, account:true, tier, storage, historyOffscreen:true,
-      capture:values => levels.push(values.selected), analyticsFilter:(mask, visible) => masks.push([mask,visible]) };
+    const server = accountServer();
+    const common = { account:true, tier, read:server.read, historyOffscreen:true };
     const home = await eventPage(common);
     await home.nodes['member-preset'].events.change({ target:{ value:'medium' } });
+    await eventSwitches(home)[0].events.click();
     home.navigateAway();
     const analytics = await eventPage({ ...common, page:'analytics' });
-    await analytics.nodes['member-preset'].events.change({ target:{ value:'defensive' } });
+    assert.deepEqual(eventStates(analytics), ['true','false']);
+    await eventSwitches(analytics)[1].events.click();
     home.restore();
     await flush();
-    assert.deepEqual(levels, ['return_priority','medium','medium','defensive','defensive']);
-    assert.deepEqual(masks, [[0,false],[0,false]]);
-    assert.equal(writes.size, 1);
-    assert.ok([...reads, ...writes.keys()].every(key => !key.endsWith(':exclude-events-v1')));
+    assert.deepEqual(eventStates(home), ['true','true']);
     for (const view of [home, analytics]) {
-      assert.deepEqual(eventStates(view), []);
-      assert.equal(choiceRetry(view), undefined);
-      assert.ok(!view.requests.some(({init}) => init.method === 'PUT' || init.headers?.[selectionHeader] || init.headers?.['x-cloud-member-push']));
-      const market = view.requests.filter(call => ['history.json','reference.json'].includes(call.name));
-      assert.ok(market.length > 0 && market.every(call => call.init.headers[eventHeader] === '0'));
+      assert.ok(!view.requests.some(({init}) => init.headers?.['x-cloud-member-push']));
+      const historyOnly = tier === 'free' && view === home;
+      const last = view.requests.filter(r => r.name === (historyOnly ? 'history.json' : 'reference.json')).at(-1);
+      assert.equal(last.init.headers[eventHeader], '3');
+      assert.match(last.url.searchParams.get(historyOnly ? 'preset' : 'item'), /medium/);
     }
   }
 });
@@ -1055,7 +1043,7 @@ test('changing the authenticated account during a conflicting PUT drops the old 
 });
 
 test('view-only campaign and old Worker never receive account selection writes, malformed new responses fail closed', async () => {
-  const guest = campaignTab(betaStart + 100, { deferredControls:true, guest:true, account:true, read:eventResponse });
+  const guest = campaignTab(betaStart + 100, { guest:true, account:true, read:eventResponse });
   await flush();
   await eventSwitches(guest)[0].events.click();
   assert.equal(guest.requests.some(call => call.name === 'preferences'), false);
@@ -1071,7 +1059,7 @@ test('view-only campaign and old Worker never receive account selection writes, 
     { ...legacy, selection:{ ...standardChoice, unknown:true } }, { ...legacy, preferences:{} },
     { revision:0, save_binding:'wrong', selection:standardChoice }, { ...choiceDisplay }]) {
     server.readOverride = () => Response.json(invalid);
-    const tab = browser({ deferredControls:true, account:true, read:server.read });
+    const tab = browser({ account:true, read:server.read });
     await flush();
     assert.deepEqual(tab.requests.map(r => r.name), ['session','preferences']);
     assert.equal(tab.nodes['member-content'].innerHTML, '');
@@ -1301,7 +1289,7 @@ test('event schedules stay above details if the last row has no empty cell', asy
   list.before = detail => { list.wrapper = detail; };
   const rule = { querySelector:selector => selector === ':scope > ul' ? list
     : selector === ':scope > .cloud-entry-next-order' ? element('p') : null };
-  const tab = await eventPage({ deferredControls:false, historyOffscreen:true, referenceMatches(selector) {
+  const tab = await eventPage({ historyOffscreen:true, referenceMatches(selector) {
     if (selector === '.member-schedule-rights > span') return rights;
     if (selector === '.member-schedule-pending') return pending;
     if (selector === '.member-schedule-earnings') return earnings;
@@ -1309,7 +1297,7 @@ test('event schedules stay above details if the last row has no empty cell', asy
     if (selector.includes('ENTRY_CANDIDATE') && selector.includes('new-a-model-holdings')) return rows.map(item => item.row);
     return [];
   } });
-  assert.deepEqual(eventStates(tab), []);
+  assert.deepEqual(eventStates(tab), ['false','false']);
   assert.deepEqual(rights.map(label => label.hidden), [true,true,true,false,false,false]);
   assert.ok(pending.every(label => label.removed));
   assert.deepEqual(earnings.map(label => label.removed), [true,false,false]);
@@ -2566,4 +2554,171 @@ test('retained stock detail disclosures become always visible while unrelated di
  await flush();
  assert.equal(replaced?.className,'cloud-stock-detail');assert.deepEqual(replaced.children,[prices,actions]);
  assert.equal(view.nodes['member-state'].textContent,'');
+});
+
+test('operating choice failures show fixed labels only, re-read the server and never silently replay an update', async () => {
+  const sensitive = 'fixture-only-account-and-endpoint';
+  for (const [failure, label] of [
+    [400, '保存エラー400'], [409, '409・更新競合'], [429, '429・混雑'], [503, '保存エラー503'],
+    ['network', '通信エラー'], ['timeout', '時間切れ'], ['malformed', '応答エラー'],
+  ]) {
+    const server = accountServer();
+    const view = await eventPage({ account:true, read:server.read, page:'analytics', historyOffscreen:true });
+    server.writeOverride = () => {
+      if (failure === 'network') throw TypeError(sensitive);
+      if (failure === 'timeout') throw Object.assign(Error(sensitive), { name:'TimeoutError' });
+      if (failure === 'malformed') return new Response(sensitive, { status:200 });
+      return Response.json({ error:sensitive }, { status:failure });
+    };
+    await eventSwitches(view)[1].events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+    assert.deepEqual(eventStates(view), ['false','false']);
+    const retry = choiceRetry(view);
+    assert.equal(retry.parent.children[0], label);
+    assert.doesNotMatch(retry.parent.children[0], /fixture-only|https?:|[a-f0-9]{64}/);
+    server.writeOverride = undefined;
+    await retry.events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET','PUT']);
+    assert.deepEqual(eventStates(view), ['false','true']);
+    assert.equal(choiceRetry(view), undefined);
+  }
+});
+
+test('a 409 re-read acknowledges an already applied field and keeps the other device’s latest choices', async () => {
+  for (const page of ['home','analytics']) {
+    const server = accountServer();
+    const view = await eventPage({ account:true, read:server.read, page, historyOffscreen:true });
+    server.writeOverride = ({saved}) => {
+      saved.revision += 2;
+      saved.selection = { preset:'defensive', event_filter:3 };
+      return new Response(null, { status:409 });
+    };
+    await eventSwitches(view)[0].events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+    assert.equal(choiceRetry(view), undefined);
+    assert.deepEqual(eventStates(view), ['true','true']);
+    const last = view.requests.filter(r => r.name === 'reference.json').at(-1);
+    assert.match(last.url.searchParams.get('item'), /defensive/);
+    assert.equal(last.init.headers[eventHeader], '3');
+  }
+});
+
+test('a stale tab cannot overwrite an unrelated switch on a new revision, even after another conflict', async () => {
+  const server = accountServer();
+  const view = await eventPage({ account:true, read:server.read, page:'analytics', historyOffscreen:true });
+  const remote = server.record(initialSession);
+  remote.selection = {preset:'return_priority', event_filter:1};
+  remote.revision++;
+  await view.nodes['member-preset'].events.change({ target:{ value:'medium' } });
+  assert.deepEqual(eventStates(view), ['true','false']);
+  const stale = choiceRetry(view);
+  assert.ok(stale);
+  remote.selection = {preset:'return_priority', event_filter:3};
+  remote.revision++;
+  await stale.events.click();
+  assert.deepEqual(eventStates(view), ['true','true']);
+  assert.equal(remote.selection.preset, 'return_priority');
+  assert.equal(remote.revision, 2);
+  await choiceRetry(view).events.click();
+  assert.equal(remote.revision, 3);
+  assert.deepEqual(remote.selection, {preset:'medium', event_filter:3});
+  assert.deepEqual(server.requests.map(r=>r.method), ['GET','PUT','GET','PUT','GET','PUT']);
+  assert.equal(choiceRetry(view), undefined);
+});
+
+test('a rejected identity never transfers a pending change to the next signed-in member', async () => {
+  for (const status of [401,403]) {
+    const server = accountServer();
+    const view = await eventPage({ account:true, read:server.read, page:'analytics', historyOffscreen:true });
+    const before = eventSwitches(view)[0];
+    server.writeOverride = () => Response.json({error:'fixture-only-account'}, { status });
+    await before.events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT']);
+    const message = view.nodes['member-state'].textContent;
+    assert.match(message, status === 401 ? /401・認証期限切れ/ : /403・アクセス権/);
+    assert.doesNotMatch(message, /fixture-only|[a-f0-9]{64}/);
+    assert.equal(view.nodes['member-content'].innerHTML, '');
+    view.setSession(nextSession);
+    await view.nodes['member-retry'].events.click();
+    await before.events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+    assert.equal(server.requests.at(-1).session, nextSession);
+    assert.deepEqual(eventStates(view), ['false','false']);
+  }
+});
+
+test('both screens restore all choices and re-enable the controls on 503 with only fixed support codes', async () => {
+  for (const page of ['home','analytics']) {
+    for (const [reason, suffix] of [
+      ['selection_insert_unavailable','-1'], ['selection_update_unavailable','-2'],
+      ['authentication_unavailable','-3'], ['member_service_unavailable','-4'],
+      ['private-unexpected-account',''], ['selection_insert_unavailable private',''],
+      [['selection_insert_unavailable'],''], [null,''],
+    ]) {
+      const server = accountServer();
+      const account = { account:true, page, read:server.read, historyOffscreen:true };
+      const initial = suffix === '-1';
+      const saved = server.record(initialSession);
+      if (!initial) {
+        saved.revision = 4;
+        saved.selection = {preset:'medium', event_filter:1};
+      }
+      const view = await eventPage(account);
+      const before = {...saved.selection};
+      const states = [String(!initial),'false'];
+      const failPreset = suffix === '-3';
+      server.writeOverride = () => reason === null
+        ? new Response('<html>private-unexpected-account</html>', {status:503})
+        : Response.json({error:reason, detail:'private-unexpected-account'}, {status:503});
+      if (failPreset) await view.nodes['member-preset'].events.change({target:{value:'defensive'}});
+      else await eventSwitches(view)[1].events.click();
+      assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+      assert.deepEqual(saved.selection,before);
+      assert.deepEqual(eventStates(view),states);
+      assert.ok(!view.nodes['member-preset'].disabled);
+      assert.ok(eventSwitches(view).every(button => !button.disabled));
+      const latest = view.requests.filter(r => r.name === 'reference.json').at(-1);
+      assert.ok(latest.url.searchParams.get('item').endsWith('.' + before.preset));
+      assert.equal(latest.init.headers[eventHeader],String(before.event_filter));
+      const retry = choiceRetry(view);
+      assert.equal(retry.parent.children[0], '保存エラー503' + suffix);
+      assert.equal(retry.textContent, '再試行');
+      assert.ok(!retry.disabled);
+      server.writeOverride = undefined;
+      await retry.events.click();
+      assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET','PUT']);
+      assert.equal(choiceRetry(view),undefined);
+      assert.deepEqual(saved.selection,failPreset
+        ? {...before,preset:'defensive'} : {...before,event_filter:before.event_filter | 2});
+      server.sessions.set(nextSession, initialSession);
+      const other = await eventPage({...account, page:page === 'home' ? 'analytics' : 'home', session:nextSession});
+      assert.deepEqual(eventStates(other),eventStates(view));
+      assert.deepEqual(eventStates(view),[String(!initial),String(!failPreset)]);
+      for (const screen of [view,other]) {
+        const last = screen.requests.filter(r => r.name === 'reference.json').at(-1);
+        assert.ok(last.url.searchParams.get('item').endsWith('.' + saved.selection.preset));
+        assert.equal(last.init.headers[eventHeader],String(saved.selection.event_filter));
+        assert.ok(!screen.requests.some(({init}) => init.headers?.['x-cloud-member-push']));
+      }
+    }
+  }
+});
+
+test('both screens re-read 409 before an explicit retry preserves another device’s level and other switch', async () => {
+  for (const page of ['home','analytics']) {
+    const server = accountServer();
+    const view = await eventPage({page, account:true, read:server.read, historyOffscreen:true});
+    const remote = server.record(initialSession);
+    remote.selection = {preset:'defensive',event_filter:2};
+    remote.revision++;
+    await eventSwitches(view)[0].events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+    assert.deepEqual(eventStates(view),['false','true']);
+    assert.equal(choiceRetry(view).parent.children[0], '409・更新競合');
+    await choiceRetry(view).events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET','PUT']);
+    assert.deepEqual(remote.selection,{preset:'defensive',event_filter:3});
+    assert.deepEqual(eventStates(view),['true','true']);
+    assert.equal(choiceRetry(view),undefined);
+  }
 });

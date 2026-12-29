@@ -542,6 +542,9 @@ body[data-page="settings"] .topbar a[aria-disabled="true"]{opacity:.55;cursor:wa
  .member-notices .notice-install{padding:10px}
 }
 @media(forced-colors:active){.member-notices .notice-knob{outline:1px solid ButtonText}.member-notices .notice-knob:before{background:ButtonText}}
+#cloud-layout-auto[hidden]{display:none}
+#cloud-layout-auto{cursor:pointer;color:var(--blue);background:var(--panel-solid);border:1px solid var(--blue);font-size:18px;padding:10px 16px;min-height:52px}
+@media(pointer:coarse) and (min-width:1100px){#cloud-layout-auto{font-size:24px;min-height:72px}}
 </style>
 <script src="/auth/guard.js" defer></script><script src="/new-a-assets/owner-loader.js" defer></script></head><body data-page="{{PAGE}}" data-member-selection="v1"><header class="topbar"><a class="skip-link" href="#main-content">本文へ</a><nav class="nav" aria-label="ページ移動"><a class="brand" href="./weak_early_beta_latest.html" aria-label="天底極致-Cloud 2.0- ダッシュボードへ"><img loading="lazy" decoding="async" fetchpriority="low" class="brand-logo brand-logo-light" src="/new-a-assets/report-assets/cloud-logo-light.png" alt="天底極致-Cloud 2.0-"><img loading="lazy" decoding="async" fetchpriority="low" class="brand-logo brand-logo-dark" src="/new-a-assets/report-assets/cloud-logo-dark.png" alt=""></a><div class="cloud-main-nav"><span class="cloud-primary-nav"><a class="nav-link" href="./weak_early_beta_latest.html">ダッシュボード</a><a class="nav-link" href="./weak_early_beta_analytics.html">アナリティクス</a><a class="nav-link" href="./weak_early_beta_settings.html" {{SETTINGS_TRIGGER}}>設定</a><button id="cloud-help-open" class="nav-link cloud-help-open" type="button" aria-haspopup="dialog" aria-controls="cloud-help-dialog">ヘルプ</button></span></div></nav></header><main id="main-content" tabindex="-1">{{VIEW}}</main>{{SETTINGS_DIALOG}}{{HELP_DIALOG}}<footer class="site-footer"><div class="site-footer-inner">
 <p class="footer-copy">© 2026 Ken5 Investment Lab. All rights reserved.</p>

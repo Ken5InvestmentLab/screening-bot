@@ -63,6 +63,9 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function inventory(dir,rel=''){const result={};for(const e of await fs.readdir(dir,{withFileTypes:true})){const name=path.posix.join(rel,e.name),p=path.join(dir,e.name);if(e.isDirectory())Object.assign(result,await inventory(p,name));else result[name]=sha(await fs.readFile(p));}return result;}
 async function fixture(t,fault){const root=await fs.mkdtemp(path.join(os.tmpdir(),'new-a-code-sync-'));t.after(async()=>{assert.equal(path.dirname(root),path.resolve(os.tmpdir()));assert(path.basename(root).startsWith('new-a-code-sync-'));await fs.rm(root,{recursive:true,force:true});});const gate=path.join(root,'weak-early-beta-gate'),scripts=path.join(gate,'scripts'),publicDir=path.join(gate,'public');await fs.mkdir(scripts,{recursive:true});await fs.mkdir(publicDir,{recursive:true});
  for(const name of ['sync-report.mjs','build-new-a-frame.mjs','build-new-a-member-frame.mjs','verify-new-a-code-only.mjs','new-a-code-contract.json'])await fs.copyFile(path.join(sourceGate,'scripts',name),path.join(scripts,name));await fs.cp(path.join(sourceGate,'scripts/new-a-ui-source'),path.join(scripts,'new-a-ui-source'),{recursive:true});
+ await fs.cp(path.join(sourceGate,'scripts/cloud-app-icons'),path.join(scripts,'cloud-app-icons'),{recursive:true});
+ if(fault==='modified-app-icon')await fs.appendFile(path.join(scripts,'cloud-app-icons/cloud-180.png'),'unreviewed');
+ if(fault==='unexpected-app-icon')await fs.writeFile(path.join(scripts,'cloud-app-icons/extra.png'),'unreviewed');
  const contractFile=path.join(scripts,'new-a-code-contract.json'),contract=JSON.parse(await fs.readFile(contractFile,'utf8'));for(const asset of [...contract.staticAssets,...contract.compatibilityAssets]){const target=path.join(root,asset.source);await fs.mkdir(path.dirname(target),{recursive:true});await fs.copyFile(path.join(baseline,asset.source),target);}
  // These existing reports/private artifacts must never be opened or copied.
  await fs.writeFile(path.join(root,'reports/private.json'),'SYNTHETIC_PRIVATE_EVIDENCE_DO_NOT_PUBLISH');await fs.writeFile(path.join(root,'reports/weak_early_beta_data_full_latest_aaaaaaaaaaaaaaaa_0000.json'),'SYNTHETIC_PRIVATE_PRICE_BUNDLE');
@@ -85,6 +88,11 @@ test('actual sync builds the exact data-free public inventory and a worker-only 
  ];
  const images = ['cloud-logo', 'coconala', 'discord', 'x'].flatMap(brand =>
   ['dark', 'light'].map(theme => 'new-a-assets/report-assets/' + brand + '-' + theme + '.png'));
+ for (const name of ['cloud-180.png', 'cloud-192.png', 'cloud-512.png', 'cloud-maskable-512.png']) {
+  const target = 'new-a-assets/report-assets/' + name;
+  assert.equal(files[target], sha(await fs.readFile(path.join(sourceGate, 'scripts/cloud-app-icons', name))));
+  images.push(target);
+ }
  const frames = pages.flatMap(page => ['', '_free'].map(suffix => 'weak_early_beta_' + page + suffix + '.html'));
  const expected = [
   ...frames, 'weak-early-beta-push.js', 'weak-early-beta-service-worker.js',
@@ -110,6 +118,8 @@ test('actual sync builds the exact data-free public inventory and a worker-only 
  assert.equal(freeSettings,premiumSettings);
  checkHelp(freeSettings);
  for (const html of [freeHome, freeSettings]) {
+  assert.match(html, /<link rel="manifest" href="\/cloud-app\/app.webmanifest">/);
+  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/cloud-app\/cloud-180.png">/);
   for (const name of ['member-presentation', 'member-loader']) {
    assert.match(html, new RegExp('<script src="/new-a-assets/' + name + '[.]js" defer fetchpriority="high"></script>'));
   }
@@ -143,7 +153,7 @@ test('actual sync builds the exact data-free public inventory and a worker-only 
  const scan = spawnSync(process.execPath, [path.join(f.gate, 'scripts/verify-new-a-code-only.mjs')], {encoding: 'utf8'});
  assert.equal(scan.status, 0, scan.stderr);
 });
-for(const fault of ['path','audience','metadata','key','size','private-data','asset-date','unknown-public'])test(`code-only sync refuses ${fault} before touching existing public assets`,async t=>{const f=await fixture(t,fault);assert.notEqual(f.result.status,0);assert.deepEqual(await inventory(f.publicDir),f.before);});
+for(const fault of ['path','audience','metadata','key','size','private-data','asset-date','unknown-public','modified-app-icon','unexpected-app-icon'])test(`code-only sync refuses ${fault} before touching existing public assets`,async t=>{const f=await fixture(t,fault);assert.notEqual(f.result.status,0);assert.deepEqual(await inventory(f.publicDir),f.before);});
 test('same original calculator and shared finite Worker are code assets; private inputs stay outside sync',async t=>{const f=await fixture(t);assert.equal(f.result.status,0,f.result.stderr);const calculator=await fs.readFile(path.join(f.publicDir,'new-a-assets/weak-early-beta-scenarios.js'));assert.equal(calculator.toString('utf8'),(await fs.readFile(path.join(baseline,'reports/weak-early-beta-scenarios.js'),'utf8')).replace(/\r\n?/g,'\n'));const worker=await fs.readFile(path.join(f.publicDir,'new-a-assets/new-a-finite-worker.generated.js'),'utf8');assert(worker.includes('createDatasetRuntime'));assert(!worker.includes('SYNTHETIC_PRIVATE'));const first=await inventory(f.publicDir),again=spawnSync(process.execPath,[path.join(f.gate,'scripts/sync-report.mjs')],{encoding:'utf8'});assert.equal(again.status,0,again.stderr);assert.deepEqual(await inventory(f.publicDir),first);});
 test('generated owner frames use descriptive history labels and direct settings fallback',async t=>{
  const f=await fixture(t);

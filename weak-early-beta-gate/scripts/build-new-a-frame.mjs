@@ -12,6 +12,29 @@ async function inspectSource(dir,rel=''){const result=[];for(const e of await fs
 const sourceFiles=await inspectSource(source);assert.equal(contract.staticAssets.length,11,'Required pinned existing assets');assert.equal(new Set(contract.staticAssets.map(i=>i.target)).size,11,'Duplicate static targets');
 for(const i of contract.staticAssets){assert(/^reports\/(?:weak-early-beta-(?:theme-init|scenarios|interactions)\.js|report-assets\/[a-z0-9-]+\.png)$/.test(i.source),'Invalid source path');assert(/^(?:weak-early-beta-(?:theme-init|scenarios)\.js|new-a-legacy-interactions\.generated\.js|report-assets\/[a-z0-9-]+\.png)$/.test(i.target),'Invalid target path');assert.equal(i.normalization,i.source.endsWith('.js')?'LF_UTF8':'BYTES');const bytes=assetBytes(await fs.readFile(path.join(baseline,i.source)),i);assert.equal(createHash('sha256').update(bytes).digest('hex'),i.sha256,'Pinned existing source changed; review required');}
 const expected=new Set([...sourceFiles.filter(f=>f.startsWith('assets/')).map(f=>'new-a-assets/'+f.slice(7)),...contract.staticAssets.map(i=>'new-a-assets/'+i.target),'new-a-assets/presentation-adapter.generated.js','new-a-assets/new-a-finite-worker.generated.js']);
+// Keep downloadable app artwork separate from the authenticated UI assets.
+// Validate all bytes before writing anything, just like the pinned legacy logos.
+const appIcons = [
+  ['cloud-180.png',180,'6dfd1919e74888b446ab9952557757ba894aec39fc6c2c8bb99e763d6c1fdcd7'],
+  ['cloud-192.png',192,'7b04eda8d3bf41e831c6aedf8596cdfb1f66ec7b5a0c82342d74d1836fcc37ba'],
+  ['cloud-512.png',512,'c393e873ea3a8d1a5cf9910b6cd664c30e95ea5e75f0306f5eba2e0952474e3a'],
+  ['cloud-maskable-512.png',512,'0a2b086f6dbcaa344b1c02ceeb51d41171a4c68f9b61c0e4af025094c5734e88'],
+];
+const iconDir = path.join(gate,'scripts/cloud-app-icons');
+const iconFiles = new Map();
+assert.deepEqual((await fs.readdir(iconDir)).sort(), appIcons.map(([name]) => name).sort());
+for (const [name, size, pin] of appIcons) {
+  const sourceFile = path.join(iconDir,name);
+  assert((await fs.lstat(sourceFile)).isFile(), 'Regular app icon required');
+  const bytes = await fs.readFile(sourceFile);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),pin,'Unreviewed app icon');
+  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert(bytes.readUInt32BE(16)===size && bytes.readUInt32BE(20)===size && bytes[25]===2,'Expected square RGB app icon');
+  const target = 'new-a-assets/report-assets/' + name;
+  assert(!expected.has(target),'Duplicate app icon target');
+  expected.add(target);
+  iconFiles.set(target,bytes);
+}
 const oldKnown=/^(?:weak_early_beta_(?:latest|analytics|guide|silence|dive|shadow|fusion|balance)(?:_free)?\.html|weak_early_beta_data_.*\.json|weak-early-beta-(?:interactions|scenarios|theme-init|push|service-worker)\.js|report-(?:interactions|theme-init)\.js|report-assets\/(?:cloud-logo|discord|coconala|x)-(?:dark|light)\.png)$/;
 async function inspectPublic(dir,rel=''){let entries;try{entries=await fs.readdir(dir,{withFileTypes:true});}catch(e){if(e.code==='ENOENT')return;throw e;}for(const e of entries){const r=path.posix.join(rel,e.name);if(e.isDirectory())await inspectPublic(path.join(dir,e.name),r);else assert(expected.has(r)||oldKnown.test(r),'Unexpected existing public asset; no output changed');}}
 await inspectPublic(path.join(gate,'public'));
@@ -48,6 +71,8 @@ const generated='// Build-only data-free source. Do not commit generated files.\
  ' return SHELL.replaceAll("{{INITIAL_THEME}}",initialTheme).replace("{{INITIAL_THEME_SCRIPT}}",initialThemeScript).replaceAll("{{TITLE}}",view==="home"?PAGES.latest:PAGES[key]).replaceAll("{{PAGE}}",view).replace("{{HELP_DIALOG}}",HELP_DIALOG).replace("{{SETTINGS_DIALOG}}",view==="settings"?"":SETTINGS_DIALOG).replace("{{SETTINGS_TRIGGER}}",view==="settings"?"":SETTINGS_TRIGGER).replace("{{VIEW}}",VIEWS[view]+(!common&&path==="/weak_early_beta_latest.html"?OWNER_STATUS:"")).replace(\'class="nav-link" href="\'+selected+\'"\',\'class="nav-link active" aria-current="page" href="\'+selected+\'"\');\n'+
  '}\n';
 await buildNewAMemberFrame(gate, html, settingsModal, settingsTrigger, helpModal);
+await fs.mkdir(path.join(out,'report-assets'),{recursive:true});
+for (const [target, bytes] of iconFiles) await fs.writeFile(path.join(gate,'public',target),bytes);
 await fs.mkdir(path.join(gate,'src/research-a'),{recursive:true});await fs.writeFile(path.join(gate,'src/research-a/frame.generated.ts'),generated);
 const runtime=generated.replace(' as string[]','').replaceAll(' as Record<string,string>','').replace('path:string,context:{ownerAuthorized:boolean;roleAuthorized:boolean;current:boolean},theme:string="dark",common=false):string','path,context,theme="dark",common=false)');await fs.mkdir(path.join(gate,'.cache/new-a'),{recursive:true});await fs.writeFile(path.join(gate,'.cache/new-a/frame.generated.mjs'),runtime);
 const fundamentalTextModule = lf(await fs.readFile(path.join(source,'fundamental-text.cjs'),'utf8'));

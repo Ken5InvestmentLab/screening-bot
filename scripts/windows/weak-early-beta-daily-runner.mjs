@@ -1062,6 +1062,50 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
       }
     } catch {
       console.error('Cloud owner notification staging receipt unavailable; reconcile the run before retrying');
+    }
+    // Member push is separate from Discord and the owner-only notice queue.
+    // Only the initial completed daily run can hand off its confirmed generation.
+    try {
+      const member = result.memberPublication;
+      if (result.ok === true && result.latestSession === today && today === executionDate &&
+          result.new_a?.owner_publication_verified === true && result.deployment?.reusedApprovedCodeOnly === true &&
+          member?.active_readback_verified === true && member.same_generation_replay === false &&
+          !preservePriorCompletion && !prior && !continuation && !delayedPlan && !reconciliationFile && stillOwnsLock()) {
+        const filename = path.join(runDir, 'member-push-dispatch.json');
+        const terminalHash = () => createHash('sha256').update(fs.readFileSync(terminalPath)).digest('hex');
+        const ready = typeof member.notice_plan_sha256 === 'string' && /^[a-f0-9]{64}$/.test(member.notice_plan_sha256);
+        const receipt = { identity: 'CLOUD_MEMBER_PUSH_DISPATCH_V1', date: today, startedAt,
+          resultSha256: terminalHash(), status: ready ? 'pending' : 'held' };
+        fs.writeFileSync(filename, JSON.stringify(receipt) + '\n', { flag: 'wx' });
+        if (ready) {
+          try {
+            const child = await requireOk(python, ['-B', '-m', 'weak_early_beta.new_a.member_push_host',
+              '--after-publication', terminalPath], {
+              cwd: repo, env, log: path.join(runDir, 'member-push-host'), capture: true, timeoutMs: 30 * 60_000,
+            });
+            const summary = JSON.parse(child.stdout.trim());
+            const keys = ['accepted', 'suppressed', 'rejected', 'expired', 'unknown'];
+            if (!stillOwnsLock() || terminalHash() !== receipt.resultSha256 ||
+                !['verified', 'disabled', 'reconcile-required'].includes(summary.status)) {
+              throw new Error('Member notification run changed');
+            }
+            if (summary.status === 'verified') {
+              if (Object.keys(summary.counts).length !== keys.length || summary.counts.unknown !== 0 ||
+                  keys.some(k => !Number.isSafeInteger(summary.counts[k]) || summary.counts[k] < 0)) {
+                throw new Error('Member notification totals unavailable');
+              }
+              receipt.counts = Object.fromEntries(keys.map(k => [k, summary.counts[k]]));
+            }
+            receipt.status = summary.status;
+          } catch {
+            receipt.status = 'reconcile-required';
+          }
+          writeJson(filename, { ...receipt, observedAt: new Date().toISOString() });
+        }
+        console.error(`Cloud member notification dispatch: ${receipt.status}`);
+      }
+    } catch {
+      console.error('Cloud member notification receipt unavailable; reconcile the run without resending');
     } finally {
       if (stillOwnsLock()) fs.rmSync(lock);
       console.log(JSON.stringify(result));

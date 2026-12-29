@@ -1,6 +1,7 @@
 import { completedHistoryRequest, completedFundamentalRequest, closedAtPreset } from './new-a-completed-history';
 import type { MemberTier, RoleIdentity, RoleServices } from './new-a-role-facade';
-import { currentReferenceSchema, usesDefensiveRule, defensiveRule, sharedCapSchema, memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
+import { type createMemberReferenceReader, usesMonthlySizing, usesDefensiveRule, defensiveRule, sharedCapSchema,
+  memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
 import { SHARED_TRIAL_DEFAULTS } from './new-a-preferences';
 import { validateRows } from './new-a-member-projection';
 import { memberFrame } from './new-a-member-frame.generated';
@@ -18,7 +19,7 @@ export type FundamentalSelector = { date: string; symbol: string };
 export type MemberAdapters = {
   identity: (request: Request) => Promise<RoleIdentity>;
   current: () => Promise<ReadyPointer | null>;
-  reference?: (source: ReadyPointer, item: string, verifiedSchemas?: Set<string>) => Promise<string | null>;
+  reference?: ReturnType<typeof createMemberReferenceReader>;
   common: (source: ReadyPointer, kind: MemberPart, index: number, fundamental?: FundamentalSelector) => Promise<Part | null>;
   personal: (subject: string, source: ReadyPointer) => Promise<unknown | null>;
   preferences: RoleServices['preferences'];
@@ -34,6 +35,7 @@ const same = (a: ReadyPointer, b: ReadyPointer | null) => !!b
   && a.source_version === b.source_version;
 const encoder = new TextEncoder();
 const generationHeader = 'x-cloud-generation';
+const filterHeader = 'x-cloud-event-filter';
 const selectorPattern = /^([1-9]\d{0,2})\.(\d{4}-\d\d-\d\d)\.([0-9A-Z]{4})$/;
 
 function fundamentalSelector(url: URL) {
@@ -44,10 +46,14 @@ function fundamentalSelector(url: URL) {
   return { page: parts[1], selection: { date: parts[2], symbol: parts[3] } };
 }
 
-async function signGeneration(secret: string, subject: string, tier: MemberTier, source: ReadyPointer): Promise<string> {
+async function signGeneration(secret: string, subject: string, tier: MemberTier, source: ReadyPointer,
+  filter: number, displayDigest: string | null): Promise<string> {
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   // The member can compare responses without learning private source identifiers.
-  const content = JSON.stringify(['new-a-member-generation-v3', subject, tier, source.dataset_id, source.revision, source.as_of, source.source_version]);
+  const fields = [subject, tier, source.dataset_id, source.revision, source.as_of, source.source_version];
+  const content = JSON.stringify(displayDigest
+    ? ['new-a-member-generation-v4', ...fields, filter, displayDigest]
+    : ['new-a-member-generation-v3', ...fields]);
   const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(content));
   return Array.from(new Uint8Array(signature), value => value.toString(16).padStart(2, '0')).join('');
 }
@@ -60,7 +66,7 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
     document: async (request, _subject, tier) => new Response(memberFrame(new URL(request.url).pathname, tier), {
       headers: {
         'content-type': 'text/html; charset=utf-8',
-        'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'",
       },
     }),
     aggregate: async (request, subject, tier = 'premium') => {
@@ -76,6 +82,9 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
         return json({ error: 'role_required' }, 403);
       }
       if (reference && !referenceRequest) return json({ error: 'invalid_query' }, 400);
+      const requestedFilter = request.headers.get(filterHeader) ?? '0';
+      if (!/^[0-3]$/.test(requestedFilter)) return json({ error: 'invalid_event_filter' }, 400);
+      const filter = Number(requestedFilter);
       const item = fundamental ? fundamentalSelector(url) : null;
       const raw = item?.page ?? url.searchParams.get('page') ?? '1';
       const preset = url.searchParams.get('preset');
@@ -89,30 +98,45 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
         return json({ error: 'source_unavailable' }, 503);
       }
       const source = { ...current };
-      const generation = await signGeneration(generationSecret, subject, tier, source);
       const expected = request.headers.get(generationHeader);
       if ((fundamental || referenceRequest?.view === 'daily' || referenceRequest?.view === 'completed' || referenceRequest?.view === 'completed-fundamental') && expected === null) {
         return json({ error: 'generation_required' }, 403);
       }
-      if (expected !== null && expected !== generation) return json({ error: 'source_changed' }, 409);
       // The role facade has already verified the subject, tier and session tag.
       // Probe only the fully published member pointer, never the private owner date.
-      if (history && raw === '1' && request.method === 'HEAD'
-        && request.headers.get('x-cloud-publication') === 'check' && request.headers.has('x-cloud-member-session')) {
+      const probe = history && raw === '1' && request.method === 'HEAD'
+        && request.headers.get('x-cloud-publication') === 'check' && request.headers.has('x-cloud-member-session');
+      const display = await d.reference?.capture?.(source, filter, probe);
+      const displayDigest = display?.digest ?? null;
+      if (filter !== 0 && (!displayDigest || personal)) return json({ error: 'event_filter_unavailable' }, 503);
+      const generation = await signGeneration(generationSecret, subject, tier, source, filter, displayDigest);
+      if (expected !== null && expected !== generation) return json({ error: 'source_changed' }, 409);
+      const headers: Record<string, string> = displayDigest ? { [filterHeader]: requestedFilter } : {};
+      if (probe) {
         return new Response(null, { status: 204, headers: {
-          'x-cloud-published-as-of': source.as_of, [generationHeader]: generation,
+          ...headers, 'x-cloud-published-as-of': source.as_of, [generationHeader]: generation,
         } });
       }
       const capture = { as_of: source.as_of, generation };
+      const data = (fields: object) => Response.json({ ...capture, ...fields }, { headers });
+      const verifiedSchemas = new Set<string>();
+      const readReference = (key: string) => display
+        ? display.read(key, verifiedSchemas) : d.reference?.(source, key, verifiedSchemas);
+      // Completed views are paged independently. Authorize only the selector
+      // from the original history page in the very same filtered simulation.
+      const reportVisible = async (page: number, date: string, symbol: string, level?: string) => {
+        const text = await readReference('history.' + page);
+        const original = text ? JSON.parse(text) : null;
+        return original?.page === page && Array.isArray(original.rows)
+          && original.rows.some((row: Record<string, unknown>) => row?.date === date && row?.symbol === symbol
+            && row.item === [page, date, symbol].join('.') && row.chartAllowed === true
+            && (level === undefined || closedAtPreset(row, level, source.as_of)));
+      };
       if (referenceRequest) {
         const selectedReport = completedFundamentalRequest(referenceRequest.item);
         if (selectedReport) {
-          const rawPage = await d.reference?.(source, 'history.' + selectedReport.page);
-          const rows = rawPage ? JSON.parse(rawPage)?.rows : null;
-          const row = Array.isArray(rows) ? rows.find(value => value?.date === selectedReport.date
-            && value?.symbol === selectedReport.symbol && value?.item === selectedReport.original
-            && value?.chartAllowed === true && closedAtPreset(value, selectedReport.preset, source.as_of)) : null;
-          if (!row) return json({error:'role_required'},403);
+          if (!await reportVisible(selectedReport.page, selectedReport.date, selectedReport.symbol, selectedReport.preset))
+            return json({error:'role_required'},403);
           const reportPart = await d.common(source,'fundamental',selectedReport.page-1,
             {date:selectedReport.date,symbol:selectedReport.symbol});
           if (!same(source,await d.current())) return json({error:'source_changed'},409);
@@ -122,9 +146,9 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
             return json({error:'fundamental_unavailable'},404);
           }
           const {date,symbol,company_name,analysis_cutoff,fields}=report;
-          return json({...capture,markup:JSON.stringify({date,symbol,company_name,analysis_cutoff,fields})});
+          return data({markup:JSON.stringify({date,symbol,company_name,analysis_cutoff,fields})});
         }
-        const published = await d.reference?.(source, referenceRequest.item);
+        const published = await readReference(referenceRequest.item);
         const completed = completedHistoryRequest(referenceRequest.item);
         if (published && completed && completed.page !== null) {
           const page = JSON.parse(published);
@@ -136,55 +160,61 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
         if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
         const markup = published && memberReferenceMarkup(published, referenceRequest.view, tier === 'free');
         if (!markup) return json({ error: 'reference_unavailable' }, 404);
-        return json({ ...capture, markup });
+        return data({ markup });
       }
       if (personal) {
         const result = await d.personal(subject, source);
         if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
-        return json({ ...capture, metrics: result, status: result ? 'ready' : 'pending_or_unresolved' });
+        return data({ metrics: result, status: result ? 'ready' : 'pending_or_unresolved' });
       }
       if (history) {
         const level = ['defensive','medium','return_priority'].includes(preset ?? '') ? preset : 'return_priority';
         const prefix = 'history.closed.' + level + '.';
         // A display revision can change independently of the owner generation.
-        const verifiedSchemas = new Set<string>();
         const [indexText, pageText] = await Promise.all([
-          d.reference?.(source, prefix + 'index', verifiedSchemas),
-          d.reference?.(source, prefix + raw, verifiedSchemas),
+          readReference(prefix + 'index'),
+          readReference(prefix + raw),
         ]);
         if (verifiedSchemas.size > 1 || !same(source, await d.current())) return json({error:'source_changed'},409);
         if (indexText && !pageText) return json({error:'page_not_found'},404);
         if (indexText && pageText) {
-        const index=JSON.parse(indexText),page=JSON.parse(pageText);
-        if (!Array.isArray(index?.rows) || page?.page!==Number(raw) || !Array.isArray(page.rows)
-          || !page.rows.every((row:unknown)=>closedAtPreset(row,level!,source.as_of))) return json({error:'source_unavailable'},503);
-        const pages=Math.max(1,Math.ceil(index.rows.length/100));
-        if(Number(raw)>pages)return json({error:'page_not_found'},404);
-        // A V6 fallback already uses 340,000 yen but still settles on day five.
-        // Both tiers need the rules of the exact settled-history snapshot.
-        const { base_shares, per_order_cap_yen } = SHARED_TRIAL_DEFAULTS;
-        // V11 describes the unit, never a live holding or the next order's actual size.
-        const orderUnit = { base_shares, per_order_cap_yen,
-          ...(verifiedSchemas.has(currentReferenceSchema) ? { monthly_sizing: true } : {}) };
-        const currentDisplay = Array.from(verifiedSchemas).some(usesDefensiveRule);
-        const entry_rule = currentDisplay && level === 'defensive'
-          ? { ...orderUnit, ...defensiveRule }
-          : tier === 'free' && (currentDisplay || verifiedSchemas.has(sharedCapSchema))
-            ? orderUnit : undefined;
-        return json({...capture,entry_rule,page:Number(raw),pages,rows:page.rows.map((row:Record<string,unknown>)=>({
-          date:row.date,symbol:row.symbol,state:'HOLD_ENDED'}))});
+          const index = JSON.parse(indexText), page = JSON.parse(pageText);
+          if (!Array.isArray(index?.rows) || page?.page !== Number(raw) || !Array.isArray(page.rows)
+            || !page.rows.every((row: unknown) => closedAtPreset(row, level!, source.as_of))) {
+            return json({ error: 'source_unavailable' }, 503);
+          }
+          const pages = Math.max(1, Math.ceil(index.rows.length / 100));
+          if (Number(raw) > pages) return json({ error: 'page_not_found' }, 404);
+          // A V6 fallback already uses 340,000 yen but still settles on day five.
+          // Both tiers need the rules of the exact settled-history snapshot.
+          const { base_shares, per_order_cap_yen } = SHARED_TRIAL_DEFAULTS;
+          const schemas = Array.from(verifiedSchemas);
+          // V11+ describes the unit, never a live holding or the next order's actual size.
+          const orderUnit = { base_shares, per_order_cap_yen,
+            ...(schemas.some(usesMonthlySizing) ? { monthly_sizing: true } : {}) };
+          const currentDisplay = schemas.some(usesDefensiveRule);
+          const entry_rule = currentDisplay && level === 'defensive'
+            ? { ...orderUnit, ...defensiveRule }
+            : tier === 'free' && (currentDisplay || verifiedSchemas.has(sharedCapSchema))
+              ? orderUnit : undefined;
+          return data({ entry_rule, page: Number(raw), pages, rows: page.rows.map((row: Record<string, unknown>) =>
+            ({ date: row.date, symbol: row.symbol, state: 'HOLD_ENDED' })) });
         }
+        if (displayDigest) return json({error:'source_unavailable'},503);
       }
       const historyKind = tier === 'free' ? 'completed-history' : 'history';
       const kind = history ? historyKind : fundamental ? 'fundamental' : dashboard ? 'dashboard' : chart ? 'chart' : 'analytics';
       const dataItem = dashboard ? 'data.dashboard' : chart ? 'data.chart.' + preset : kind === 'analytics' ? 'data.analytics' : null;
-      const projected = dataItem ? await d.reference?.(source, dataItem) : null;
+      const projected = dataItem ? await readReference(dataItem) : null;
+      if (displayDigest && dataItem && projected == null) return json({error:'source_unavailable'},503);
+      if (displayDigest && item && !await reportVisible(Number(item.page), item.selection.date, item.selection.symbol))
+        return json({error:'fundamental_unavailable'},404);
       const part = projected == null ? await d.common(source, kind, index, item?.selection) : null;
       if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
       if (projected == null && (!part || !same(source, part.source))) return json({ error: 'source_unavailable' }, 503);
       const rows: unknown = projected == null ? part?.rows : JSON.parse(projected);
       if (!Array.isArray(rows)) return json({ error: 'source_unavailable' }, 503);
-      if (projected != null) validateRows(kind, rows, source.as_of, false);
+      if (projected != null) validateRows(kind, rows, source.as_of, false, displayDigest !== null);
       if (history && part) {
         if (Number(raw) > part.history_pages) return json({ error: 'page_not_found' }, 404);
         const historyRows = rows as Record<string, unknown>[];
@@ -194,7 +224,7 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
           date, symbol, state,
           ...(tier === 'premium' && typeof fundamental_sha256 === 'string' ? { has_fundamental: true } : {}),
         }));
-        return json({ ...capture, page: Number(raw), pages: part.history_pages, rows: publicRows });
+        return data({ page: Number(raw), pages: part.history_pages, rows: publicRows });
       }
       if (fundamental) {
         const report = rows[0] as Record<string, unknown> | undefined;
@@ -202,7 +232,7 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
           return json({ error: 'fundamental_unavailable' }, 404);
         }
         const { date, symbol, company_name, analysis_cutoff, fields } = report;
-        return json({ ...capture, date, symbol, company_name, analysis_cutoff, fields });
+        return data({ date, symbol, company_name, analysis_cutoff, fields });
       }
       if (dashboard) {
         const today = [], watching = [];
@@ -216,10 +246,10 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
           else if (lane === 'watching') watching.push({ date, symbol, state });
           else return json({ error: 'source_unavailable' }, 503);
         }
-        return json({ ...capture, today, watching });
+        return data({ today, watching });
       }
-      if (chart) return json({ ...capture, preset, rows });
-      return json({ ...capture, presets: rows });
+      if (chart) return data({ preset, rows });
+      return data({ presets: rows });
     },
   };
 }

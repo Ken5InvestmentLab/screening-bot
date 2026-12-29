@@ -175,12 +175,12 @@
   '累積損益率を経過年数で割った値'];
  const metricKpi=([label,value,hint])=>'<div class="kpi"><small'+(hint?' title="'+hint+'"':'')
   +'>'+label+'</small><b>'+value+'</b></div>';
- function recentAnalyticsPanel(recent){
+ function recentAnalyticsPanel(recent,rates){
   if(!recent)return '';
   const year=recent.period[0].slice(0,4),m=recent.metrics;
   const note=recent.resolved?'年初から独立して試算。全期間の資金・保有は引き継ぎません。':
    '年初から独立して試算。'+(recent.first_unresolved_date?recent.first_unresolved_date+'以降は保留です。':'未確定の価格があります。');
-  const metrics=[['純損益',yen(m.netProfit)],annualizedKpi(recent),['勝率',pct(m.winRate)],['決済済み',number(m.closed)+'件']];
+  const metrics=[['純損益',yen(m.netProfit)],annualizedKpi(recent),...(rates??[['勝率',pct(m.winRate)]]),['決済済み',number(m.closed)+'件']];
   return '<section class="panel" aria-labelledby="analytics-latest-year"><div class="cloud-section-head"><h2 id="analytics-latest-year">'+esc(year)+'年の成績</h2><div class="cloud-meta"><span class="badge">'+esc(recent.period.join(' 〜 '))+'</span></div></div>'+
    '<p class="note">'+esc(note)+'</p><div class="kpis">'+metrics.map(metricKpi).join('')+'</div>'+
    '<div class="cloud-chart" id="new-a-latest-year-chart"></div></section>';
@@ -190,7 +190,7 @@
   const r=d.result,m=r.metrics,p=r.trial_policy?.max_positions
    ?{...d.preferences,max_positions:Math.min(d.preferences.max_positions,r.trial_policy.max_positions)}
    :d.preferences;
-  const cards=[['純損益',yen(m.netProfit)],annualizedKpi(r),['勝率',pct(m.winRate)],['最大下落率',pct(m.maxDrawdown)],['決済済み',number(m.closed)+'件']];
+  const cards=[['純損益',yen(m.netProfit)],annualizedKpi(r),...(d.rates??[['勝率',pct(m.winRate)]]),['最大下落率',pct(m.maxDrawdown)],['決済済み',number(m.closed)+'件']];
   const details=[['元本',yen(m.initialCash)],['期末純資産',yen(m.endEquity)],['必要資金',yen(m.requiredCash)],['確定損益',yen(m.realizedProfit)],['評価損益',yen(m.unrealizedProfit)],['仮想買付',number(m.fills)+'件'],['仮想保有',number(m.open)+'件'],['監視開始',number(r.watches.length)+'件'],['支持反発',number(r.watches.filter(w=>w.trigger_date).length)+'件'],['平均騰落率',m.meanReturnPct==null?'未確定':number(m.meanReturnPct)+'%'],['中央値',m.medianReturnPct==null?'未確定':number(m.medianReturnPct)+'%'],['平均利益',yen(m.averageWinYen)],['平均損失',yen(m.averageLossYen)],['利益合計',yen(m.totalWinYen)],['損失合計',yen(m.totalLossYen)],['未解決',number(m.unresolvedCount)+'件']];
   if(m.dividendIncome>0)details.splice(5,0,['受取配当',yen(m.dividendIncome)]);
   const yearColumns=[['year','年'],['markedNetProfit','純損益',yen]];
@@ -212,7 +212,7 @@
     +'<div><dt>同時保有上限</dt><dd>'+number(p.max_positions)+'銘柄</dd></div></dl>'
    :'<dl class="scenario-stats" id="cloud-applied-summary"><div><dt>決済方法</dt><dd>'+esc(trial)+'</dd></div><div><dt>株価上限</dt><dd>'+(p.price_cap_yen===null?'上限なし':yen(p.price_cap_yen))+'</dd></div><div><dt>株数・手数料</dt><dd>'+number(p.base_shares)+'株・片道 '+number(p.cost_percent)+'%</dd></div><div><dt>保有・注文上限</dt><dd>'+number(p.max_positions)+'銘柄・'+yen(p.per_order_cap_yen)+'</dd></div></dl>';
   const badges=Object.entries(r.counts).filter(([,v])=>v).map(([k,v])=>'<span class="badge">'+esc(status(k))+' '+number(v)+'</span>').join(' ');
-  return recentAnalyticsPanel(d.latest_year)+'<section class="panel" aria-labelledby="analytics-overview"><div class="cloud-section-head"><h2 id="analytics-overview">'+(d.latest_year?'全期間の成績':'過去成績')+'</h2><div class="cloud-meta"><span class="badge">仮想試算</span><span class="badge">'+esc(r.period?.join(' 〜 ')||'期間未確認')+'</span></div></div>'+
+  return recentAnalyticsPanel(d.latest_year,d.latest_rates)+'<section class="panel" aria-labelledby="analytics-overview"><div class="cloud-section-head"><h2 id="analytics-overview">'+(d.latest_year?'全期間の成績':'過去成績')+'</h2><div class="cloud-meta"><span class="badge">仮想試算</span><span class="badge">'+esc(r.period?.join(' 〜 ')||'期間未確認')+'</span></div></div>'+
    '<p class="note" id="new-a-trial-summary">'+esc(trial)
     +(p.monthly_sizing===true?'<br>新規買付は前月末の総資産100万円ごとに100株（最低100株）。1注文は100株あたり34万円までです。':'')
     +'</p>'+unresolved+
@@ -263,7 +263,7 @@
     ['booked','入金日'],['stock','銘柄'],['entitledOn','権利付最終日'],['calculation','1株配当 × 株数'],['amount','入金額',yen],
    ],rows,'dividends')+'</details>';
  }
- function renderHoldings(d,{rows=[],calendar=[],details,performance,model=d.dashboard_year||d.result,asOf}={}){
+ function renderHoldings(d,{rows=[],calendar=[],details,performance,model=d.dashboard_year||d.result,asOf,schedule}={}){
   const byIdentity=new Map(rows.map(r=>[r.identity,r]));
    const assets=portfolioAssets(model,asOf),summary=portfolioMarkup(assets);
    const period='<span class="note">試算対象期間 '+esc(assets.period?.join(' 〜 ')||'未確認')+'</span>'
@@ -276,7 +276,7 @@
   const display=holdings.map(([symbol,p])=>{
    const row=byIdentity.get(key({...p,symbol}));
    const scheduled=offset>=0&&Number.isSafeInteger(p.exit_i)&&p.exit_i>=0?calendar[offset+p.exit_i]:null;
-   return {stock:row?.companyName?row.companyName+' ('+symbol+')':symbol,entry:p.entry_date,exit:scheduled||'未確認',performance:performance?.(p,symbol)||'未確認',details:details?.({...p,symbol})||''};
+   return {stock:row?.companyName?row.companyName+' ('+symbol+')':symbol,entry:p.entry_date,exit:scheduled||'未確認',performance:performance?.(p,symbol)||'未確認',details:(schedule?.(symbol,p.entry_date)??'')+(details?.({...p,symbol})||'')};
   });
   const holdingsTable='<div class="table-wrap"><table class="scenario-table" data-finite-table="holdings"><thead><tr><th scope="col">銘柄</th><th scope="col">評価損益</th><th scope="col">仮想買付日</th><th scope="col">仮想決済予定日</th></tr></thead><tbody>'+display.map(r=>'<tr><td data-label="銘柄">'+esc(r.stock)+r.details+'</td><td data-label="評価損益">'+r.performance+'</td><td data-label="仮想買付日">'+esc(r.entry)+'</td><td data-label="仮想決済予定日">'+esc(r.exit)+'</td></tr>').join('')+'</tbody></table></div>';
   const decision=model.trial_policy?trialLabel(model.trial_policy):exitLabel(d.preferences?.exit_endpoint,null,model.exit_policy);

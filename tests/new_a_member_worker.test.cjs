@@ -170,6 +170,251 @@ function productionFixture(t) {
   };
 }
 
+test('the real app entry point gates notification preferences by member session even for the owner',async t => {
+  const f = productionFixture(t);
+  f.migrate();
+  f.memberDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
+  f.setPolicy('enabled');
+  const env = { ...f.env, CLOUD_MEMBER_AUDIENCE:'tiered' };
+  const tags = {};
+  for (const user of [owner,allowed,denied]) {
+    const settings = await f.call('/weak_early_beta_settings.html',user,env);
+    assert.equal(settings.status,200);
+    assert.match(settings.headers.get('content-security-policy'), /worker-src 'self';/);
+    const html = await settings.text();
+    assert.match(html, /data-member-selection="v1"/);
+    assert.doesNotMatch(html, /owner-loader\.js/);
+    tags[user] = (await f.call(sessionPath,user,env)).headers.get('x-cloud-member-session');
+    assert.match(tags[user],/^[a-f0-9]{64}$/);
+  }
+  const status = async (user, tag, extra = {}) => {
+    const request = await f.request(preferences,user,production);
+    request.headers.set('x-cloud-member-push','v1');
+    if (tag) request.headers.set('x-cloud-member-session',tag);
+    for (const [name,value] of Object.entries(extra)) request.headers.set(name,value);
+    return worker.fetch(request,env);
+  };
+  for (const user of [owner,allowed,denied]) {
+    assert.equal((await status(user)).status,403);
+    assert.equal((await status(user,user === owner ? tags[allowed] : tags[owner])).status,403);
+    assert.equal((await status(user,tags[user],{'x-cloud-member-selection':'v1'})).status,400);
+    const response = await status(user,tags[user]);
+    assert.equal(response.status,200);
+    const value = await response.json();
+    assert.equal(value.phase,'off');
+    assert.equal(value.owner,user === owner);
+    assert.equal(value.available,false);
+    assert.equal(value.eligible,user !== denied);
+    assert.equal(value.public_key,null);
+    assert.equal(value.device,'absent');
+    assert.equal(value.test,'none');
+  }
+  assert.equal(f.memberDb.db.prepare('select count(*) n from new_a_push_devices').get().n,0);
+  assert.equal((await status(undefined,tags[owner])).status,401);
+});
+
+test('the standalone push script is scoped to notifications and reports only the test stages', async t => {
+  const f = productionFixture(t);
+  const env = { ...f.env, CLOUD_MEMBER_AUDIENCE: 'tiered' };
+  const route = '/cloud-app/notify-sw.js';
+  const response = await f.call(route,undefined,env);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/^application\/javascript/);
+  assert.equal(response.headers.get('service-worker-allowed'),'/cloud-app/');
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.equal(response.headers.get('cross-origin-resource-policy'),'same-origin');
+  assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(response.headers.has('set-cookie'),false);
+  const code = await response.text();
+  assert(!code.includes('caches.') && !code.includes('importScripts('));
+  for (const user of [owner,allowed,denied]) assert.equal(await (await f.call(route,user,env)).text(),code);
+  const head = await worker.fetch(new Request(production + route, {method:'HEAD'}), env);
+  assert.equal(head.status,200);
+  assert.equal(await head.text(),'');
+  assert.equal((await f.call(route + '?bad=1',undefined,env)).status,404);
+  assert.equal((await worker.fetch(new Request(production + route,{headers:{origin:'https://other.example'}}),env)).status,403);
+  const seen=[], opened=[], shown=[], hooks={};
+  let fails=false,offline=false;
+  const self = {
+    location:new URL(production+route),
+    skipWaiting:async()=>{},
+    addEventListener:(name,handler)=>{hooks[name]=handler;},
+    clients:{openWindow:async href=>opened.push(href)},
+    registration:{showNotification:async (title,opts)=>{
+      if (fails) throw new Error('fixture permission denied');
+      shown.push({title,...opts});
+    }},
+  };
+  runInNewContext(code,{ self, URL, fetch:async (path,init)=>{
+    seen.push({path,init,body:JSON.parse(init.body)});
+    if (offline) throw new Error('fixture disconnected');
+    return new Response(null,{status:204});
+  }});
+  assert.deepEqual(Object.keys(hooks).sort(),['install','notificationclick','push']);
+  async function fire(name,fields) {
+    const pending=[];
+    hooks[name]({...fields,waitUntil:promise=>pending.push(promise)});
+    await Promise.all(pending);
+  }
+  const push = value => fire('push',{data:{json:()=>value}});
+  const tap = notice => fire('notificationclick',{notification:{...notice,close(){}}});
+  await fire('install',{});
+  const testMessage = {v:1,kind:'test',title:'天底極致 Cloud 2.0',tag:'cloud-member-device-test',
+    body:'テスト通知です。タップして受信を確認してください',proof:'a'.repeat(64)};
+  const daily = {v:1,kind:'daily',title:testMessage.title,tag:'cloud-daily-2026-12-30',
+    body:'12/30（水）\n仮想保有開始候補 1件\n仮想保有終了予定 2件'};
+  await fire('push',{data:{json(){ throw new Error('invalid'); }}});
+  for (const invalid of [null,{}, {...testMessage,proof:'no'}, {...testMessage,url:'https://other.example'},
+    {...testMessage,title:'unexpected'}, {...daily,tag:'cloud-daily-2026-12-31'}, {...daily,body:'link'},
+    {...daily,proof:testMessage.proof}, {...daily,body:'12/30（水）\n決算発表予定 0件'}]) await push(invalid);
+  assert.equal(shown.length,0);
+  assert.equal(seen.length,0);
+  await push(testMessage);
+  assert.equal(shown[0].title,testMessage.title);
+  assert.equal(shown[0].icon,'/cloud-app/cloud-192.png');
+  assert.equal(shown[0].body,testMessage.body);
+  assert.equal(shown[0].tag,testMessage.tag);
+  assert.equal(opened.length,0);
+  await tap(shown[0]);
+  assert.deepEqual(seen.map(s=>s.body.stage),['received','displayed','clicked']);
+  assert.deepEqual(opened,[production+'/weak_early_beta_settings.html#notifications']);
+  for (const {path,init,body} of seen) {
+    assert.equal(path,'/cloud-app/notify-receipt');
+    assert.equal(init.credentials,'omit');
+    assert.equal(init.mode,'same-origin');
+    assert.equal(init.redirect,'error');
+    assert.equal(init.method,'POST');
+    assert.equal(init.cache,'no-store');
+    assert.equal(init.headers['content-type'],'application/json');
+    assert.equal(body.proof,testMessage.proof);
+    assert.deepEqual(Object.keys(body).sort(),['proof','stage']);
+  }
+  await push(daily);
+  await tap(shown[1]);
+  assert.equal(opened[1],production+documentPath);
+  assert.equal(shown[1].data.kind,'daily');
+  assert.equal(Object.hasOwn(shown[1].data,'proof'),false);
+  assert.equal(seen.length,3);
+  fails=true;
+  await push(testMessage);
+  assert.deepEqual(seen.slice(3).map(s=>s.body.stage),['received','display_failed']);
+  assert.equal(shown.length,2);
+  fails=false;
+  offline=true;
+  await push(testMessage);
+  await tap(shown[2]);
+  assert.equal(shown.length,3);
+  assert.equal(opened[2],production+'/weak_early_beta_settings.html#notifications');
+  await tap({tag:testMessage.tag,data:{kind:'test',proof:'unrelated'}});
+  assert.equal(opened.length,3);
+  assert.equal(f.memberDb.reads()+f.ownerDb.reads(),0);
+});
+
+test('test receipts and single-use batches reach only the production gate without a login cookie',async t=>{
+  const f = productionFixture(t);
+  f.memberDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
+  const env = {...f.env,CLOUD_MEMBER_AUDIENCE:'tiered'};
+  const receipt = '/cloud-app/notify-receipt', dispatch = '/cloud-app/notify-dispatch';
+  const post = (route,headers={},context=env,host=production) => worker.fetch(new Request(host+route,{
+    method:'POST',headers:{'content-type':'application/json',...headers},
+    body:JSON.stringify(route.startsWith(receipt) ? {stage:'clicked',proof:'e'.repeat(64)} : {token:'e'.repeat(64)})
+  }),context);
+  const same = { origin:production, 'sec-fetch-site':'same-origin' };
+  for (const response of [await post(receipt),await post(receipt,{...same,cookie:'irrelevant=1'}),
+    await post(receipt,{origin:'https://other.example'}), await post(receipt+'?v=1',same),
+    await post(receipt,same,{...env,CLOUD_MEMBER_AUDIENCE:'role_only'}),
+    await post(receipt,{origin:stage},setup(t).env,stage),await post(dispatch,{referer:production}),
+    await post(dispatch,same),await post(dispatch,{cookie:'irrelevant=1'}),await post(dispatch+'?v=1')]) {
+    assert.ok([401,403].includes(response.status),String(response.status));
+  }
+  assert.equal(f.memberDb.reads(),0);
+  const proofNotFound = await post(receipt,same);
+  assert.equal(proofNotFound.status,204);
+  assert.equal(await proofNotFound.text(),'');
+  assert.equal(f.memberDb.reads(),1);
+  assert.ok([403,409].includes((await post(dispatch)).status));
+  assert.equal(f.memberDb.reads(),2);
+  assert.equal(f.ownerDb.reads(),0);
+  assert.equal(f.memberDb.db.prepare('SELECT count(*) AS n FROM new_a_push_test').get().n,0);
+  assert.equal(f.memberDb.db.prepare('SELECT phase FROM new_a_push_gate').get().phase,'off');
+});
+
+test('installation resources contain only public artwork and always launch the gated dashboard', async t => {
+  const f = productionFixture(t);
+  const names = ['cloud-180.png', 'cloud-192.png', 'cloud-512.png', 'cloud-maskable-512.png'];
+  const sourceBytes = name => fs.readFileSync(path.join(__dirname,'../weak-early-beta-gate/scripts/cloud-app-icons',name));
+  let assets = 0;
+  const env = { ...f.env, CLOUD_MEMBER_AUDIENCE:'tiered', ASSETS: {
+    fetch: async url => {
+      const name = path.basename(url);
+      assert(names.includes(name));
+      assert.equal(url,'https://assets.local/new-a-assets/report-assets/' + name);
+      ++assets;
+      return new Response(sourceBytes(name), { headers: { 'content-type':'image/png' } });
+    },
+  } };
+  const manifest = '/cloud-app/app.webmanifest';
+  for (const user of [undefined, allowed, denied, owner]) {
+    const response = await f.call(manifest, user, env);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'),'application/manifest+json; charset=utf-8');
+    assert(!response.headers.has('set-cookie') && !response.headers.has('x-cloud-member-session'));
+    const data = await response.json();
+    assert.deepEqual(Object.keys(data).sort(), ['background_color','display','icons','id','lang','name','scope','short_name','start_url','theme_color']);
+    assert.equal(data.name,'天底極致 Cloud 2.0');
+    assert.equal(data.start_url,documentPath);
+    assert.equal(data.id,documentPath);
+    assert.equal(data.display,'standalone');
+    assert.deepEqual(data.icons.map(({src,sizes,purpose,type})=>[src,sizes,purpose,type]),[
+      ['/cloud-app/cloud-192.png','192x192','any','image/png'],
+      ['/cloud-app/cloud-512.png','512x512','any','image/png'],
+      ['/cloud-app/cloud-maskable-512.png','512x512','maskable','image/png'],
+    ]);
+    for (const name of names) {
+      const icon = await f.call('/cloud-app/' + name,user,env);
+      assert.equal(icon.status,200);
+      assert.equal(icon.headers.get('content-type'),'image/png');
+      assert.equal(icon.headers.get('x-content-type-options'),'nosniff');
+      assert.equal(icon.headers.get('cross-origin-resource-policy'),'same-origin');
+      assert(!icon.headers.has('set-cookie'));
+      assert.deepEqual(Buffer.from(await icon.arrayBuffer()),sourceBytes(name));
+    }
+  }
+  assert.equal(assets,16);
+  assert.equal(f.memberDb.reads(),0);
+  assert.equal(f.ownerDb.reads(),0);
+  for (const target of [manifest, ...names.map(name => '/cloud-app/' + name)]) {
+    const fetch = options => worker.fetch(new Request(production + target,options),env);
+    const head = await fetch({method:'HEAD'});
+    assert.equal(head.status,200);
+    assert.equal(await head.text(),'');
+    assert.equal((await fetch({method:'POST'})).status,405);
+    assert.equal((await fetch({headers:{origin:'https://example.org'}})).status,403);
+    assert.equal((await fetch({headers:{'sec-fetch-site':'cross-site'}})).status,403);
+    assert.equal((await f.call(target + '?debug=1',undefined,env)).status,404);
+    assert.notEqual((await worker.fetch(new Request('https://example.org' + target),env)).status,200);
+    assert.notEqual((await f.call(target,undefined,{...env,CLOUD_MEMBER_VIEW_ENABLED:'false'})).status,200);
+  }
+  for (const target of ['/cloud-app/cloud-123.png','/cloud-app/cloud-180.png/','/cloud-app/cloud-logo-dark.png',
+    '/cloud-app/owner-loader.js','/new-a-assets/report-assets/cloud-180.png',documentPath,
+    '/new-a-assets/member-loader.js','/api/cloud/new-a-finite/input/manifest.json']) {
+    assert.notEqual((await f.call(target,undefined,env)).status,200,target);
+  }
+  const mismatch = { ...env, ASSETS:{fetch:async()=>new Response('unexpected HTML')} };
+  assert.equal((await f.call('/cloud-app/cloud-180.png',undefined,mismatch)).status,404);
+  assert.equal(f.memberDb.reads(),0);
+  assert.equal(f.ownerDb.reads(),0);
+  const stageEnv = setup(t);
+  for (const target of [documentPath,'/weak_early_beta_analytics.html','/weak_early_beta_settings.html']) {
+    const frame = await worker.fetch(await stageEnv.request(target,allowed),stageEnv.env);
+    assert.equal(frame.status,200);
+    assert.match(frame.headers.get('content-security-policy'),/manifest-src 'self';/);
+    const markup = await frame.text();
+    assert.match(markup, /<link rel="manifest" href="\/cloud-app\/app\.webmanifest">/);
+    assert.match(markup, /<link rel="apple-touch-icon" sizes="180x180" href="\/cloud-app\/cloud-180\.png">/);
+  }
+});
+
 test('the Worker serves assets and shared data to a verified member while keeping owner paths private', async t => {
   const f = setup(t);
   const call = async (route, user) => worker.fetch(await f.request(route, user), f.env);
@@ -1266,7 +1511,7 @@ test('V8 dividends and V9 presentation wait for READY and keep V7 history rules 
 test('V11 switches all three levels to monthly units only for the same verified READY display', async t => {
   const { memberServices } = modules().load('new-a-member-services');
   const f = fixture(t);
-  assert.equal(reference.currentReferenceSchema, 'NEW_A_MEMBER_REFERENCE_V11');
+  assert.equal(reference.usesMonthlySizing('NEW_A_MEMBER_REFERENCE_V11'), true);
   const old = f.add('NEW_A_MEMBER_REFERENCE_V10', 'v10');
   const retained = f.rows(old.identity);
   const marker = f.db.prepare('SELECT * FROM private_projection_ready').get();
@@ -1304,6 +1549,209 @@ test('V11 switches all three levels to monthly units only for the same verified 
   assert.equal(mixed.status, 409);
   assert.deepEqual(await mixed.json(), { error: 'source_changed' });
   await verify('v11');
+});
+
+function addEventDisplay(db, filter, { ready = true, alter = () => {} } = {}) {
+  const schema = 'NEW_A_MEMBER_REFERENCE_V12';
+  const base = db.prepare('SELECT identity FROM private_projection_ready').get().identity;
+  const identity = base + '\n' + schema + (filter ? '\nfilter=' + filter : '');
+  const owner = JSON.parse(base);
+  const date = reportFixture.date, today = owner.as_of, symbol = String(8000 + filter);
+  const presets = ['defensive', 'medium', 'return_priority'];
+  const entry = [date, 1000, 100, 100000], exit = [today, 1100, 10000, 0.1];
+  const settled = ['FILLED', true, entry, exit];
+  const closed = { date, symbol, levels: presets.map(() => settled) };
+  const original = { date, symbol: reportFixture.symbol, chartAllowed: true, item: '1.' + date + '.' + reportFixture.symbol,
+    levels: [filter & 1 ? ['UNFILLED', false, null, null] : settled, ['FILLED', true, entry, null], null] };
+  const variants = {
+    'history.1': JSON.stringify({ page: 1, rows: [closed, original] }),
+    'history.index': JSON.stringify({ names: [], rows: [[date, symbol, null], [date, original.symbol, null]] }),
+    'data.dashboard': JSON.stringify([{ date, symbol, state: 'WATCHING', lane: 'watching' }]),
+    'data.analytics': JSON.stringify(presets.map(preset => ({ preset, from: date, through: today, resolved: true,
+      metrics: { net_profit: 1000 + filter, max_drawdown_pct: -2, win_rate_pct: filter === 3 ? null : 50,
+        trade_count: 2 } }))),
+  };
+  for (const preset of presets) {
+    const prefix = 'history.closed.' + preset + '.';
+    const rows = [closed, ...(preset === 'defensive' && !(filter & 1) ? [original] : [])].map(row => ({
+      ...row, levels: presets.map(level => level === preset ? settled : ['UNFILLED', false, null, null]),
+    }));
+    variants[prefix + '1'] = JSON.stringify({ page: 1, rows });
+    variants[prefix + 'index'] = JSON.stringify({ names: [], rows: rows.map(row => [date, row.symbol, null]) });
+    variants['data.chart.' + preset] = JSON.stringify([{ date: today, equity_yen: 1000 + filter, holding_count: 0 }]);
+    variants['dashboard.' + preset] = '<section>' + symbol + ':' + preset + '</section>';
+    variants['analytics.' + preset] = '<section>filter=' + filter + '</section>'
+      + '<table class="scenario-table" data-finite-table="daily"><thead></thead><tbody></tbody></table></div></div>'
+      + '<button id="new-a-daily-more"></button><template id="new-a-reference-daily-values">'
+      + JSON.stringify({ daily: [[today, 1000, filter, 1000 + filter, 0, false]] }) + '</template>';
+  }
+  const chunks = [];
+  const manifest = { schema, source: owner, filter, variants: Object.entries(variants).map(([item, markup], index) => {
+    const json = JSON.stringify({ markup });
+    chunks.push(json);
+    return { item, bytes: Buffer.byteLength(markup), sha256: digest(markup),
+      parts: [{ index, bytes: Buffer.byteLength(json), sha256: digest(json) }] };
+  }) };
+  alter(manifest);
+  const text = JSON.stringify(manifest), hash = digest(text);
+  db.prepare('INSERT INTO private_projection_manifest VALUES (?,?,?)').run(identity, hash, text);
+  const insert = db.prepare("INSERT INTO private_projection_part VALUES (?,'analytics',?,?)");
+  for (const [index, chunk] of chunks.entries()) insert.run(identity, index, chunk);
+  const activate = () => insert.run(identity, 10_000, JSON.stringify({ digest: hash }));
+  if (ready) activate();
+  return { identity, activate };
+}
+
+test('V12 keeps V11 active for all tiers until all event-filter references are published together', async t => {
+  assert.equal(reference.currentReferenceSchema, 'NEW_A_MEMBER_REFERENCE_V12');
+  const f = fixture(t);
+  const { memberServices } = modules().load('new-a-member-services');
+  const old = f.add('NEW_A_MEMBER_REFERENCE_V11', 'old');
+  const retained = f.rows(old.identity);
+  const service = memberServices({ current: async () => source, reference: f.reader,
+    common: () => assert.fail('filtered history must never fall back to common rows') }, 'test');
+  const fetch = (mask, generation) => service.aggregate(new Request('https://example.test/history.json?preset=defensive',
+    { headers: { ...(mask === undefined ? {} : { 'x-cloud-event-filter': String(mask) }),
+      ...(generation && { 'x-cloud-generation': generation }) } }), 'member', 'free');
+  const before = await (await fetch()).json();
+  assert.deepEqual(before.entry_rule, { monthly_sizing: true, base_shares: 100, per_order_cap_yen: 340000,
+    exit_sessions: 6, max_positions: 4 });
+  for (const mask of [1, 2, 3]) addEventDisplay(f.db, mask);
+  const next = addEventDisplay(f.db, 0, { ready: false });
+  for (const mask of [1, 2, 3]) {
+    assert.equal((await fetch(mask)).status, 503);
+    assert.equal(await f.reader(source, dashboard, new Set(), mask), null);
+  }
+  const staging = await fetch(0);
+  assert.equal(staging.headers.has('x-cloud-event-filter'), false);
+  assert.deepEqual(await staging.json(), before);
+  next.activate();
+  assert.equal((await fetch(0, before.generation)).status, 409);
+  const defaultBody = await (await fetch()).json();
+  assert.equal(defaultBody.rows[0].symbol, '8000');
+  assert.equal(defaultBody.generation, (await (await fetch(0)).json()).generation);
+  for (const mask of [0, 1, 2, 3]) {
+    const body = await (await fetch(mask)).json();
+    assert.deepEqual(body.entry_rule, before.entry_rule);
+    assert.equal(body.rows[0].symbol, String(8000 + mask));
+    assert.equal(await f.reader(source, dashboard, new Set(), mask), '<section>' + (8000 + mask) + ':return_priority</section>');
+  }
+  assert.deepEqual(f.rows(old.identity), retained);
+});
+
+test('V12 binds both tiers, probes, history, reports, charts and analytics to exactly one event filter', async t => {
+  const f = setup(t, { report: reportFixture });
+  for (const mask of [1, 2, 3, 0]) addEventDisplay(f.memberDb.db, mask);
+  const generations = new Set();
+  const report = '1.' + reportFixture.date + '.' + reportFixture.symbol;
+  for (const user of [allowed, denied]) {
+    const session = await worker.fetch(await f.request(sessionPath, user), f.env);
+    const fetch = async (path, filter, generation, probe = false) => {
+      const req = await f.request('/api/cloud/new-a-view/' + path, user);
+      req.headers.set('x-cloud-member-session', session.headers.get('x-cloud-member-session'));
+      req.headers.set('x-cloud-event-filter', String(filter));
+      if (generation) req.headers.set('x-cloud-generation', generation);
+      if (probe) req.headers.set('x-cloud-publication', 'check');
+      return worker.fetch(probe ? new Request(req, { method: 'HEAD' }) : req, f.env);
+    };
+    for (const mask of ['', '01', '4', '-1', '1, 2', '1.0', 'none'])
+      assert.equal((await fetch('history.json', mask)).status, 400);
+    for (const mask of [0, 1, 2, 3]) {
+      const symbol = String(8000 + mask);
+      const first = await fetch('history.json?preset=defensive', mask);
+      assert.equal(first.status, 200);
+      assert.equal(first.headers.get('x-cloud-event-filter'), String(mask));
+      const { generation, rows } = await first.json();
+      assert.equal(rows[0].symbol, symbol);
+      assert.equal(rows.some(row => row.symbol === reportFixture.symbol), !(mask & 1));
+      assert.equal(generations.has(generation), false);
+      generations.add(generation);
+      const read = async path => {
+        const response = await fetch(path, mask, generation);
+        assert.equal(response.status, 200, path);
+        assert.equal(response.headers.get('x-cloud-event-filter'), String(mask));
+        const body = await response.json();
+        assert.equal(body.generation, generation);
+        assert.equal((await fetch(path, mask ^ 1, generation)).status, 409, path);
+        return body;
+      };
+      const probe = await fetch('history.json?page=1', mask, undefined, true);
+      assert.equal(probe.status, 204);
+      assert.equal(probe.body, null);
+      assert.equal(probe.headers.get('x-cloud-event-filter'), String(mask));
+      assert.equal(probe.headers.get('x-cloud-generation'), generation);
+      const ref = 'reference.json?item=';
+      for (const preset of ['defensive', 'medium', 'return_priority']) {
+        const page = await read(ref + 'history.closed.' + preset + '.1');
+        assert.equal(JSON.parse(page.markup).rows[0].symbol, symbol);
+        const index = await read(ref + 'history.closed.' + preset + '.index');
+        assert.equal(JSON.parse(index.markup).rows[0][1], symbol);
+        assert.match((await read(ref + 'analytics.overview.' + preset)).markup, new RegExp('filter=' + mask));
+        assert.match((await read(ref + 'analytics.daily.' + preset)).markup, new RegExp(String(1000 + mask)));
+      }
+      const completedReport = ref + 'history.fundamental.defensive.' + report;
+      if (mask & 1) assert.equal((await fetch(completedReport, mask, generation)).status, 403);
+      else assert.equal(JSON.parse((await read(completedReport)).markup).symbol, reportFixture.symbol);
+      assert.equal((await fetch(ref + 'history.fundamental.medium.' + report, mask, generation)).status, 403);
+      if (user === allowed) {
+        assert.equal((await read('dashboard.json')).watching[0].symbol, symbol);
+        const summary = (await read('analytics.json')).presets[0].metrics;
+        assert.equal(summary.net_profit, 1000 + mask);
+        assert.equal(summary.win_rate_pct, mask === 3 ? null : 50);
+        assert.equal((await read('chart.json?preset=medium')).rows[0].equity_yen, 1000 + mask);
+        assert.equal((await read('fundamental.json?item=' + report)).symbol, reportFixture.symbol);
+        assert.equal((await read(ref + dashboard)).markup, '<section>' + symbol + ':return_priority</section>');
+        if (mask) assert.equal((await fetch('personal.json', mask, generation)).status, 503);
+      } else {
+        for (const path of [ref + dashboard, ref + 'history.1', 'dashboard.json', 'fundamental.json?item=' + report])
+          assert.equal((await fetch(path, mask, generation)).status, 403);
+      }
+    }
+  }
+  assert.equal(generations.size, 8);
+});
+
+test('only a draw-excluding display may have completed trades and no win rate', () => {
+  const { validateRows } = modules().load('new-a-member-projection');
+  const rows = ['defensive', 'medium', 'return_priority'].map(preset => ({
+    preset, from: day, through: day, resolved: true,
+    metrics: { net_profit: 0, max_drawdown_pct: 0, trade_count: 3, win_rate_pct: null },
+  }));
+  assert.throws(() => validateRows('analytics', rows, day, false), /invalid_member_projection/);
+  validateRows('analytics', rows, day, false, true);
+  for (const [count, rate] of [[3, -1], [3, 101], [3, '50'], [0, 0], [-1, null]]) {
+    Object.assign(rows[0].metrics, { trade_count: count, win_rate_pct: rate });
+    assert.throws(() => validateRows('analytics', rows, day, false, true), /invalid_member_projection/);
+  }
+});
+
+test('V12 refuses mismatched, damaged and incomplete displays without legacy fallback', async t => {
+  for (const [name, alter] of [
+    ['wrong mask', value => { value.filter = 0; }],
+    ['missing mask', value => { delete value.filter; }],
+    ['string mask', value => { value.filter = '1'; }],
+    ['wrong source', value => { value.source.revision++; }],
+    ['missing original history', value => { value.variants = value.variants.filter(row => row.item !== 'history.1'); }],
+    ['missing original index', value => { value.variants = value.variants.filter(row => row.item !== 'history.index'); }],
+    ['missing history', value => { value.variants = value.variants.filter(row => !row.item.startsWith('history.closed.')); }],
+  ]) await t.test(name, async t => {
+    const f = fixture(t);
+    f.add('NEW_A_MEMBER_REFERENCE_V11', 'v11');
+    addEventDisplay(f.db, 1, { alter });
+    for (const mask of [2, 3, 0]) addEventDisplay(f.db, mask);
+    await assert.rejects(f.reader(source, dashboard, new Set(), 1), /invalid_member_reference/);
+  });
+  const f = fixture(t);
+  f.add('NEW_A_MEMBER_REFERENCE_V11', 'v11');
+  const missing = addEventDisplay(f.db, 3, { ready: false });
+  const other = addEventDisplay(f.db, 2);
+  for (const mask of [1, 0]) addEventDisplay(f.db, mask);
+  await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
+  missing.activate();
+  assert.equal(await f.reader({ ...source, revision: 25 }, dashboard, new Set(), 2), null);
+  f.db.prepare("UPDATE private_projection_part SET json='{}' WHERE identity=? AND idx=10000").run(other.identity);
+  await assert.rejects(f.reader(source, dashboard), /invalid_member_reference/);
+  await assert.rejects(f.reader(source, dashboard, new Set(), 2), /invalid_member_reference/);
 });
 
 test('corrupt READY V5 through V11 displays never fall back to earlier data', async t => {

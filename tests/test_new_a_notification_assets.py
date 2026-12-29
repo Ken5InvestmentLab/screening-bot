@@ -1,4 +1,5 @@
 """Notification assets use one selected portfolio and immutable staged details."""
+from contextlib import closing
 import json
 from pathlib import Path
 import subprocess
@@ -193,7 +194,7 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         return fixture
 
     def saved_rows(self, root):
-        with sqlite3.connect(root / "notification-outbox.sqlite") as db:
+        with closing(sqlite3.connect(root / "notification-outbox.sqlite")) as db:
             return {table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
                     for table in ("new_a_delivery", "new_a_discord_batch")}
 
@@ -274,6 +275,148 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         self.assertEqual(self.saved_rows(fixture.root), saved)
         self.assertEqual(len(fixture.posts), 1)
 
+    def test_legacy_pending_summary_keeps_its_body_and_batch_identity(self):
+        from weak_early_beta.new_a.files import digest, read
+        from weak_early_beta.new_a.outbox import Outbox
+
+        fixture = self.fixture()
+        legacy = {"kind": notifications.SUMMARY, "signal_date": fixture.day, "count": 1,
+                  "event_id": digest(["A_BASE", fixture.day, notifications.SUMMARY]),
+                  "portfolio_assets": assets(snapshot_sha256=fixture.snapshot["payload_sha256"])}
+        with closing(Outbox(fixture.root / "notification-outbox.sqlite")) as box:
+            box.stage(fixture.snapshot, read(fixture.root / "latest-publication.json"),
+                      existing_notifications_enabled=True, summary=legacy)
+            rows = box.day_rows(fixture.day)
+        expected = notifications._batch(fixture.snapshot, rows, fixture.report)
+        self.assertNotIn("利益優先モード", expected["payload"]["embeds"][0]["description"])
+        with patch.object(notifications, "_summary_details", side_effect=AssertionError("no re-staging")):
+            self.assertEqual(fixture.call(dry_run=True)["pending_discord_messages"], 1)
+            self.assertEqual(fixture.call()["external_sends"], 1)
+            self.assertEqual(fixture.call()["external_sends"], 0)
+        saved = self.saved_rows(fixture.root)
+        self.assertEqual(json.loads(saved["new_a_discord_batch"][0][2]), expected)
+        self.assertEqual([(row[0], json.loads(row[1])) for row in saved["new_a_delivery"]],
+                         [(event, payload) for event, payload, _ in rows])
+        self.assertEqual(len(fixture.posts), 1)
+
+    def entry_day_fixture(self):
+        from datetime import date
+        from weak_early_beta.new_a import event_calendar
+        from weak_early_beta.new_a.files import atomic_write, digest
+
+        f = self.fixture()
+        day, entry = "2026-12-29", "2026-12-30"
+        f.day = f.fixture.day = f.snapshot["as_of"] = day
+        f.events(0)
+        f.prepare_next_session(symbols=("7128", "2222", "3333"), entry_date=entry).return_value = [
+            date.fromisoformat(day), date.fromisoformat(entry)]
+        f.update_receipt("latest-publication.json", dataset_id="synthetic", revision=9)
+        source = {"status": "READY", "dataset_id": "synthetic", "revision": 9, "as_of": day,
+                  "source_version": "c"*64}
+        receipt = {"schema": "NEW_A_MEMBER_PUBLICATION_V1", "source": source,
+                   "published": True, "active_readback_verified": True, "projection_sha256": "f"*64}
+        atomic_write(f.root / "latest-member-publication.json", receipt)
+        def issuer(symbol, record):
+            incoming = {"coverage": ["rights"], "sources": ["https://issuer.example/ir/"],
+                        "events": [{"kind": "rights", "record": record, "benefit": "dividend"}]}
+            return event_calendar._snapshot(symbol, day, incoming, {})
+        rows = [issuer("7128", "2027-01-04"), issuer("2222", "2027-01-05"),
+                issuer("9999", "2027-01-04"),
+                {**issuer("3333", "2027-01-04"), "observed": "2026-12-28"},
+                {"symbol": "3333", "observed": day, "coverage": ["earnings"],
+                 "events": [{"kind": "earnings", "date": entry}]}]
+        generation = {"schema": event_calendar.GENERATION_SCHEMA, "source": source,
+                      "historyThrough": event_calendar.HISTORY_THROUGH,
+                      "historical": [dict(rows[0]["events"][0], symbol="3333")], "observations": rows}
+        path = f.root / "member-events" / "generations" / (source["source_version"] + ".json")
+        atomic_write(path, {**generation, "sha256": digest(generation)})
+        return f, receipt, path
+
+    def test_entry_day_rights_uses_only_todays_matching_member_calendar_and_freezes_the_notice(self):
+        from weak_early_beta.new_a.files import atomic_write
+
+        f, _, path = self.entry_day_fixture()
+        plan = {"available": True, "rows": [{"symbol": symbol, "status": "PLANNED_CONDITIONAL",
+                                             "max_opening_yen": 3400} for symbol in ("7128", "2222", "3333")]}
+        with patch.object(notifications, "_verified_entry_plan", return_value=plan):
+            self.assertEqual(f.call(dry_run=True)["pending_discord_messages"], 1)
+        f.post.assert_not_called()
+        atomic_write(path, {"no": "new observation on retry"})
+        with patch.object(notifications, "_entry_day_rights", side_effect=AssertionError("frozen summary")):
+            self.assertEqual(f.call()["external_sends"], 1)
+            self.assertEqual(f.call()["external_sends"], 0)
+        embed = f.posts[0][0]["embeds"][0]
+        self.assertIn("利益優先モード（決算跨ぎ・権利落ち日を含む）", embed["description"])
+        field = embed["fields"][0]
+        self.assertIn("仮想保有開始候補", field["name"])
+        lines = field["value"].split("\n\n")
+        self.assertIn("[7128]", lines[0])
+        self.assertIn("開始日は権利落ち", lines[0])
+        self.assertIn("始値3,400円以下", lines[0])
+        self.assertEqual(field["value"].count("開始日は権利落ち"), 1)
+        self.assertNotIn("9999", field["value"])
+
+    def test_unverified_calendar_skips_only_the_entry_day_warning(self):
+        from weak_early_beta.new_a.files import atomic_write, read
+
+        f, receipt, path = self.entry_day_fixture()
+        entries = {"symbols": ["7128"], "session": "2026-12-30"}
+        marker = f.root / "latest-member-publication.json"
+        self.assertEqual(notifications._entry_day_rights(f.root, f.snapshot, entries), ["7128"])
+        for change in ({"published": False}, {"active_readback_verified": False},
+                       {"source": {**receipt["source"], "revision": 8}},
+                       {"source": {**receipt["source"], "as_of": "2026-12-28"}},
+                       {"source": {**receipt["source"], "source_version": "d"*64}}):
+            with self.subTest(change=change):
+                atomic_write(marker, {**receipt, **change})
+                self.assertEqual(notifications._entry_day_rights(f.root, f.snapshot, entries), [])
+        atomic_write(marker, receipt)
+        atomic_write(path, {**read(path), "sha256": "0"*64})
+        self.assertEqual(f.call()["external_sends"], 1)
+        field = f.posts[0][0]["embeds"][0]["fields"][0]
+        self.assertIn("[7128]", field["value"])
+        self.assertNotIn("開始日は権利落ち", field["value"])
+
+    def test_shared_mode_label_survives_late_delivery_and_csv_fallback_with_long_names(self):
+        snapshot = {**SNAPSHOT, "source_sha256": "b" * 64}
+        symbols = [f"{i:04}" for i in range(130)]
+        names = {s: "𠮷" * 60 for s in symbols}
+        meta = {"snapshot_sha256": snapshot["payload_sha256"], "session": "2026-06-02"}
+        summary = {"kind": notifications.SUMMARY, "profit_including_events_v1": True,
+                   "portfolio_assets": assets(), "signal_date": DAY,
+                   "closing_openings": {**meta, "rows": [[s, 123456789.12] for s in symbols]},
+                   "next_session_entries": {**meta, "symbols": symbols,
+                       "entry_day_rights": [symbols[0], symbols[-1]],
+                       "shared_order": {"base_shares": 100, "per_order_cap_yen": 340000,
+                                        "max_positions": 10, "profit_daily_fill_cap": 3}},
+                   "next_session_exits": {**meta, "symbols": symbols}}
+        rows = [(s, {"symbol": s}, "PENDING") for s in symbols] + [("summary", summary, "PENDING")]
+        late = {"target_date": DAY, "snapshot_sha256": snapshot["payload_sha256"],
+                "delivery_started_at": "2026-06-02T08:00:00+09:00"}
+        def units(text):
+            return len(text.encode("utf-16-le")) // 2
+        for delivery in (None, late):
+            with self.subTest(late=delivery is not None):
+                batch = notifications._batch(snapshot, rows, "https://example.invalid/", names,
+                                              late_delivery=delivery)
+                embed = batch["payload"]["embeds"][0]
+                body = embed["description"]
+                self.assertEqual(body.count("**利益優先モード（決算跨ぎ・権利落ち日を含む）**"), 1)
+                self.assertIn("添付CSV", body)
+                self.assertIn(symbols[-1], batch["attachment"]["text"])
+                entries = next(f["value"] for f in embed["fields"] if "開始候補" in f["name"])
+                self.assertIn("開始日は権利落ち", entries)
+                self.assertIn(symbols[-1], entries)
+                self.assertEqual(batch["attachment"]["text"].count("開始日は権利落ち"), 2)
+                self.assertNotIn("profit_including_events_v1", json.dumps(batch["payload"]))
+                self.assertEqual(batch["batch_id"], notifications._delivery_sha(batch))
+                self.assertLessEqual(units(body), 4096)
+                total = units(embed["title"]) + units(body) + units(notifications.FOOTER_PREFIX) + 64
+                for field in embed["fields"]:
+                    self.assertLessEqual(units(field["value"]), 1024)
+                    total += units(field["name"]) + units(field["value"])
+                self.assertLessEqual(total, 6000)
+
     def test_existing_pending_payload_keeps_original_bytes_on_future_send(self):
         fixture = self.fixture()
         with patch.object(notifications, "_summary_details", return_value={}):
@@ -284,6 +427,8 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         after = self.saved_rows(fixture.root)["new_a_delivery"]
         self.assertEqual([(row[0], row[1]) for row in pending], [(row[0], row[1]) for row in after])
         self.assertNotIn("合計資産", str(fixture.posts[0][0]["embeds"]))
+        self.assertTrue(fixture.posts[0][0]["embeds"][0]["description"].startswith(
+            "**利益優先モード（決算跨ぎ・権利落ち日を含む）**\n\n🔎 **監視開始**"))
 
     def test_new_summary_fixes_one_assets_block_for_batch_and_retries(self):
         fixture = self.fixture()
@@ -298,6 +443,7 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         embed = fixture.posts[0][0]["embeds"][0]
         self.assertEqual(embed["description"].count("**合計資産**"), 1)
         self.assertTrue(embed["description"].startswith("**合計資産**\n**2,050,000円**"))
+        self.assertIn("\n\n**利益優先モード（決算跨ぎ・権利落ち日を含む）**\n\n🔎 **監視開始**", embed["description"])
         self.assertNotIn("合計資産", [field["name"] for field in embed["fields"]])
 
     def test_opening_only_summary_at_calendar_end_still_includes_assets(self):

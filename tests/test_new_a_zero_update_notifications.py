@@ -28,6 +28,7 @@ class ZeroUpdateNotifications(unittest.TestCase):
         self.assertEqual(self.f.post.call_count, 1)
         embed = self.f.posts[0][0]["embeds"][0]
         self.assertEqual(embed["description"],
+                         "**利益優先モード（決算跨ぎ・権利落ち日を含む）**\n\n"
                          f"ダッシュボードを更新しました\n新規検出：0件\n{self.f.day}分の更新が完了しました")
         self.assertEqual(self.f.posts[0][0]["components"][0]["components"][0]["url"], embed["url"])
         self.assertEqual([r[0] for r in before], [r[0] for r in self.f.receipts()])
@@ -101,11 +102,12 @@ class ZeroUpdateNotifications(unittest.TestCase):
         self.f.events(1)
         self.f.call(dry_run=True)
         import sqlite3
-        with sqlite3.connect(self.f.root / "notification-outbox.sqlite") as db:
+        from contextlib import closing
+        with closing(sqlite3.connect(self.f.root / "notification-outbox.sqlite")) as db:
             saved = db.execute("SELECT event_id,payload_json FROM new_a_delivery ORDER BY event_id").fetchall()
         self.f.update_receipt("latest-run.json", same_run_replay=False)
         self.f.call()
-        with sqlite3.connect(self.f.root / "notification-outbox.sqlite") as db:
+        with closing(sqlite3.connect(self.f.root / "notification-outbox.sqlite")) as db:
             actual = db.execute("SELECT event_id,payload_json FROM new_a_delivery ORDER BY event_id").fetchall()
         self.assertEqual(actual, saved)
         self.assertTrue(all("dashboard_updated" not in json.loads(raw) for _, raw in actual))

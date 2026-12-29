@@ -35,7 +35,15 @@ export async function buildNewAMemberFrame(gate, html, settingsModal, settingsTr
     .map(name => '<script src="/new-a-assets/' + name + '.js" defer fetchpriority="high"></script>')
     .join('');
   assert(html.includes(ownerGuard) && html.includes(ownerLoader), 'Owner shell scripts changed');
+  const appHead = [
+    '<link rel="manifest" href="/cloud-app/app.webmanifest">',
+    '<link rel="apple-touch-icon" sizes="180x180" href="/cloud-app/cloud-180.png">',
+    '<link rel="icon" type="image/png" sizes="192x192" href="/cloud-app/cloud-192.png">',
+    '<meta name="apple-mobile-web-app-title" content="天底極致">',
+    '<meta name="theme-color" content="#0c1424">',
+  ].join('');
   const shell = html
+    .replace('</title>', '</title>' + appHead)
     .replace(ownerGuard, '')
     .replace(ownerLoader, '{{MEMBER_PAGE_SCRIPTS}}' + memberScripts)
     .replace('<body data-page=', '<body data-cloud-mode="member" data-page=')

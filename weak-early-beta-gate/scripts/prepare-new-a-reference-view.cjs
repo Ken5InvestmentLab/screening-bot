@@ -1,4 +1,5 @@
 'use strict';
+const { prepareCalendar, winRates, nextNoticeCounts } = require('./event-calendar.cjs');
 const { paymentsFor } = require('./dividends.cjs');
 
 const assert = require('node:assert/strict');
@@ -49,19 +50,19 @@ function dashboardAdapter(history) {
   };
 }
 
-function dashboardReferenceMarkup({ current, presentations, calendar, dashboardCloses, runtime, result, portfolio, adapter, entryPlan, preferences }) {
+function dashboardReferenceMarkup({ current, presentations, calendar, dashboardCloses, runtime, result, portfolio, adapter, entryPlan, preferences, schedule }) {
   assert(current && dashboardCloses?.date === current.as_of, 'Dashboard snapshot and quote date must match');
   const model = portfolio?.result ?? (result.period.at(-1) === current.as_of ? result : null);
   const dashboardYear = portfolio?.basis === 'LATEST_YEAR_STANDALONE' ? portfolio.result : null;
   const keys = ownerPresentation.dashboardIdentities(current, model, runtime.input.episodes);
   const rows = presentations.filter(row => keys.has(row.identity));
   const markup = ownerPresentation.currentMarkup([current], rows, {
-    adapter, model, dashboardYear, preparedCloses: dashboardCloses, watchSelection: result.watches, entryPlan, preferences,
+    adapter, model, dashboardYear, preparedCloses: dashboardCloses, watchSelection: result.watches, entryPlan, preferences, schedule,
   });
   const details = ownerPresentation.stockDetails(current, rows, adapter, model, dashboardCloses, dashboardYear);
   const performance = ownerPresentation.holdingPerformance(current, rows, adapter, dashboardCloses);
   const holdings = finitePresentation.renderHoldings({ result, preferences, dashboard_year: dashboardYear }, {
-    rows, calendar, details, performance, model, asOf: current.as_of,
+    rows, calendar, details, performance, model, asOf: current.as_of, schedule,
   });
   const index = markup.indexOf(watchSection);
   assert(index > 0 && markup.lastIndexOf(watchSection) === index, 'Dashboard watch section differs from owner renderer');
@@ -84,7 +85,7 @@ function historyIndex(pages) {
   return index;
 }
 
-async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }) {
+async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256, eventCalendar, filter, noticeCounts = null }) {
   const [manifestRaw, proofRaw] = await Promise.all([
     readBounded(path.join(bundle, 'manifest.json'), proofLimit),
     readBounded(readyProof, proofLimit),
@@ -105,31 +106,43 @@ async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }
   // A day without a candidate still has a next-session order size. Do not
   // assume that the last date of a partial data set closes the month.
   const nextSession = nextDates[0] ?? plannedHoldingExit(source.as_of, source.as_of, 2);
+  const events = JSON.parse(await readBounded(eventCalendar, 16 * 1024 * 1024));
+  const forLevel = prepareCalendar(events, source, data.calendar, nextSession, filter);
+  if (noticeCounts) Object.assign(noticeCounts, { source, filter, for_date: nextSession, levels: {} });
   const variants = {};
   const models = {};
   for (const [preset, trialPreset] of presets) {
     const preferences = trialPreferences(SHARED_TRIAL_DEFAULTS, trialTerms(trialPreset));
     const options = { exitPolicy: OPEN_EXIT_POLICY, trialPreset, dividends, monthlySizing: true };
-    const result = data.runtime.simulate(preferences, options);
+    const active = forLevel(data, trialTerms(trialPreset).exit_sessions);
+    const result = active.runtime.simulate(preferences, options);
     models[preset] = result;
-    const portfolio = data.runtime.currentPortfolio(preferences, source.as_of, { ...options, fullResult: result });
-    const latestYear = result.resolved ? null : data.runtime.simulateLatestYear(preferences, options);
+    const portfolio = active.runtime.currentPortfolio(preferences, source.as_of, { ...options, fullResult: result });
+    const latestYear = result.resolved ? null : active.runtime.simulateLatestYear(preferences, options);
     const entryPlan = nextSession ? planNextEntries({ asOf: source.as_of, nextSession,
-      intents: data.runtime.input.intents, result: portfolio?.result ?? result, quotes: data.runtime.quotes,
+      intents: active.runtime.input.intents, result: portfolio?.result ?? result, quotes: data.runtime.quotes,
       restrictionExits: data.runtime.input.limits.restrictionExitActions ?? [],
     }, preferences, options) : null;
+    if (noticeCounts) noticeCounts.levels[preset] = nextNoticeCounts(active, portfolio?.result ?? result, entryPlan,
+      nextSession, trialTerms(trialPreset).exit_sessions);
     const displayPreferences = { ...preferences, monthly_sizing: true,
       base_shares: entryPlan?.base_shares ?? null, per_order_cap_yen: entryPlan?.per_order_cap_yen ?? null };
-    const render = { ...data, preferences: displayPreferences, result, portfolio, adapter, preset, manifest, latestYear, entryPlan };
+    const render = { ...active, filter, preferences: displayPreferences, result, portfolio, adapter, preset, manifest, latestYear, entryPlan };
     variants['dashboard.' + preset] = dashboardReferenceMarkup(render);
     variants['analytics.' + preset] = analyticsReferenceMarkup(render, finitePresentation);
     variants['data.chart.' + preset] = JSON.stringify(sharedChart(result, source.as_of));
     if (preset === 'return_priority') {
       variants['data.dashboard'] = JSON.stringify(dashboardRows(
-        data.current, portfolio?.result, episodes, new Set(data.calendar), source.as_of));
+        active.current, portfolio?.result, episodes, new Set(data.calendar), source.as_of));
     }
   }
-  variants['data.analytics'] = JSON.stringify(presets.map(([preset]) => sharedAnalytics(preset, models[preset], source.as_of)));
+  variants['data.analytics'] = JSON.stringify(presets.map(([preset]) => {
+    const row = sharedAnalytics(preset, models[preset], source.as_of);
+    // The compact projection retains its single price-only field when both
+    // rates are available in the full member overview.
+    if (row.metrics) row.metrics.win_rate_pct = winRates(models[preset], filter).at(-1)[1];
+    return row;
+  }));
   const pages = referenceHistoryPages({
     history, episodes, presentations: data.presentations, models, pageSize: historyPageSize,
   }, finitePresentation);
@@ -153,7 +166,7 @@ async function prepareNewAReferenceView({ bundle, readyProof, readyProofSha256 }
   }
   assert(Object.values(variants).every(variant => typeof variant === 'string' && variant.length > 0),
     'Every reference must contain presentation');
-  return { source, variants };
+  return { source, variants, filter };
 }
 
 async function main(args) {
@@ -161,15 +174,29 @@ async function main(args) {
     bundle: { type: 'string' },
     'ready-proof': { type: 'string' },
     'ready-proof-sha256': { type: 'string' },
+    'event-calendar': { type: 'string' },
+    'event-filter': { type: 'string' },
     out: { type: 'string' },
   } });
-  assert(Object.values(values).length === 4 && Object.values(values).every(Boolean),
-    'Required arguments: --bundle --ready-proof --ready-proof-sha256 --out');
+  assert(Object.values(values).length === 6 && Object.values(values).every(Boolean)
+    && /^[0-3]$/.test(values['event-filter']), 'Missing reference inputs or invalid event filter');
+  const noticeCounts = {};
   const reference = await prepareNewAReferenceView({
+    noticeCounts,
+    eventCalendar: values['event-calendar'], filter: Number(values['event-filter']),
     bundle: values.bundle, readyProof: values['ready-proof'], readyProofSha256: values['ready-proof-sha256'],
   });
   await fs.mkdir(values.out);
   await fs.writeFile(path.join(values.out, 'reference-view.json'), JSON.stringify(reference) + '\n', { flag: 'wx' });
+  // Notice collection is downstream of the display. Missing or incomplete
+  // plans cannot pass the independent check in retain_plan.
+  try {
+    await fs.writeFile(path.join(values.out, 'notice-counts.json'), JSON.stringify(noticeCounts) + '\n', { flag: 'wx' });
+  } catch (error) {
+    // Never pick up a stale file in this newly created output directory.
+    if (error.code === 'EEXIST') throw error;
+    console.warn('Notification plan unavailable');
+  }
 }
 
 module.exports = { prepareNewAReferenceView };

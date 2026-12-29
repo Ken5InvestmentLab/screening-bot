@@ -18,6 +18,8 @@ from .notification_fundamentals import notification_readiness, WAITING
 
 
 SUMMARY = "DAILY_SUMMARY"
+PROFIT_MODE_LABEL = "利益優先モード（決算跨ぎ・権利落ち日を含む）"
+ENTRY_DAY_RIGHTS_LABEL = "開始日は権利落ち"
 DELAYED = "DELAYED_SCHEDULED_OBSERVATION"
 FOOTER_PREFIX = "A_BASE | daily batch | "
 JST = datetime.timezone(datetime.timedelta(hours=9))
@@ -43,7 +45,9 @@ def _attachment(date, chart_links, entries=None, openings=None, exits=None):
         if entries is not None:
             label = "仮想保有開始候補" if "shared_order" in entries else "買付候補（未約定）"
             plans = {row['symbol']: row for row in entries.get('entry_plan', {}).get('rows', [])}
-            rows.extend((label + (' · ' + _plan_label(plans[symbol]) if symbol in plans else ''),
+            flagged = set(entries.get("entry_day_rights", ()))
+            rows.extend((label + (' · ' + _plan_label(plans[symbol]) if symbol in plans else '')
+                         + (' · ' + ENTRY_DAY_RIGHTS_LABEL if symbol in flagged else ''),
                          entries["session"], symbol, "") for symbol in entries["symbols"])
         if exits is not None:
             rows.extend(("仮想保有終了予定（始値）", exits["session"], symbol, "")
@@ -166,6 +170,49 @@ process.stdout.write(JSON.stringify({ base_shares, per_order_cap_yen, max_positi
     return order
 
 
+def _entry_day_rights(root, snapshot, entries):
+    """Read only the member calendar already frozen for this exact publication."""
+    try:
+        from .event_calendar import HISTORY_THROUGH, _checked_generation, _safe_read
+
+        owner = _safe_read(root / "latest-publication.json")
+        member = _safe_read(root / "latest-member-publication.json")
+        day = snapshot["as_of"]
+        version = owner["source_version"]
+        source = {"status": "READY", "as_of": day, "source_version": version,
+                  "dataset_id": owner["dataset_id"], "revision": owner["revision"]}
+        if (day < HISTORY_THROUGH or owner["schema"] != "NEW_A_PRIVATE_PUBLICATION_RECEIPT_V1"
+                or owner["as_of"] != day or owner["snapshot_sha256"] != snapshot["payload_sha256"]
+                or member["schema"] != "NEW_A_MEMBER_PUBLICATION_V1" or member["source"] != source
+                or not re.fullmatch("[a-f0-9]{64}", member["projection_sha256"])
+                or not all(item["published"] is True and item["active_readback_verified"] is True
+                           for item in (owner, member))
+                or not re.fullmatch("[a-f0-9]{64}", version)
+                or type(source["revision"]) is not int or source["revision"] < 1
+                or not isinstance(source["dataset_id"], str) or not source["dataset_id"]):
+            return []
+        path = root / "member-events" / "generations" / (version + ".json")
+        calendar = _checked_generation(path, source)
+        # An observation includes retained, unwithdrawn issuer announcements.
+        # Never infer an event from the retrospective baseline or a different day.
+        candidates = set(entries["symbols"])
+        seen, flagged = set(), []
+        rights = [{"kind": "rights", "date": entries["session"], "benefit": benefit}
+                  for benefit in ("dividend", "benefit", "both")]
+        for row in calendar["observations"]:
+            if row["observed"] != day or row["symbol"] not in candidates:
+                continue
+            if row["symbol"] in seen:
+                return []
+            seen.add(row["symbol"])
+            if any(event in rights for event in row["events"]):
+                flagged.append(row["symbol"])
+        return sorted(flagged)
+    except Exception:
+        # A missing or invalid optional forecast never interrupts the daily notice.
+        return []
+
+
 def _summary_details(root, snapshot):
     from .owner_notice_producer import _verified_calendar
 
@@ -222,6 +269,10 @@ def _summary_details(root, snapshot):
             "shared_order": _shared_trial_order_rule(),
             "fixed_zero_cost": True,
         }
+        entries = details["next_session_entries"]
+        flagged = _entry_day_rights(root, snapshot, entries)
+        if flagged:
+            entries["entry_day_rights"] = flagged
     plan = _verified_entry_plan(root, snapshot, next_date)
     if plan is not None:
         if candidates and plan.get("available") is False:
@@ -419,8 +470,11 @@ def _entry_field(entries, attached, names=None):
     if plan:
         symbols = [row['symbol'] for row in plan['rows']]
     plans = {row['symbol']: row for row in plan['rows']} if plan else {}
+    flagged = set(entries.get("entry_day_rights", ()))
     def planned_line(symbol):
         label = _stock_link(symbol, names or {})
+        if symbol in flagged:
+            label += "　" + ENTRY_DAY_RIGHTS_LABEL
         if symbol not in plans:
             return label
         row = plans[symbol]
@@ -433,6 +487,12 @@ def _entry_field(entries, attached, names=None):
     shown = "\n\n".join(planned_line(symbol) for symbol in (symbols[:3] if attached else symbols))
     if attached:
         shown += f"（全{len(symbols)}銘柄は添付CSV）"
+        hidden = [symbol for symbol in symbols[3:] if symbol in flagged]
+        if hidden:
+            extra = "\n" + ENTRY_DAY_RIGHTS_LABEL + "　" + "・".join(hidden)
+            if _discord_units(shown + extra) > 1024:
+                extra = f"\n{ENTRY_DAY_RIGHTS_LABEL}　ほか{len(hidden)}銘柄は添付CSV"
+            shown += extra
     if "shared_order" in entries:
         return {"name": f"🟦 仮想保有開始候補｜{entries['session']}", "value": shown}
     # Pending entries staged before the order rule retain their original text.
@@ -492,6 +552,10 @@ def _delivery_sha(batch):
     })
 
 
+def _discord_units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None):
     from ..notify import chart_components
 
@@ -518,10 +582,15 @@ def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None
     }
     summary = next((payload for _, payload, _ in pending if payload.get("kind") == SUMMARY), {})
     assets = summary.get("portfolio_assets")
+    # Keep the exact rendering and attachment thresholds of already staged notices.
+    show_mode = summary.get("profit_including_events_v1") is True
+    measure = _discord_units if show_mode else len
     description_sections = []
     if assets is not None:
         asset = _asset_field(_verified_assets(assets, snapshot))
         description_sections.append(f"**{asset['name']}**\n{asset['value']}")
+    if show_mode:
+        description_sections.append(f"**{PROFIT_MODE_LABEL}**")
     dashboard_updated = summary.get("dashboard_updated") is True
     if dashboard_updated:
         if summary.get("count") != 0 or symbols or summary.get("signal_date") != date:
@@ -534,20 +603,20 @@ def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None
         _check_exits(exits, snapshot)
         if entries is not None and entries["session"] != exits["session"]:
             raise ValueError("entry and exit sessions differ")
-    entry_field = lambda details, attached: _entry_field(details, attached, company_names)
-    exit_field = lambda details, attached: _exit_field(details, attached, company_names)
-    opening_field = lambda details, attached: _opening_field(details, attached, company_names)
     openings = summary.get("closing_openings")
     attach_details = False
-    for details, field_builder in ((entries, entry_field), (exits, exit_field), (openings, opening_field)):
+    for details, field_builder in ((entries, _entry_field), (exits, _exit_field), (openings, _opening_field)):
         if details is not None:
             if delayed or details["snapshot_sha256"] != snapshot["payload_sha256"]:
                 raise ValueError("daily notification details differ from the verified live snapshot")
-            field = field_builder(details, attached=False)
+            field = field_builder(details, attached=False, names=company_names)
             if late_delivery is not None and details is openings:
                 field['name'] = '対象日の始値（取引終了後に確認）'
-            if len(field["value"]) > 1024:
-                field = field_builder(details, attached=True)
+            if measure(field["value"]) > 1024:
+                field = field_builder(details, attached=True, names=company_names)
+                if show_mode and measure(field["value"]) > 1024:
+                    # Long escaped names can overflow even the short CSV preview.
+                    field = field_builder(details, attached=True)
                 attach_details = True
             fields.append(field)
     if entries is not None:
@@ -559,10 +628,10 @@ def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None
         lines = [_stock_link(symbol, company_names or {}) for symbol, _ in chart_links]
         heading = "🔎 **監視開始**\n"
         description = "\n\n".join([*description_sections, heading + "\n".join(lines)])
-        other_chars = len(embed["title"]) + len(FOOTER_PREFIX) + 64 + sum(
-            len(field["name"]) + len(field["value"]) for field in fields
+        other_chars = measure(embed["title"]) + measure(FOOTER_PREFIX) + 64 + sum(
+            measure(field["name"]) + measure(field["value"]) for field in fields
         )
-        if len(description) > min(4096, 6000 - other_chars):
+        if measure(description) > min(4096, 6000 - other_chars):
             attachment = attachment or _attachment(date, chart_links, entries, openings, exits)
             description = "\n\n".join([*description_sections,
                 heading + "全銘柄のチャートリンクは添付CSVをご覧ください。\n" + " ・ ".join(lines[:8])])
@@ -778,6 +847,9 @@ def notify_day(root, *, date, dry_run, report_url, transport=None, reconcile_onl
             "count": len({event["symbol"] for event in signals}), "strategy": "A_BASE",
             "signal_phase": "WATCH_STARTED", "execution_status": "NOT_EXECUTED",
         }
+        if kind == "LIVE_OBSERVATION":
+            # Freeze the shared (no personal exclusions) scope on new daily summaries only.
+            summary["profit_including_events_v1"] = True
         if not signals and build_summary_details is not None:
             # Only a fresh completed ordinary publication gets this notice.
             # Replay, catchup and unknown research retain their original gates.

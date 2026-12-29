@@ -5,10 +5,21 @@ import type { MemberTier } from './new-a-role-facade';
 
 type Settings = { revision: number; preferences: TrialPreferences; view_preferences: ViewPreferences };
 type SettingsRow = { revision: number; trial_json: string; view_json: string };
+type Selection = { preset: 'defensive' | 'medium' | 'return_priority'; event_filter: 0 | 1 | 2 | 3 };
+type SelectionRow = {
+  revision: number | null; selection_json: string | null;
+  display_revision: number | null; display_json: string | null;
+};
+const defaultSelection: Selection = { preset: 'return_priority', event_filter: 0 };
 const defaultView: ViewPreferences = { trial_preset: null, theme: 'dark', font_size: 'standard', page_size: 20 };
 const encoder = new TextEncoder();
 const maxBodySize = 8192;
 const readSettingsSql = 'SELECT revision, trial_json, view_json FROM new_a_member_settings WHERE scope = ?';
+// Load the two private rows in a single primary read. The selection uses its own
+// revision so a change of level cannot invalidate a trial or overwrite the theme.
+const readSelectionSql = 'SELECT s.revision, s.view_json AS selection_json, '
+  + 'd.revision AS display_revision, d.view_json AS display_json FROM (SELECT 1) '
+  + 'LEFT JOIN new_a_member_settings s ON s.scope = ? LEFT JOIN new_a_member_settings d ON d.scope = ?';
 const saveSettingsSql = `INSERT INTO new_a_member_settings (scope, revision, trial_json, view_json, requested_at)
   SELECT ?, ?, ?, ?, ? WHERE COALESCE((SELECT revision FROM new_a_member_settings WHERE scope = ?), 0) = ?
   ON CONFLICT(scope) DO UPDATE SET revision = excluded.revision, view_json = excluded.view_json,
@@ -24,9 +35,9 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function scopeFor(subject: string): Promise<string> {
+function scopeFor(subject: string, selection = false): Promise<string> {
   if (!/^\d{17,20}$/.test(subject)) throw new Error('unverified_member');
-  return digest(JSON.stringify(['new-a-member-storage-v1', subject]));
+  return digest(JSON.stringify([selection ? 'new-a-member-selection-v1' : 'new-a-member-storage-v1', subject]));
 }
 
 function response(request: Request, status: number, body: unknown): Response {
@@ -47,19 +58,48 @@ async function readSettings(db: NewADatabase, scope: string, tier: MemberTier): 
   };
 }
 
+function parseSelection(value: unknown): Selection | null {
+  if (!object(value) || Object.keys(value).sort().join(',') !== 'event_filter,preset') return null;
+  const { preset, event_filter } = value;
+  if (preset !== 'defensive' && preset !== 'medium' && preset !== 'return_priority') return null;
+  if (event_filter !== 0 && event_filter !== 1 && event_filter !== 2 && event_filter !== 3) return null;
+  return { preset, event_filter };
+}
+
+async function readSelection(db: NewADatabase, scope: string, displayScope: string) {
+  const row = await db.prepare(readSelectionSql).bind(scope, displayScope).first<SelectionRow>();
+  if (!row) throw new Error('missing_selection_readback');
+  let selection = defaultSelection;
+  if (row.revision !== null) {
+    const stored = row.selection_json && parseSelection(JSON.parse(row.selection_json));
+    if (!Number.isSafeInteger(row.revision) || row.revision < 1 || !stored) throw new Error('invalid_member_selection');
+    selection = stored;
+  }
+  let display: Pick<Settings, 'revision' | 'view_preferences'> | null = null;
+  if (row.display_revision === null) {
+    display = { revision: 0, view_preferences: defaultView };
+  } else if (Number.isSafeInteger(row.display_revision) && row.display_revision > 0 && row.display_json) {
+    // A corrupt display preference must not erase a valid investment selection.
+    try { display = { revision: row.display_revision, view_preferences: validateView(JSON.parse(row.display_json)) }; }
+    catch { display = null; }
+  }
+  return { revision: row.revision ?? 0, selection, display };
+}
+
 function bindingInput(scope: string, revision: number, tier: MemberTier): Uint8Array<ArrayBuffer> {
   const domain = tier === 'free' ? 'new-a-member-display-settings-v1' : 'new-a-member-settings-v1';
   return new Uint8Array(encoder.encode(JSON.stringify([domain, scope, revision])));
 }
 
-async function withBinding(key: CryptoKey, scope: string, state: Settings, tier: MemberTier) {
+async function withBinding<T extends { revision: number }>(key: CryptoKey, scope: string, state: T, tier: MemberTier) {
   const bytes = await crypto.subtle.sign('HMAC', key, bindingInput(scope, state.revision, tier));
   const save_binding = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
   return { ...state, save_binding };
 }
 
-function requestState(value: unknown): { revision: number; binding: string } | null {
-  if (!object(value) || Object.keys(value).sort().join(',') !== 'expected_revision,preferences,save_binding,view_preferences'
+function requestState(value: unknown, selection: boolean): { revision: number; binding: string } | null {
+  const fields = selection ? 'expected_revision,save_binding,selection' : 'expected_revision,preferences,save_binding,view_preferences';
+  if (!object(value) || Object.keys(value).sort().join(',') !== fields
     || typeof value.expected_revision !== 'number' || !Number.isSafeInteger(value.expected_revision)
     || value.expected_revision < 0 || value.expected_revision >= Number.MAX_SAFE_INTEGER
     || typeof value.save_binding !== 'string' || !/^[a-f0-9]{64}$/.test(value.save_binding)) return null;
@@ -74,11 +114,16 @@ export function createMemberSettings(db: NewADatabase, secret: string): MemberAd
     if (!['GET', 'HEAD', 'PUT'].includes(request.method)) return fail(405, 'method_not_allowed');
     if (!/^\d{17,20}$/.test(subject)) return fail(401, 'login_required');
     if (!secret.trim()) return fail(503, 'settings_unavailable');
-    const scope = await scopeFor(subject);
+    const version = request.headers.get('x-cloud-member-selection');
+    if (version !== null && version !== 'v1') return fail(400, 'invalid_member_selection_version');
+    const selecting = version !== null;
+    // The role facade authenticates this tag for the current Discord account.
+    if (selecting && !request.headers.get('x-cloud-member-session')) return fail(403, 'member_session_required');
+    const scope = await scopeFor(subject, selecting);
     const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
       { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
     if (request.method !== 'PUT') {
-      const state = await readSettings(db, scope, tier);
+      const state = selecting ? await readSelection(db, scope, await scopeFor(subject)) : await readSettings(db, scope, tier);
       return reply(200, await withBinding(key, scope, state, tier));
     }
 
@@ -91,11 +136,22 @@ export function createMemberSettings(db: NewADatabase, secret: string): MemberAd
     if (encoder.encode(raw).byteLength > maxBodySize) return fail(413, 'request_too_large');
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return fail(400, 'invalid_json'); }
-    const state = requestState(body);
+    const state = requestState(body, selecting);
     if (!state || !object(body)) return fail(400, 'request_fields');
     const signature = Uint8Array.from({ length: 32 }, (_, index) => parseInt(state.binding.slice(index * 2, index * 2 + 2), 16));
     if (!await crypto.subtle.verify('HMAC', key, signature, bindingInput(scope, state.revision, tier))) {
       return fail(409, 'settings_session_changed');
+    }
+    if (selecting) {
+      const selection = parseSelection(body.selection);
+      if (!selection) return fail(400, 'invalid_member_selection');
+      const revision = state.revision + 1;
+      const payload = await withBinding(key, scope, { revision, selection }, tier);
+      const saved = await db.prepare(saveSettingsSql).bind(scope, revision, JSON.stringify(SHARED_TRIAL_DEFAULTS),
+        JSON.stringify(selection), new Date().toISOString(), scope, state.revision, 0, 1).first<{ revision: number }>();
+      if (!saved) return fail(409, 'revision_conflict');
+      if (saved.revision !== revision) throw new Error('member_selection_revision');
+      return reply(200, payload);
     }
     const trialEditable = tier === 'premium';
     let next: Settings;

@@ -5,20 +5,25 @@ import { plannedHoldingExit } from './new-a-market-calendar';
 type SessionDatabase = Pick<D1Database, 'withSession'>;
 type Part = { index: number; bytes: number; sha256: string };
 type Variant = { item: string; bytes: number; sha256: string; parts: Part[] };
-type Index = { schema: string; source: ReadyPointer; variants: Variant[] };
+type Index = { schema: string; source: ReadyPointer; variants: Variant[]; filter?: number };
+type ReferenceMarker = { identity: string; digest: string; json: string | null; ready: string | null };
 
-export const currentReferenceSchema = 'NEW_A_MEMBER_REFERENCE_V11';
+export const currentReferenceSchema = 'NEW_A_MEMBER_REFERENCE_V12';
+const monthlySchema = 'NEW_A_MEMBER_REFERENCE_V11';
 const dividendCountSchema = 'NEW_A_MEMBER_REFERENCE_V10';
 const dividendLabelSchema = 'NEW_A_MEMBER_REFERENCE_V9';
 const dividendSchema = 'NEW_A_MEMBER_REFERENCE_V8';
 const defensiveSchema = 'NEW_A_MEMBER_REFERENCE_V7';
 export const sharedCapSchema = 'NEW_A_MEMBER_REFERENCE_V6';
 const fixedDefensiveSchemas = [dividendCountSchema, dividendLabelSchema, dividendSchema, defensiveSchema];
-const previousSchemas = [...fixedDefensiveSchemas, sharedCapSchema, 'NEW_A_MEMBER_REFERENCE_V5', 'NEW_A_MEMBER_REFERENCE_V4', 'NEW_A_MEMBER_REFERENCE_V3'];
+const previousSchemas = [monthlySchema, ...fixedDefensiveSchemas, sharedCapSchema, 'NEW_A_MEMBER_REFERENCE_V5', 'NEW_A_MEMBER_REFERENCE_V4', 'NEW_A_MEMBER_REFERENCE_V3'];
 export const defensiveRule = Object.freeze({ exit_sessions: 6, max_positions: 4 });
+export function usesMonthlySizing(schema: string): boolean {
+  return schema === currentReferenceSchema || schema === monthlySchema;
+}
 // Both fixed-size and monthly orders retain V7's holding period and position cap.
 export function usesDefensiveRule(schema: string): boolean {
-  return schema === currentReferenceSchema || fixedDefensiveSchemas.includes(schema);
+  return usesMonthlySizing(schema) || fixedDefensiveSchemas.includes(schema);
 }
 
 const legacySchema = 'NEW_A_MEMBER_REFERENCE_V2';
@@ -190,21 +195,45 @@ async function checkBytes(value: string, descriptor: Pick<Part, 'bytes' | 'sha25
   valid(bytes.byteLength === descriptor.bytes && await sha256(bytes) === descriptor.sha256);
 }
 
+// The publisher writes the default READY last. Until then only the previous
+// unfiltered display is eligible, even if an individual filtered copy is ready.
+async function eventMarker(db: SessionDatabase, source: ReadyPointer, filter: number, probe: boolean) {
+  valid(Number.isInteger(filter) && filter >= 0 && filter <= 3);
+  const base = identity(source) + '\n' + currentReferenceSchema;
+  const identities = [base, ...[1, 2, 3].map(value => base + '\nfilter=' + value)];
+  const { results } = await db.withSession('first-primary').prepare(`
+    SELECT m.identity, m.digest,
+      CASE WHEN m.identity=? AND length(CAST(m.json AS BLOB)) <= ? THEN m.json END AS json,
+      CASE WHEN length(CAST(ready.json AS BLOB)) <= 128 THEN ready.json END AS ready
+    FROM private_projection_manifest m
+    JOIN private_projection_part ready ON ready.identity=m.identity AND ready.kind='analytics' AND ready.idx=?
+    JOIN private_projection_ready published ON published.singleton=1 AND published.identity=?
+    WHERE m.identity IN (?,?,?,?)
+  `).bind(probe ? '' : identities[filter], maxMarker, readyIndex, identity(source), ...identities).all<ReferenceMarker>();
+  if (!results.some(row => row.identity === base)) return null;
+  valid(results.length === identities.length && results.every(row =>
+    hash.test(row.digest) && row.ready === JSON.stringify({ digest: row.digest })));
+  const selected = results.find(row => row.identity === identities[filter]);
+  valid(selected);
+  return selected;
+}
+
 export function createMemberReferenceReader(db: SessionDatabase | undefined) {
-  return async (source: ReadyPointer, item: string, verifiedSchemas?: Set<string>): Promise<string | null> => {
-    if (!db || (!isMemberReferenceItem(item) && !dataItems.has(item))) return null;
+  const read = async (source: ReadyPointer, item: string, verifiedSchemas: Set<string> | undefined,
+    filter: number, marker: ReferenceMarker | null): Promise<string | null> => {
+    if (!db || (!isMemberReferenceItem(item) && !dataItems.has(item)) || (!marker && filter !== 0)) return null;
     let selectedSchema = currentReferenceSchema;
-    let boundIdentity = identity(source) + '\n' + selectedSchema;
+    let boundIdentity = marker?.identity ?? '';
     const session = db.withSession('first-primary');
     const select = (bound: string) => session.prepare(`
-      SELECT m.digest, CASE WHEN length(CAST(m.json AS BLOB)) <= ? THEN m.json END AS json,
+      SELECT m.identity, m.digest, CASE WHEN length(CAST(m.json AS BLOB)) <= ? THEN m.json END AS json,
       CASE WHEN length(CAST(ready.json AS BLOB)) <= 128 THEN ready.json END AS ready
       FROM private_projection_manifest m
       JOIN private_projection_part ready ON ready.identity=m.identity AND ready.kind='analytics' AND ready.idx=?
       JOIN private_projection_ready published ON published.singleton=1 AND published.identity=?
       WHERE m.identity=?
-    `).bind(maxMarker, readyIndex, identity(source), bound).first<{ digest: string; json: string | null; ready: string | null }>();
-    let selected = await select(boundIdentity);
+    `).bind(maxMarker, readyIndex, identity(source), bound).first<ReferenceMarker>();
+    let selected = marker;
     // A namespace without its READY marker is still staging. Once READY exists,
     // invalid bytes must fail closed instead of selecting an older display.
     // V2 has no completed-only history. Never use it for those requests.
@@ -221,17 +250,18 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
     const manifest = JSON.parse(selected.json) as Index;
     const fixedItems = [...permitted, ...dataItems];
     valid(manifest.schema === selectedSchema && identity(manifest.source) === identity(source)
+      && (marker ? manifest.filter === filter : manifest.filter === undefined)
       && Array.isArray(manifest.variants) && manifest.variants.length >= fixedItems.length
       && manifest.variants.length <= fixedItems.length + maxHistoryPages * 4 + 4);
     const keys = new Set(manifest.variants.map(value => value.item));
     valid(keys.size === manifest.variants.length && fixedItems.every(key => keys.has(key))
       && [...keys].every(key => isMemberReferenceItem(key) || dataItems.has(key)));
     const historyPages = [...keys].filter(key => historyItem.test(key)).length;
-    valid(historyPages <= maxHistoryPages);
+    valid(historyPages <= maxHistoryPages && (!marker || historyPages > 0 && keys.has(historyIndex)));
     for (const preset of ['defensive','medium','return_priority']) {
       const prefix = 'history.closed.' + preset + '.';
       const count = [...keys].filter(key => key.startsWith(prefix) && key !== prefix + 'index').length;
-      valid(count <= maxHistoryPages && (!count || keys.has(prefix + 'index')));
+      valid(count <= maxHistoryPages && (!marker || count > 0) && (!count || keys.has(prefix + 'index')));
       for(let page=1;page<=count;page++) valid(keys.has(prefix + page));
     }
     for (let page = 1; page <= historyPages; page++) valid(keys.has('history.' + page));
@@ -260,4 +290,15 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
     verifiedSchemas?.add(selectedSchema);
     return withHoldingExitDates(markup, item, source.as_of, selectedSchema);
   };
+  // Pin one verified namespace across the response, including index + page reads.
+  // HEAD probes never load a manifest body or any history/analytics chunks.
+  const capture = async (source: ReadyPointer, filter: number, probe = false) => {
+    const marker = db ? await eventMarker(db, source, filter, probe) : null;
+    return {
+      digest: marker?.digest ?? null,
+      read: (item: string, verifiedSchemas?: Set<string>) => read(source, item, verifiedSchemas, filter, marker),
+    };
+  };
+  return Object.assign(async (source: ReadyPointer, item: string, verifiedSchemas?: Set<string>, filter = 0) =>
+    (await capture(source, filter)).read(item, verifiedSchemas), { capture });
 }

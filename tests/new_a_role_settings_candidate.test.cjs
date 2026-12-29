@@ -149,6 +149,7 @@ function settingsHarness(owner, override = {}) {
   ? context.mountOwnerSettings(out,message,{...ui,transport,onRevoked(){assert.fail('unexpected role loss');},
    onSaved(state,trialChanged){savedCallback={state,trialChanged};}})
   : context.mountMemberSettings(out,message,{...ui,session:'s'.repeat(64),verifyAccess:async()=>true,
+   readSelection:async()=>assert.fail('Display must not query the notification settings'),
    accessDenied(){assert.fail('unexpected role loss');},onSaved(state){savedCallback={state};}}));
  const trigger=element('a');
  trigger.closest = selector => selector.startsWith('a[') ? trigger : null;
@@ -182,9 +183,12 @@ for (const owner of [true,false]) {
    display.events.click();
    assert.equal(display.attrs['aria-selected'],'true');
    assert.equal(items(form).find(node=>node.id==='cloud-setting-pane-display').hidden,false);
+   assert.deepEqual(items(form).filter(node=>node.attrs.role==='tab').map(node=>node.textContent),['試算方法','表示']);
   } else {
    assert.deepEqual(shown.filter(Boolean),['theme','font_size','page_size']);
-   assert.equal(items(form).some(node=>node.textContent==='試算方法'||node.attrs.role==='tablist'),false);
+   assert.deepEqual(items(form).filter(node=>node.attrs.role==='tab').map(node=>node.textContent),['表示','通知']);
+   assert.equal(items(form).find(node=>node.id==='cloud-setting-pane-display').hidden,false);
+   assert.equal(items(form).find(node=>node.id==='cloud-setting-pane-notifications').hidden,true);
   }
   assert.equal(shown.includes('trial_preset'),false);
   assert.equal(shown.includes('cost_percent'),false);

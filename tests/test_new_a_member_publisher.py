@@ -39,6 +39,19 @@ def source(revision):
     }
 
 
+def reference_views(revision):
+    history = {}
+    for prefix in ("history.", "history.closed.defensive.", "history.closed.medium.",
+                   "history.closed.return_priority."):
+        history[prefix + "1"] = encode({"page": 1, "rows": []})
+        history[prefix + "index"] = encode({"names": [], "rows": []})
+    return {mask: {
+        "source": source(revision), "filter": mask,
+        "variants": {**history, **{item: "<section>reference</section>" for item in VARIANTS},
+                     **{item: "[{},{},{}]" if item == "data.analytics" else "[]" for item in DATA_VARIANTS}},
+    } for mask in range(4)}
+
+
 def projection(
     folder, ready, *, alter=lambda parts: None,
     source_manifest_sha256="d" * 64, owner_readback_sha256="e" * 64, tiered=False, report=None,
@@ -528,7 +541,8 @@ class MemberPublisherTest(unittest.TestCase):
         self.assertIsNone(read_member_marker(self.member))
         self.assertEqual(wrapped.marker_writes, 1)
 
-    def publication_fixture(self, *, after_runtime_read=lambda count: None):
+    def publication_fixture(self, *, after_runtime_read=lambda count: None,
+                            after_reference=lambda mask, calendar: None, notice_counts=None):
         root = private_root(self.root)
         bundle = root / "runs/fixture/bundle"
         bundle.mkdir(parents=True)
@@ -564,10 +578,18 @@ class MemberPublisherTest(unittest.TestCase):
             after_runtime_read(reads)
             return "8" * 64
 
+        calendar = root / "event-calendar.json"
+
+        def prepare_calendar(repo, retained, private, original):
+            self.assertEqual((repo, retained, private, original),
+                             (self.root.resolve(), bundle, root, source(row["revision"])))
+            atomic_write(calendar, {"source": original})
+            return calendar
+
         def build(args, **kwargs):
-            self.assertEqual(len(args), 10)
             entry = Path(args[1]).name
             self.assertIn(entry, {"prepare-new-a-member-projection.cjs", "prepare-new-a-reference-view.cjs"})
+            self.assertEqual(len(args), 14 if entry == "prepare-new-a-reference-view.cjs" else 10)
             self.assertEqual(kwargs["cwd"], self.root.resolve())
             self.assertTrue(kwargs["capture_output"])
             flags = dict(zip(args[2::2], args[3::2]))
@@ -583,11 +605,13 @@ class MemberPublisherTest(unittest.TestCase):
             self.assertIs(proof["owner_http_observed"], False)
             output = Path(flags["--out"])
             if entry == "prepare-new-a-reference-view.cjs":
-                atomic_write(output / "reference-view.json", {
-                    "source": source(row["revision"]),
-                    "variants": {**{item: "<section>reference</section>" for item in VARIANTS},
-                                 **{item: "[{},{},{}]" if item == "data.analytics" else "[]" for item in DATA_VARIANTS}},
-                })
+                self.assertEqual(Path(flags["--event-calendar"]), calendar)
+                self.assertIn(flags["--event-filter"], ("0", "1", "2", "3"))
+                mask = int(flags["--event-filter"])
+                atomic_write(output / "reference-view.json", reference_views(row["revision"])[mask])
+                if notice_counts:
+                    atomic_write(output / "notice-counts.json", notice_counts(mask))
+                after_reference(mask, calendar)
             else:
                 projection(
                     output, source(row["revision"]),
@@ -598,8 +622,11 @@ class MemberPublisherTest(unittest.TestCase):
         release_patch = patch.object(member_publication, "_verified_release", return_value=release)
         observe_patch = patch.object(member_publication, "observe_normal_response", side_effect=observe)
         builder_patch = patch.object(member_publication.subprocess, "run", side_effect=build)
-        for patcher in (release_patch, observe_patch, builder_patch):
+        calendar_patch = patch("weak_early_beta.new_a.event_calendar.prepare_event_calendar",
+                               side_effect=prepare_calendar)
+        for patcher in (release_patch, observe_patch, builder_patch, calendar_patch):
             self.addCleanup(patcher.stop)
+        calendar_patch.start()
         release_patch.start()
         return root, release, observe_patch.start(), builder_patch.start()
 
@@ -664,58 +691,217 @@ class MemberPublisherTest(unittest.TestCase):
         self.assertEqual(len(ready), 1)
         self.assertEqual(read(root / "latest-member-publication.json"), result)
         self.assertEqual(observer.call_count, 2)
-        self.assertEqual(builder.call_count, 2)
+        self.assertEqual(builder.call_count, 5)
+        calls = [call.args[0] for call in builder.call_args_list[1:]]
+        self.assertEqual([args[args.index("--event-filter") + 1] for args in calls], ["0", "1", "2", "3"])
         replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
         self.assertEqual(replay, {**result, "same_generation_replay": True})
 
-    def test_same_owner_v11_reference_is_additive_and_preserves_prior_bytes_and_markers(self):
+    def test_first_activation_only_pins_complete_counts_without_dispatch(self):
+        def counts(mask):
+            return {"source": source(4), "filter": mask, "for_date": "2026-11-20",
+                    "levels": {level: {"entry": mask, "entry_ex": min(mask, 1), "exit": 1, "rights": 0, "earnings": 0}
+                               for level in ("defensive", "medium", "return_priority")}}
+
+        root, _, _, _ = self.publication_fixture(notice_counts=counts)
+        with patch("weak_early_beta.new_a.member_push_host._post") as post:
+            receipt = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
+            plan = root / "latest-member-notice-plan.json"
+            self.assertEqual(file_sha(plan), receipt["notice_plan_sha256"])
+            self.assertEqual(read(plan)["plan"]["plans"]["medium:2"]["entry"], 2)
+            self.assertEqual(read(plan)["plan"]["plans"]["medium:2"]["entry_ex"], 1)
+            replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
+            self.assertTrue(replay["same_generation_replay"])
+            self.assertNotIn("notice_plan_sha256", replay)
+            post.assert_not_called()
+
+    def test_legacy_notice_counts_hold_push_without_blocking_publication(self):
+        root, _, _, _ = self.publication_fixture(notice_counts=lambda mask: {
+            "source": source(4), "filter": mask, "for_date": "2026-11-20",
+            "levels": {level: {"entry": 1, "exit": 1, "rights": 1, "earnings": 0}
+                       for level in ("defensive", "medium", "return_priority")},
+        })
+        receipt = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
+        self.assertTrue(receipt["published"])
+        self.assertNotIn("notice_plan_sha256", receipt)
+        self.assertFalse((root / "latest-member-notice-plan.json").exists())
+
+    def test_unknown_next_session_holds_push_without_blocking_publication(self):
+        root, _, _, _ = self.publication_fixture(notice_counts=lambda mask: {
+            "source": source(4), "filter": mask, "for_date": None,
+            "levels": {"defensive": None, "medium": None, "return_priority": None},
+        })
+        receipt = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
+        self.assertTrue(receipt["published"])
+        self.assertNotIn("notice_plan_sha256", receipt)
+        self.assertFalse((root / "latest-member-notice-plan.json").exists())
+
+    def test_calendar_change_during_last_build_prevents_all_member_writes(self):
+        def change_on_last(mask, calendar):
+            if mask == 3:
+                atomic_write(calendar, {"source": source(5)})
+
+        root, _, _, builder = self.publication_fixture(after_reference=change_on_last)
+        with self.assertRaisesRegex(ValueError, "reference inputs changed during build"):
+            member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
+        self.assertEqual(builder.call_count, 5)
+        self.assertFalse(self.member.query("SELECT identity FROM private_projection_manifest"))
+        self.assertIsNone(read_member_marker(self.member))
+        self.assertFalse((root / "latest-member-publication.json").exists())
+
+    def test_incomplete_mixed_or_invalid_filters_fail_before_staging_any_reference(self):
+        views = reference_views(4)
+        missing_history = copy.deepcopy(views)
+        del missing_history[3]["variants"]["history.closed.medium.1"]
+        del missing_history[3]["variants"]["history.closed.medium.index"]
+        for invalid in (
+            missing_history,
+            {k: v for k, v in views.items() if k != 3},
+            {**views, 4: views[0]},
+            {False: views[0], 1: views[1], 2: views[2], 3: views[3]},
+            {**views, 3: {**views[3], "source": source(5)}},
+            {**views, 3: {**views[3], "variants": {}}},
+            {**views, 3: views[2]},
+            {**views, 3: {key: val for key, val in views[3].items() if key != "filter"}},
+            *({**views, 0: {**views[0], "filter": bad}} for bad in (False, 0.0, "0", None, -1, 4)),
+        ):
+            with self.assertRaises(ValueError):
+                member_reference_publication.import_member_references(
+                    self.member, invalid, source(4), self.read_owner,
+                )
+            self.assertFalse(self.member.query("SELECT identity FROM private_projection_manifest"))
+
+    def test_reference_parts_and_sql_batches_respect_encoded_byte_limits(self):
+        view = reference_views(4)[0]
+        markup = "<section>" + ("漢'🔔" * 52_000) + "</section>"
+        view["variants"].update({item: markup for item in VARIANTS})
+        manifest, parts = member_reference_publication.validated_display(view, source(4))
+        self.assertLessEqual(len(manifest.encode()), 64 * 1024)
+        self.assertTrue(all(len(text.encode()) <= 48 * 1024 for text in parts))
+        for item in json.loads(manifest)["variants"]:
+            decoded = "".join(json.loads(parts[part["index"]])["markup"] for part in item["parts"])
+            self.assertEqual(decoded, view["variants"][item["item"]])
+        with patch.object(self.member, "batch", wraps=self.member.batch) as calls:
+            member_reference_publication.import_member_references(
+                self.member, {**reference_views(4), 0: view}, source(4), self.read_owner,
+            )
+        self.assertGreater(calls.call_count, 4)
+        for call in calls.call_args_list:
+            batch, = call.args
+            self.assertLessEqual(len(batch), 32)
+            size = sum(member_publisher._check_sql_size(sql, args) + 2 for sql, args in batch) - 1
+            self.assertLessEqual(size, 1024 * 1024)
+
+    @unittest.skipUnless(shutil.which("node") and (GATE / "node_modules/typescript/lib/typescript.js").is_file(),
+                         "Node and Worker test dependencies required")
+    def test_worker_reads_each_selected_filter_from_the_python_import(self):
+        imported = self.ingest()
+        views = reference_views(4)
+        for mask, view in views.items():
+            for item in VARIANTS:
+                view["variants"][item] = f"<section>{mask} {item}</section>"
+        member_reference_publication.import_member_references(self.member, views, source(4), self.read_owner)
+        reader = r"""
+          const assert = require('node:assert/strict');
+          const { DatabaseSync } = require('node:sqlite');
+          const { modules } = require('./tests/helpers/cloud-worker-modules.cjs');
+          const reference = modules().load('new-a-member-reference');
+          const db = new DatabaseSync(process.argv[1], { readOnly: true });
+          const source = JSON.parse(process.argv[2]);
+          const read = reference.createMemberReferenceReader({ withSession(constraint) {
+            assert.equal(constraint, 'first-primary');
+            return { prepare(sql) { return { bind(...values) {
+              return { first: async () => db.prepare(sql).get(...values) ?? null,
+                all: async () => ({ results: db.prepare(sql).all(...values) }) };
+            } }; } };
+          } });
+          (async () => {
+            for (const mask of [0, 1, 2, 3]) {
+              const selected = await read.capture(source, mask);
+              for (const level of ['defensive', 'medium', 'return_priority']) {
+                for (const item of ['dashboard.' + level, 'analytics.' + level]) {
+                  assert.equal(await selected.read(item), '<section>' + mask + ' ' + item + '</section>');
+                }
+              }
+            }
+            assert.equal(await read(source, 'dashboard.medium'), '<section>0 dashboard.medium</section>');
+            db.close();
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+        """
+        checked = subprocess.run(
+            ["node", "-e", reader, str(self.member_path), imported["identity"]],
+            cwd=REPO, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_same_owner_v12_reference_is_additive_and_preserves_prior_bytes_and_markers(self):
         self.ingest()
         owner_before = self.read_owner()
         member_before = read_member_marker(self.member)
-        original = {"source": source(4), "variants": {
-            **{item: "<section>old reference</section>" for item in VARIANTS},
-            **{item: "[{},{},{}]" if item == "data.analytics" else "[]" for item in DATA_VARIANTS},
-        }}
+        original = reference_views(4)
+        legacy, parts = member_reference_publication.validated_display(original[0], source(4))
+        legacy = json.loads(legacy)
+        del legacy["filter"]
         old_identities = []
-        for schema in ("NEW_A_MEMBER_REFERENCE_V2", "NEW_A_MEMBER_REFERENCE_V3",
-                       "NEW_A_MEMBER_REFERENCE_V4", "NEW_A_MEMBER_REFERENCE_V5", "NEW_A_MEMBER_REFERENCE_V6",
-                       "NEW_A_MEMBER_REFERENCE_V7", "NEW_A_MEMBER_REFERENCE_V8", "NEW_A_MEMBER_REFERENCE_V9",
-                       "NEW_A_MEMBER_REFERENCE_V10"):
-            with patch.object(member_reference_publication, "SCHEMA", schema):
-                member_reference_publication.import_member_reference(self.member, original, source(4), self.read_owner)
-            old_identities.append(encode(source(4)) + "\n" + schema)
+        for version in range(2, 12):
+            schema = f"NEW_A_MEMBER_REFERENCE_V{version}"
+            text = encode({**legacy, "schema": schema})
+            identity = encode(source(4)) + "\n" + schema
+            self.member.query(member_publisher._INSERT_MANIFEST, (identity, sha(text), text))
+            for idx, part in enumerate(parts):
+                self.member.query(member_publisher._INSERT_PART, (identity, "analytics", idx, part))
+            self.member.query(member_publisher._INSERT_PART,
+                              (identity, "analytics", READY_INDEX, encode({"digest": sha(text)})))
+            old_identities.append(identity)
+
         def retained_older():
             return [(self.member.query("SELECT * FROM private_projection_manifest WHERE identity=?", (identity,)),
                      self.member.query("SELECT * FROM private_projection_part WHERE identity=? ORDER BY kind,idx", (identity,)))
                     for identity in old_identities]
         old_bytes = retained_older()
         updated = copy.deepcopy(original)
-        updated["variants"]["dashboard.defensive"] = "<section>Monthly sizing</section>"
+        for view in updated.values():
+            view["variants"]["dashboard.defensive"] = "<section>Calendar</section>"
         # A changed owner leaves a resumable staged namespace, never a READY marker.
         new_identity = encode(source(4)) + "\n" + REFERENCE_SCHEMA
         ready_sql = "SELECT json FROM private_projection_part WHERE identity=? AND kind='analytics' AND idx=?"
-        reads = iter((source(4), source(5)))
+        # Interrupt the third condition after its parts, leaving both it and the default unselected.
+        reads = iter([source(4)] * 7 + [source(5)])
         with self.assertRaisesRegex(ValueError, "owner generation changed before reference selection"):
-            member_reference_publication.import_member_reference(self.member, updated, source(4), lambda: next(reads))
+            member_reference_publication.import_member_references(self.member, updated, source(4), lambda: next(reads))
         self.assertEqual(self.member.query(ready_sql, (new_identity, READY_INDEX)), [])
+        self.assertEqual(self.member.query(ready_sql, (new_identity + "\nfilter=3", READY_INDEX)), [])
+        for mask in (1, 2):
+            self.assertEqual(len(self.member.query(ready_sql, (new_identity + f"\nfilter={mask}", READY_INDEX))), 1)
         self.assertEqual(retained_older(), old_bytes)
         self.assertEqual(read_member_marker(self.member), member_before)
-        result = member_reference_publication.import_member_reference(self.member, updated, source(4), self.read_owner)
-        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V11")
-        self.assertEqual(result["source"], source(4))
+        result = member_reference_publication.import_member_references(self.member, updated, source(4), self.read_owner)
+        self.assertEqual(REFERENCE_SCHEMA, "NEW_A_MEMBER_REFERENCE_V12")
+        self.assertEqual(len({record["manifest_sha256"] for record in result.values()}), 4)
+        marks = self.member.query(
+            "SELECT identity FROM private_projection_part WHERE idx=? AND identity LIKE ? ORDER BY rowid",
+            (READY_INDEX, new_identity + "%"),
+        )
+        self.assertEqual([row["identity"] for row in marks],
+                         [new_identity + f"\nfilter={mask}" for mask in (1, 2, 3)] + [new_identity])
         self.assertEqual(retained_older(), old_bytes)
         self.assertEqual(self.read_owner(), owner_before)
         self.assertEqual(read_member_marker(self.member), member_before)
-        manifest, = self.member.query("SELECT json FROM private_projection_manifest WHERE identity=?", (new_identity,))
-        self.assertEqual(json.loads(manifest["json"])["schema"], REFERENCE_SCHEMA)
-        marker, = self.member.query(ready_sql, (new_identity, READY_INDEX))
-        self.assertEqual(json.loads(marker["json"]), {"digest": result["manifest_sha256"]})
-        self.assertEqual(member_reference_publication.import_member_reference(
-            self.member, updated, source(4), self.read_owner), result)
+        for mask, record in result.items():
+            self.assertEqual(record["source"], source(4))
+            identity = new_identity + (f"\nfilter={mask}" if mask else "")
+            manifest, = self.member.query("SELECT json FROM private_projection_manifest WHERE identity=?", (identity,))
+            self.assertEqual(json.loads(manifest["json"])["schema"], REFERENCE_SCHEMA)
+            self.assertEqual(json.loads(manifest["json"])["filter"], mask)
+            marker, = self.member.query(ready_sql, (identity, READY_INDEX))
+            self.assertEqual(json.loads(marker["json"]), {"digest": record["manifest_sha256"]})
+        from_receipt = json.loads(json.dumps(source(4), sort_keys=True))
+        self.assertEqual(member_reference_publication.import_member_references(
+            self.member, updated, from_receipt, self.read_owner), result)
         changed_again = copy.deepcopy(updated)
-        changed_again["variants"]["dashboard.return_priority"] = "<section>replacement rejected</section>"
+        changed_again[2]["variants"]["dashboard.return_priority"] = "<section>replacement rejected</section>"
         with self.assertRaisesRegex(ValueError, "manifest readback differs"):
-            member_reference_publication.import_member_reference(self.member, changed_again, source(4), self.read_owner)
+            member_reference_publication.import_member_references(self.member, changed_again, source(4), self.read_owner)
         self.assertEqual(retained_older(), old_bytes)
 
     def test_publication_rejects_mismatched_owner_revision_or_run_date_before_build(self):
@@ -751,7 +937,7 @@ class MemberPublisherTest(unittest.TestCase):
         self.assertEqual(read_member_marker(self.member)["identity"], encode(source(4)))
         self.assertEqual(read(receipt_path), previous)
         self.assertEqual(observer.call_count, 2)
-        self.assertEqual(builder.call_count, 2)
+        self.assertEqual(builder.call_count, 5)
 
     @unittest.skipUnless(shutil.which("node"), "Node required to exercise the Worker reader")
     def test_worker_reader_serves_sqlite_import_and_withholds_superseded_generation(self):
@@ -799,11 +985,10 @@ class CompletedReferencePrivacyTests(unittest.TestCase):
         trade=["FILLED",True,["2026-11-02",100,100,10000],["2026-11-10",110,1000,0.1]]
         row={"date":"2026-11-01","symbol":"0010","companyName":"Closed company",
              "levels":[trade,trade,["UNFILLED",False,None,None]],"item":"7.2026-11-01.0010"}
-        variants={**{item:"<section>reference</section>" for item in VARIANTS},
-                  **{item:"[{},{},{}]" if item=="data.analytics" else "[]" for item in DATA_VARIANTS},
+        variants={**reference_views(20)[0]["variants"],
                   "history.closed.defensive.1":encode({"page":1,"rows":[row]}),
                   "history.closed.defensive.index":encode({"names":["Closed company"],"rows":[[row["date"],row["symbol"],0]]})}
-        return validated_display,{"source":source(20),"variants":variants},row
+        return validated_display,{"source":source(20),"variants":variants,"filter":0},row
 
     def test_completed_reference_preserves_original_selector_in_new_immutable_namespace(self):
         validate,value,row=self.fixture()

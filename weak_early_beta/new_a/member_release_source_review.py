@@ -86,6 +86,7 @@ DIVIDEND_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_LABEL_SUCCESSOR_SOURCE_REV
 DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE_REVIEW_V1"
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
+EVENT_FILTER_REVIEW_SCHEMA = "NEW_A_MEMBER_EVENT_FILTER_SUCCESSOR_SOURCE_REVIEW_V1"
 RETAINED_RUNTIME_REVIEW_SCHEMA = "NEW_A_MEMBER_RETAINED_RUNTIME_SUCCESSOR_SOURCE_REVIEW_V1"
 VISIBLE_BY_REVIEW_SCHEMA = "NEW_A_MEMBER_VISIBLE_BY_SUCCESSOR_SOURCE_REVIEW_V1"
 INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_INDIVIDUAL_HTML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -99,6 +100,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    EVENT_FILTER_REVIEW_SCHEMA,
     EVIDENCE_DATA_REVIEW_SCHEMA,
     RETAINED_RUNTIME_REVIEW_SCHEMA,
     VISIBLE_BY_REVIEW_SCHEMA,
@@ -1407,6 +1409,83 @@ _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-is
 _INDIVIDUAL_HTML_PUBLICATION_ADDITIONS = frozenset({'scripts/windows/test-issuer-html-evidence.mjs', 'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs'})
 _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256 = 'dd95988a31e035db3c971ce7af135a97b9a6c6933ada04a80dbd385fd0414774'
 
+_EVENT_FILTER_BASELINE = '0c3fe5123005bbf5201bc9a682cbc172811be06f'
+_EVENT_FILTER_PRODUCT_PATHS = frozenset({
+    'scripts/windows/test-new-a-runner.mjs',
+    'scripts/windows/weak-early-beta-daily-runner.mjs',
+    'tests/cloud_bundle_sync.test.cjs',
+    'tests/new_a_event_filter.test.cjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_push.test.cjs',
+    'tests/new_a_member_push_core.test.cjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_push_ui.test.cjs',
+    'tests/new_a_member_storage.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_role_settings_candidate.test.cjs',
+    'tests/test_new_a_event_calendar.py',
+    'tests/test_new_a_event_sources.py',
+    'tests/test_new_a_member_publisher.py',
+    'tests/test_new_a_member_push_host.py',
+    'tests/test_new_a_notification_assets.py',
+    'tests/test_new_a_zero_update_notifications.py',
+    'weak-early-beta-gate/member-migrations/0007_new_a_member_push.sql',
+    'weak-early-beta-gate/package.json',
+    'weak-early-beta-gate/scripts/build-new-a-frame.mjs',
+    'weak-early-beta-gate/scripts/build-new-a-member-frame.mjs',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-180.png',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-192.png',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-512.png',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-maskable-512.png',
+    'weak-early-beta-gate/scripts/event-calendar.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/finite-controller.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/owner-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/reference-analytics.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/frame.html',
+    'weak-early-beta-gate/scripts/new-a-ui-source/reference-analytics.cjs',
+    'weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs',
+    'weak-early-beta-gate/src/new-a-member-projection.ts',
+    'weak-early-beta-gate/src/new-a-member-push-core.ts',
+    'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+    'weak-early-beta-gate/src/new-a-member-push.ts',
+    'weak-early-beta-gate/src/new-a-member-reference.ts',
+    'weak-early-beta-gate/src/new-a-member-services.ts',
+    'weak-early-beta-gate/src/new-a-member-storage.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak_early_beta/new_a/event_calendar.py',
+    'weak_early_beta/new_a/event_sources.py',
+    'weak_early_beta/new_a/member_publication.py',
+    'weak_early_beta/new_a/member_push_host.py',
+    'weak_early_beta/new_a/member_reference_publication.py',
+    'weak_early_beta/new_a/notifications.py',
+})
+_EVENT_FILTER_ADDITIONS = frozenset({
+    'tests/new_a_event_filter.test.cjs',
+    'tests/new_a_member_push.test.cjs',
+    'tests/new_a_member_push_core.test.cjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_push_ui.test.cjs',
+    'tests/test_new_a_event_calendar.py',
+    'tests/test_new_a_event_sources.py',
+    'tests/test_new_a_member_push_host.py',
+    'weak-early-beta-gate/member-migrations/0007_new_a_member_push.sql',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-180.png',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-192.png',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-512.png',
+    'weak-early-beta-gate/scripts/cloud-app-icons/cloud-maskable-512.png',
+    'weak-early-beta-gate/scripts/event-calendar.cjs',
+    'weak-early-beta-gate/src/new-a-member-push-core.ts',
+    'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+    'weak-early-beta-gate/src/new-a-member-push.ts',
+    'weak_early_beta/new_a/event_calendar.py',
+    'weak_early_beta/new_a/event_sources.py',
+    'weak_early_beta/new_a/member_push_host.py',
+})
+_EVENT_FILTER_PRODUCT_SHA256 = '991a50d908bb06aaf5f9d3fa655a14ff09806ebbacf16a524fdc856486f24e6a'
+
 _EVIDENCE_DATA_BASELINE = '41d4789283366bf6d09ec6a7219cd80a03992489'
 _EVIDENCE_DATA_PRODUCT_PATHS = frozenset({
     'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
@@ -1590,7 +1669,18 @@ _HISTORY_CAPACITY_PRODUCT_PATHS = frozenset({
 _HISTORY_CAPACITY_PRODUCT_SHA256 = 'bda908770871a6fce3931db6ec94aa441a4ca534abc4c1a297c39d69a63d520b'
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _EVIDENCE_DATA_BASELINE:
+    if baseline == _EVENT_FILTER_BASELINE:
+        if (not _EVENT_FILTER_PRODUCT_PATHS or not _EVENT_FILTER_ADDITIONS
+                or not _EVENT_FILTER_ADDITIONS <= _EVENT_FILTER_PRODUCT_PATHS
+                or not re.fullmatch(r"[a-f0-9]{64}", _EVENT_FILTER_PRODUCT_SHA256 or "")):
+            raise ValueError("Event filter product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_EVENT_FILTER_ADDITIONS)
+        if paths != _EVENT_FILTER_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Event filter successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _EVENT_FILTER_PRODUCT_PATHS) != _EVENT_FILTER_PRODUCT_SHA256:
+            raise ValueError("Event filter successor differs from the reviewed bytes")
+        schema = EVENT_FILTER_REVIEW_SCHEMA
+    elif baseline == _EVIDENCE_DATA_BASELINE:
         if (not _EVIDENCE_DATA_PRODUCT_PATHS or not _EVIDENCE_DATA_ADDITIONS
                 or not _EVIDENCE_DATA_ADDITIONS <= _EVIDENCE_DATA_PRODUCT_PATHS
                 or not re.fullmatch(r"[a-f0-9]{64}", _EVIDENCE_DATA_PRODUCT_SHA256 or "")):
@@ -2349,7 +2439,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

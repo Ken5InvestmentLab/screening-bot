@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from weak_early_beta.new_a import member_release_source_review as review
+from weak_early_beta.new_a.approval_git import approval_blobs
 
 
 BEFORE = "a" * 40
@@ -120,6 +121,25 @@ class MemberReleaseSourceReviewTest(unittest.TestCase):
         })
         self.assertEqual(review._MONTHLY_SIZING_PRODUCT_SHA256,
                          "b208e91a5da51eb479c720dac80dadfc03a4dec88cc94e99915ee5626ada5811")
+
+    def test_event_filter_rejects_missing_or_unrelated_additions(self):
+        for additions in (frozenset(), review._EVENT_FILTER_ADDITIONS | {"unrelated.py"}):
+            with (self.subTest(additions=additions),
+                  patch.object(review, "_EVENT_FILTER_ADDITIONS", additions),
+                  patch.object(review, "_EVENT_FILTER_PRODUCT_SHA256", "f" * 64),
+                  patch.object(review, "_successor_paths", side_effect=AssertionError("invalid additions reached Git"))):
+                with self.assertRaisesRegex(ValueError, "product bytes are not pinned"):
+                    review._member_successor(Path("."), review._EVENT_FILTER_BASELINE, AFTER)
+
+    def test_event_filter_rejects_unchanged_role_only_audience(self):
+        self.old_config["name"] = review.acceptance.SERVICE
+        self.old_config["d1_databases"].append(review.MEMBER_BINDING.copy())
+        self.old_config["vars"].update(CLOUD_MEMBER_VIEW_ENABLED="true", CLOUD_MEMBER_AUDIENCE="role_only")
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with patch.object(review, "_EVENT_FILTER_BASELINE", BEFORE):
+            with self.assertRaisesRegex(ValueError, "existing tiered audience"):
+                self.inspect()
 
     def test_monthly_sizing_rejects_missing_or_unrelated_additions(self):
         for additions in (frozenset(), review._MONTHLY_SIZING_ADDITIONS | {"unrelated.py"}):
@@ -3008,6 +3028,70 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_XML_PUBLICATION", review.XML_PUBLICATION_REVIEW_SCHEMA,
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
+
+    def test_event_filter_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._EVENT_FILTER_BASELINE, '0c3fe5123005bbf5201bc9a682cbc172811be06f')
+        self.assertEqual(review.EVENT_FILTER_REVIEW_SCHEMA, "NEW_A_MEMBER_EVENT_FILTER_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._EVENT_FILTER_ADDITIONS, {
+            'tests/new_a_event_filter.test.cjs',
+            'tests/new_a_member_push.test.cjs',
+            'tests/new_a_member_push_core.test.cjs',
+            'tests/new_a_member_push_dispatch.test.cjs',
+            'tests/new_a_member_push_ui.test.cjs',
+            'tests/test_new_a_event_calendar.py',
+            'tests/test_new_a_event_sources.py',
+            'tests/test_new_a_member_push_host.py',
+            'weak-early-beta-gate/member-migrations/0007_new_a_member_push.sql',
+            'weak-early-beta-gate/scripts/cloud-app-icons/cloud-180.png',
+            'weak-early-beta-gate/scripts/cloud-app-icons/cloud-192.png',
+            'weak-early-beta-gate/scripts/cloud-app-icons/cloud-512.png',
+            'weak-early-beta-gate/scripts/cloud-app-icons/cloud-maskable-512.png',
+            'weak-early-beta-gate/scripts/event-calendar.cjs',
+            'weak-early-beta-gate/src/new-a-member-push-core.ts',
+            'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+            'weak-early-beta-gate/src/new-a-member-push.ts',
+            'weak_early_beta/new_a/event_calendar.py',
+            'weak_early_beta/new_a/event_sources.py',
+            'weak_early_beta/new_a/member_push_host.py',
+        })
+        self.assertEqual(review._EVENT_FILTER_PRODUCT_SHA256,
+                         "991a50d908bb06aaf5f9d3fa655a14ff09806ebbacf16a524fdc856486f24e6a")
+        self.assertEqual(len(review._EVENT_FILTER_PRODUCT_PATHS), 50)
+        self.assertIn("weak-early-beta-gate/src/new-a-role-facade.ts", review._EVENT_FILTER_PRODUCT_PATHS)
+        self.assertTrue(review._EVENT_FILTER_PRODUCT_PATHS.isdisjoint(
+            review._SUCCESSOR_REVIEW_PATHS | review.acceptance.AUTH_FILES | {review.CONFIG}))
+        self.assertEqual({path for path in review._EVENT_FILTER_PRODUCT_PATHS if "/member-migrations/" in path},
+                         {"weak-early-beta-gate/member-migrations/0007_new_a_member_push.sql"})
+        with approval_blobs(self.repo):
+            self._check_disclosure_source("_EVENT_FILTER", review.EVENT_FILTER_REVIEW_SCHEMA,
+                                          review._EVENT_FILTER_PRODUCT_PATHS,
+                                          "weak-early-beta-gate/src/new-a-member-reference.ts",
+                                          additions=review._EVENT_FILTER_ADDITIONS,
+                                          other="scripts/windows/weak-early-beta-launch-preflight.mjs")
+
+    def test_event_filter_preserves_raw_binary_icon_bytes(self):
+        icons = sorted(path for path in review._EVENT_FILTER_ADDITIONS if path.endswith(".png"))
+        self.assertEqual(len(icons), 4)
+        expected = hashlib.sha256()
+        for path in icons:
+            # Synthetic binary payloads include CRLF, NUL and non-UTF-8 bytes.
+            body = b"\x89PNG\r\n\x1a\n\x00\xff" + path.encode()
+            self.write(path, body)
+            expected.update(path.encode() + b"\0" + hashlib.sha256(body).digest())
+        candidate = self.commit("Add binary icon fixtures")
+        with approval_blobs(self.repo):
+            self.assertEqual(review._successor_paths(self.repo, self.baseline, candidate,
+                                                     allowed_additions=review._EVENT_FILTER_ADDITIONS), set(icons))
+            self.assertEqual(review._product_digest(self.repo, candidate, icons), expected.hexdigest())
+            delta = review.git(self.repo, *review.review_delta(self.baseline, candidate))
+            self.assertEqual(delta.count(b"GIT binary patch\n"), len(icons))
+
+    def test_event_filter_requires_existing_tiered_audience(self):
+        self.write("weak_early_beta/new_a/notifications.py", b"proposed notice")
+        candidate = self.commit("Untiered predecessor")
+        with (patch.object(review, "_EVENT_FILTER_BASELINE", self.baseline),
+              self.assertRaisesRegex(ValueError, "existing tiered audience")):
+            review.review_member_release_source(self.repo, self.baseline, candidate)
 
     def test_evidence_data_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._EVIDENCE_DATA_BASELINE, '41d4789283366bf6d09ec6a7219cd80a03992489')

@@ -1,5 +1,6 @@
 'use strict';
 
+const { winRates } = require('../event-calendar.cjs');
 const assert = require('node:assert/strict');
 
 const PAGE_SIZE = 50;
@@ -45,7 +46,7 @@ function setPlaceholder(markup, id, content) {
   return markup.replace(target, target.slice(0, -6) + content + '</div>');
 }
 
-function analyticsReferenceMarkup({ result, preferences, latestYear }, finite) {
+function analyticsReferenceMarkup({ result, preferences, latestYear, filter }, finite) {
   const columns = [
     ['date', '日付'],
     ['cash', '現金', finite.yen],
@@ -56,6 +57,8 @@ function analyticsReferenceMarkup({ result, preferences, latestYear }, finite) {
   ];
   const daily = result.daily.map(day => columns.map(([key]) => key === 'unresolved' ? Boolean(day[key]) : day[key] ?? null));
   const metrics = result.metrics;
+  const rates = filter === undefined ? null : winRates(result, filter);
+  const displayRates = rows => rows?.map(([name, value]) => [name, value === null ? '—' : value.toFixed(2) + '%']);
   const summary = [
     ['運用レベル', finite.TRIAL_PRESETS[result.trial_policy?.id] ?? ''],
     ['開始日', result.period?.[0] ?? ''],
@@ -68,13 +71,15 @@ function analyticsReferenceMarkup({ result, preferences, latestYear }, finite) {
     ['評価損益', metrics.unrealizedProfit ?? null],
     ...(metrics.dividendIncome > 0 ? [['受取配当', metrics.dividendIncome]] : []),
     ['決済済み', metrics.closed ?? null],
-    ['勝率（%）', metrics.winRate == null ? null : metrics.winRate * 100],
+    ...(rates ? rates.map(([label, value]) => [label + '（%）', value])
+      : [['勝率（%）', metrics.winRate == null ? null : metrics.winRate * 100]]),
     ['最大下落率（%）', metrics.maxDrawdown == null ? null : metrics.maxDrawdown * 100],
   ];
   const payload = JSON.stringify({ daily, summary }).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const dailyData = '<template id="new-a-reference-daily-values">' + payload + '</template>';
 
-  let markup = finite.render({ result, preferences, latest_year: latestYear });
+  let markup = finite.render({ result, preferences, latest_year: latestYear,
+    rates:displayRates(rates), latest_rates:rates && latestYear ? displayRates(winRates(latestYear, filter)) : undefined });
   markup = setPlaceholder(markup, 'new-a-daily-chart', equityChart(result, finite));
   if (latestYear) markup = setPlaceholder(markup, 'new-a-latest-year-chart', equityChart(latestYear, finite));
   markup = setPlaceholder(markup, 'new-a-daily-table', finite.table(columns, result.daily.slice(0, PAGE_SIZE), 'daily'));

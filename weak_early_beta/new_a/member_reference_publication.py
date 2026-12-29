@@ -7,18 +7,19 @@ import subprocess
 
 from .files import file_sha, read
 from .member_publisher import (
-    _INSERT_MANIFEST, _INSERT_PART, _MANIFEST, _batches, _identity,
+    _INSERT_MANIFEST, _INSERT_PART, _MANIFEST, _batches, _identity, _write_batches,
 )
 
 
-# Keep monthly sizing separate from fixed-size displays of the same owner generation.
-SCHEMA = "NEW_A_MEMBER_REFERENCE_V11"
+# The V11 display remains immutable. V12's unfiltered marker commits all four views.
+SCHEMA = "NEW_A_MEMBER_REFERENCE_V12"
+EVENT_FILTERS = (0, 1, 2, 3)
 READY_INDEX = 10_000
 MAX_VARIANT_BYTES = 512 * 1024
 MAX_INDEX_BYTES = 1024 * 1024
 HISTORY_INDEX = 'history.index'
 MAX_PART_BYTES = 48 * 1024
-CHUNK_CHARACTERS = 12_000
+CHUNK_CHARACTERS = 24_000
 VARIANTS = {
     f"{page}.{preset}"
     for page in ("dashboard", "analytics")
@@ -43,28 +44,34 @@ def describe(text):
     return {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
 
 
+def reference_identity(source, mask):
+    require(type(mask) is int and mask in EVENT_FILTERS, "invalid reference event filter")
+    return _identity(source) + "\n" + SCHEMA + (f"\nfilter={mask}" if mask else "")
+
+
 def validated_display(value, source):
-    require(set(value) == {"source", "variants"} and value["source"] == source
+    source_identity = _identity(source)
+    require(isinstance(value, dict) and set(value) == {"source", "variants", "filter"}
+            and _identity(value["source"]) == source_identity
             and isinstance(value["variants"], dict), "shared reference display source differs")
+    mask = value["filter"]
+    require(type(mask) is int and mask in EVENT_FILTERS, "invalid reference event filter")
     items = set(value["variants"])
     fixed = VARIANTS | DATA_VARIANTS
     original = {item for item in items if re.fullmatch(r"history\.[1-9]\d{0,2}", item)}
     history_pages = len(original)
-    expected = fixed | {f"history.{page}" for page in range(1, history_pages + 1)} | (items & {HISTORY_INDEX})
+    expected = fixed | {f"history.{page}" for page in range(1, history_pages + 1)} | {HISTORY_INDEX}
     for preset in ("defensive", "medium", "return_priority"):
         prefix = "history.closed." + preset + "."
         pages = {item for item in items if item.startswith(prefix) and item != prefix + "index"}
         require(len(pages) <= 200, "completed history page limit differs")
-        if pages or prefix + "index" in items:
-            require(pages and prefix + "index" in items, "completed history index unavailable")
-            expected |= {prefix + str(page) for page in range(1, len(pages) + 1)} | {prefix + "index"}
-    require(history_pages <= 200 and items == expected, "shared reference display inventory differs")
+        require(pages and prefix + "index" in items, "completed history index unavailable")
+        expected |= {prefix + str(page) for page in range(1, len(pages) + 1)} | {prefix + "index"}
+    require(1 <= history_pages <= 200 and items == expected, "shared reference display inventory differs")
     # Free references retain only rows settled at the requested operating level.
     # Their index must be derived from exactly those rows, without hidden names.
     for level, preset in enumerate(("defensive", "medium", "return_priority")):
         prefix = "history.closed." + preset + "."
-        if prefix + "index" not in items:
-            continue
         pages = sorted((item for item in items if item.startswith(prefix) and item != prefix + "index"),
                        key=lambda item: int(item.rsplit(".", 1)[1]))
         rows = [row for item in pages for row in json.loads(value["variants"][item])["rows"]]
@@ -114,22 +121,30 @@ def validated_display(value, source):
         limit = MAX_INDEX_BYTES if item.endswith(".index") else MAX_VARIANT_BYTES
         require(descriptor["bytes"] <= limit, "shared reference display exceeds its byte limit")
         chunks = []
-        for offset in range(0, len(markup), CHUNK_CHARACTERS):
-            text = encode({"markup": markup[offset:offset + CHUNK_CHARACTERS]})
-            part = describe(text)
-            require(part["bytes"] <= MAX_PART_BYTES, "shared reference display part exceeds its byte limit")
+        offset = 0
+        while offset < len(markup):
+            # Bound the encoded JSON, including UTF-8 and escaping, without splitting a character.
+            size = min(CHUNK_CHARACTERS, len(markup) - offset)
+            while True:
+                text = encode({"markup": markup[offset:offset + size]})
+                part = describe(text)
+                if part["bytes"] <= MAX_PART_BYTES:
+                    break
+                size //= 2
+                require(size > 0, "shared reference display part exceeds its byte limit")
             chunks.append({"index": len(parts), **part})
             parts.append(text)
+            offset += size
         require(len(chunks) <= 96, "reference display requires too many parts")
         variants.append({"item": item, **descriptor, "parts": chunks})
-    manifest = encode({"schema": SCHEMA, "source": source, "variants": variants})
+    # Keep the bytes identical when replaying a source read from a sorted JSON receipt.
+    manifest = encode({"schema": SCHEMA, "source": json.loads(source_identity), "filter": mask, "variants": variants})
     require(describe(manifest)["bytes"] <= 64 * 1024, "shared reference manifest exceeds its byte limit")
     return manifest, parts
 
 
-def import_member_reference(database, value, source, read_official_ready):
-    identity = _identity(source) + "\n" + SCHEMA
-    manifest, parts = validated_display(value, source)
+def _stage_reference(database, source, read_official_ready, mask, manifest, parts):
+    identity = reference_identity(source, mask)
     signature = describe(manifest)["sha256"]
     marker = encode({"digest": signature})
     require(read_official_ready() == source, "owner generation changed before reference stage")
@@ -147,7 +162,7 @@ def import_member_reference(database, value, source, read_official_ready):
         require(existing.issubset(range(len(parts))), "unrecognized reference part exists")
         additions = [(_INSERT_PART, (identity, "analytics", index, part))
                      for index, part in enumerate(parts) if index not in existing]
-        for batch in _batches(additions):
+        for batch in _write_batches(additions):
             database.batch(batch)
     total = database.query(
         "SELECT COUNT(*) AS total FROM private_projection_part WHERE identity=? AND kind='analytics' AND idx<>?",
@@ -168,17 +183,54 @@ def import_member_reference(database, value, source, read_official_ready):
     return {"source": source, "manifest_sha256": signature, "parts": len(parts)}
 
 
-def build_member_reference(repo, node, bundle, ready_proof, directory):
-    from .dividend_ledger import prepare_payments
-    prepare_payments(repo, bundle)
+def import_member_references(database, views, source, read_official_ready):
+    """Validate the whole generation before staging anything. Select the default last."""
+    require(isinstance(views, dict) and set(views) == set(EVENT_FILTERS)
+            and all(type(key) is int for key in views), "incomplete reference event filters")
+    checked = {}
+    for mask in EVENT_FILTERS:
+        checked[mask] = validated_display(views[mask], source)
+        require(views[mask]["filter"] == mask, "reference event filter differs")
+    return {mask: _stage_reference(database, source, read_official_ready, mask, *checked[mask])
+            for mask in (1, 2, 3, 0)}
+
+
+def build_member_reference(repo, node, bundle, ready_proof, directory, *, event_calendar, event_filter):
+    require(type(event_filter) is int and event_filter in EVENT_FILTERS, "invalid reference event filter")
     builder = repo / "weak-early-beta-gate/scripts/prepare-new-a-reference-view.cjs"
     completed = subprocess.run(
         [node, str(builder), "--bundle", str(bundle), "--ready-proof", str(ready_proof),
-         "--ready-proof-sha256", file_sha(ready_proof), "--out", str(directory)],
+         "--ready-proof-sha256", file_sha(ready_proof), "--event-calendar", str(event_calendar),
+         "--event-filter", str(event_filter), "--out", str(directory)],
         cwd=repo, capture_output=True, timeout=240,
     )
     require(completed.returncode == 0, "owner reference projection build failed")
     result = directory / "reference-view.json"
     require(result.resolve(strict=True) == result and result.stat().st_size < 16 * 1024 * 1024,
             "owner reference projection exceeds its file limit")
-    return read(result)
+    value = read(result)
+    require(isinstance(value, dict) and type(value.get("filter")) is int and value["filter"] == event_filter,
+            "reference event filter differs")
+    return value
+
+
+def build_member_references(repo, node, bundle, ready_proof, directory, event_calendar):
+    """Render all filters from a single retained calendar and one verified owner observation."""
+    from .dividend_ledger import prepare_payments
+
+    event_calendar = Path(event_calendar)
+    require(event_calendar.resolve(strict=True) == event_calendar and event_calendar.is_file(),
+            "invalid reference event calendar")
+    inputs = (event_calendar, ready_proof, bundle / "manifest.json")
+    pins = tuple(file_sha(path) for path in inputs)
+    prepare_payments(repo, bundle)
+    directory.mkdir(exist_ok=True)
+    views = {}
+    for mask in EVENT_FILTERS:
+        require(tuple(file_sha(path) for path in inputs) == pins, "reference inputs changed before build")
+        views[mask] = build_member_reference(
+            repo, node, bundle, ready_proof, directory / str(mask),
+            event_calendar=event_calendar, event_filter=mask,
+        )
+        require(tuple(file_sha(path) for path in inputs) == pins, "reference inputs changed during build")
+    return views

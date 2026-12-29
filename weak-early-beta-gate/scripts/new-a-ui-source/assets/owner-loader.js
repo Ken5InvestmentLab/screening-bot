@@ -211,7 +211,7 @@
   };
  }
 
- function currentMarkup(snapshots,rows=[],{adapter,model,watchSelection,preparedCloses,dashboardYear,modelPending=false,entryPlan,preferences}={}){
+ function currentMarkup(snapshots,rows=[],{adapter,model,watchSelection,preparedCloses,dashboardYear,modelPending=false,entryPlan,preferences,schedule}={}){
   if(!snapshots.length)return '<section class="panel"><h2>最新の監視状況</h2><p>監視状況を確認できません。</p></section>';
   if(snapshots.length!==1)throw Error('current_snapshot_count');
   const s=snapshots[0];
@@ -310,7 +310,8 @@
    return {primary:candidate,markup:'<article data-reference-kind="'+esc(e.kind)+'" data-reference-symbol="'+esc(e.symbol)
     +'" data-reference-name="'+esc(names.get(e.symbol)?.companyName||e.symbol)+'">'+stock(e.symbol)
     +'<span class="badge">'+referenceLabels[e.kind]+'</span>'
-    +(reasons[e.reason]?'<small>'+esc(reasons[e.reason])+'</small>':'')+limit+detailFor(e)+'</article>'};
+    +(reasons[e.reason]?'<small>'+esc(reasons[e.reason])+'</small>':'')+limit
+    +(candidate&&schedule?schedule(e.symbol,e.reference_entry_date):'')+detailFor(e)+'</article>'};
   });
   const allCards=[...referenceRows,...eventCards];
   const primaryCards=allCards.filter(card=>card.primary),otherCards=allCards.filter(card=>!card.primary);

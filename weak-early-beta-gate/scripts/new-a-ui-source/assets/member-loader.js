@@ -8,6 +8,10 @@
   const presets = new Set(['defensive', 'medium', 'return_priority']);
   const defaultPreset = 'return_priority';
   const historyPartSize = 100;
+  const filterHeader = 'x-cloud-event-filter';
+  const filterKey = ':exclude-events-v1';
+  // Capability is established by the Worker response, never by the JSON body.
+  const eventSources = new WeakSet();
   const defaultDisplay = { theme: 'dark', font_size: null, page_size: null };
   const isToken = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   const requiresLogin = response => response.type === 'opaqueredirect' || response.status === 401;
@@ -41,12 +45,22 @@
       controller.signal.removeEventListener('abort', rejectAborted);
     }
   }
+  function matchesFilter(response, { eventFilter = 0, eventFiltersReady = false }) {
+    const echoed = response.headers?.get(filterHeader) ?? null;
+    return echoed === null ? !eventFiltersReady && eventFilter === 0 : echoed === String(eventFilter);
+  }
+
   async function read(path, options = {}) {
-    const { signal, generation, session } = options;
+    const { signal, generation, session, eventFilter = 0 } = options;
     const headers = {};
+    const market = path !== 'preferences';
+    if (market) {
+      if (!Number.isInteger(eventFilter) || eventFilter < 0 || eventFilter > 3) throw Error(unavailable);
+      headers[filterHeader] = String(eventFilter);
+    }
     if (session) headers['x-cloud-member-session'] = session;
     if (generation) headers['x-cloud-generation'] = generation;
-    return request(path, { signal, headers }, response => {
+    return request(path, { signal, headers }, async response => {
       if (response.status === 409) throw Error(changed);
       if (denied(response)) {
         const error = Error(accessDenied);
@@ -59,7 +73,12 @@
         error.status = response.status;
         throw error;
       }
-      return response.json();
+      if (market && !matchesFilter(response, options)) throw Error(changed);
+      const payload = await response.json();
+      if (market && response.headers?.has(filterHeader) && payload && typeof payload === 'object') {
+        eventSources.add(payload);
+      }
+      return payload;
     });
   }
   g.NewAMemberTransport = {
@@ -105,6 +124,10 @@
       + '<li>Cloudに戻ってページを再読み込みする</li></ol></details></div>';
   }
   let selected = defaultPreset;
+  let excludedEvents = 0;
+  let accountChoice = null;
+  let legacyPreferences = false;
+  let resumingChoice = null;
   let presetStorageKey = null;
   let page = 1;
   let historyOffset = 0;
@@ -539,6 +562,160 @@
     return { summary, chart, personal, dashboard };
   }
 
+  // The server owns these three choices for authenticated members. Legacy
+  // shells and view-only guests keep the existing, isolated in-tab behavior.
+  function useAccountChoices() {
+    return document.body.dataset.memberSelection === 'v1' && document.body.dataset.page !== 'settings'
+      && !campaign?.viewOnly && !legacyPreferences;
+  }
+
+  function sameChoices(a, b) {
+    return a.preset === b.preset && a.event_filter === b.event_filter;
+  }
+
+  function changeChoices(current, edit) {
+    if (edit.preset) return { ...current, preset:edit.preset };
+    if (edit.clear) return { ...current, event_filter:0 };
+    return { ...current, event_filter:edit.enabled ? current.event_filter | edit.bit : current.event_filter & ~edit.bit };
+  }
+
+  function scopedEdit(edit) {
+    return { session:memberSession, access:memberAccess, revision:accountChoice.revision, edit };
+  }
+
+  async function selectionRequest(signal, session, access, update) {
+    const headers = { 'x-cloud-member-session':session, 'x-cloud-member-selection':'v1' };
+    if (update) headers['Content-Type'] = 'application/json';
+    return request('preferences', { headers, signal, timeout:update ? 12000 : 8000,
+      ...(update ? { method:'PUT', body:JSON.stringify(update) } : {}) }, async response => {
+      if (denied(response)) {
+        const error = Error(accessDenied);
+        error.requiresLogin = requiresLogin(response);
+        throw error;
+      }
+      if (response.status !== 200) throw Error(unavailable);
+      const saved = await response.json();
+      if (!saved || !Number.isSafeInteger(saved.revision) || saved.revision < 0 || !isToken(saved.save_binding)) throw Error(unavailable);
+      // An earlier Worker ignores the selection header and returns the display
+      // preferences. Only a valid legacy read permits the in-tab fallback.
+      if (!update && !accountChoice && !Object.hasOwn(saved, 'selection')
+          && Number.isSafeInteger(saved.preferences?.initial_cash_yen) && saved.preferences.initial_cash_yen > 0
+          && validDisplay(saved)) {
+        return { legacy:true, display:saved };
+      }
+      const { revision, selection, save_binding } = saved;
+      if (!presets.has(selection?.preset) || Object.keys(selection).length !== 2
+          || !Number.isInteger(selection.event_filter) || selection.event_filter < 0 || selection.event_filter > 3) {
+        throw Error(unavailable);
+      }
+      if (update && (revision !== update.expected_revision + 1 || !sameChoices(selection, update.selection))) {
+        throw Error(unavailable);
+      }
+      return { revision, selection, save_binding, session, access, display:saved.display };
+    });
+  }
+
+  function acceptAccountChoice(saved) {
+    if (!useAccountChoices() || saved.session !== memberSession || saved.access !== memberAccess
+        || (accountChoice && (saved.revision < accountChoice.revision
+          || (saved.revision === accountChoice.revision && !sameChoices(saved.selection, accountChoice.selection))))) {
+      throw Error(unavailable);
+    }
+    accountChoice = saved;
+    selected = saved.selection.preset;
+    excludedEvents = saved.selection.event_filter;
+    if (saved.display) applyDisplaySettings(saved.display, saved.session);
+  }
+
+  async function confirmChoices(signal, change, fresh) {
+    const session = memberSession, access = memberAccess;
+    const current = () => !signal.aborted && memberSession === session && memberAccess === access && useAccountChoices();
+    const edit = change?.session === session && change.access === access ? change.edit : null;
+    const reuse = accountChoice && accountChoice.session === session && accountChoice.access === access
+      && (edit || fresh === accountChoice);
+    let saved = reuse ? accountChoice : await selectionRequest(signal, session, access);
+    if (!current()) throw Error(unavailable);
+    if (saved.legacy) {
+      legacyPreferences = true;
+      applyDisplaySettings(saved.display, session);
+      await restorePreset(session, access);
+      return;
+    }
+    if (edit && change.revision === saved.revision) {
+      const selection = changeChoices(saved.selection, edit);
+      if (!sameChoices(selection, saved.selection)) {
+        try {
+          saved = await selectionRequest(signal, session, access, {
+            expected_revision:saved.revision, selection, save_binding:saved.save_binding,
+          });
+        } catch (error) {
+          // A timeout, lost receipt or conflict may follow a committed write.
+          // Reconcile with a single read. Only the user may request another PUT.
+          if (error.message === accessDenied || !current()) throw error;
+          if (!await verifyAccess() || !current()) throw Error(unavailable);
+          saved = await selectionRequest(signal, session, access);
+        }
+      }
+    }
+    if (!current()) throw Error(unavailable);
+    acceptAccountChoice(saved);
+    if (edit && !sameChoices(changeChoices(saved.selection, edit), saved.selection)) return edit;
+  }
+
+  function changeSelection(scope, edit, options = {}) {
+    if (!scopeCurrent(scope) || out.hidden) return;
+    if (useAccountChoices()) {
+      if (!accountChoice) return;
+      return reloadChoices({ ...options, change:scopedEdit(edit) });
+    }
+    const next = changeChoices({ preset:selected, event_filter:excludedEvents }, edit);
+    selected = next.preset;
+    excludedEvents = next.event_filter;
+    if (edit.preset) saveChoice('', selected);
+    else saveChoice(filterKey, excludedEvents);
+    return reloadChoices(options);
+  }
+
+  function offerSelectionRetry(fieldset, scope, edit) {
+    if (!fieldset || !edit) return;
+    const notice = document.createElement('div');
+    notice.className = 'member-selection-retry';
+    notice.setAttribute('role', 'status');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'settings-secondary';
+    button.textContent = '再試行';
+    button.addEventListener('click', () => changeSelection(scope, edit));
+    notice.append('変更を保存できませんでした', button);
+    fieldset.append(notice);
+  }
+
+  function saveChoice(suffix, value) {
+    if (!presetStorageKey) return;
+    try {
+      g.sessionStorage.setItem(presetStorageKey + suffix, String(value));
+    } catch {
+      // Keep the in-page choice even if the next visibility check cannot read it.
+      presetStorageKey = null;
+    }
+  }
+
+  function readChoices() {
+    if (!presetStorageKey) return false;
+    try {
+      const level = g.sessionStorage.getItem(presetStorageKey);
+      const mask = g.sessionStorage.getItem(presetStorageKey + filterKey);
+      const nextLevel = presets.has(level) ? level : defaultPreset;
+      const nextFilter = /^[0-3]$/.test(mask) ? Number(mask) : 0;
+      if (nextLevel === selected && nextFilter === excludedEvents) return false;
+      selected = nextLevel;
+      excludedEvents = nextFilter;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function restorePreset(session, access) {
     try {
       const storage = g.sessionStorage;
@@ -548,8 +725,7 @@
       if (memberSession !== session || memberAccess !== access) return;
       const scope = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
       presetStorageKey = 'cloud-operating-level:' + scope;
-      const saved = storage.getItem(presetStorageKey);
-      if (presets.has(saved)) selected = saved;
+      readChoices();
     } catch {
       // The picker still works on the current page when storage is unavailable.
     }
@@ -561,11 +737,15 @@
   }
   systemTheme?.addEventListener?.('change', paintTheme);
 
+  function validDisplay(saved) {
+    const { revision, view_preferences:view } = saved ?? {};
+    return Number.isSafeInteger(revision) && revision >= 0 && ['dark', 'light', 'system'].includes(view?.theme)
+      && ['x-small', 'small', 'standard', 'large', 'x-large'].includes(view.font_size) && [20, 50, 100].includes(view.page_size);
+  }
+
   function applyDisplaySettings(saved, session) {
-    const { revision, view_preferences: view } = saved ?? {};
-    if (memberSession !== session || memberAccess === null || !Number.isSafeInteger(revision)
-      || revision < displayRevision || !['dark', 'light', 'system'].includes(view?.theme)
-      || !['x-small', 'small', 'standard', 'large', 'x-large'].includes(view.font_size) || ![20, 50, 100].includes(view.page_size)) return;
+    if (memberSession !== session || memberAccess === null || !validDisplay(saved) || saved.revision < displayRevision) return;
+    const { revision, view_preferences:view } = saved;
     const sizeChanged = display.page_size !== view.page_size;
     display = view;
     displayRevision = revision;
@@ -585,7 +765,7 @@
     stopHistory();
     // Keep just the user's controls on a generation conflict, never rows or credentials on disk.
     pendingSearch = message === changed && memberSession
-      ? { session:memberSession, access:memberAccess, query:historyQuery, selected } : null;
+      ? { session:memberSession, access:memberAccess, query:historyQuery, selected, excludedEvents } : null;
     newerPublication = false;
     retry.textContent = '再試行';
     historyQuery = { ...initialHistoryQuery };
@@ -596,6 +776,10 @@
     memberSession = null;
     memberAccess = null;
     selected = defaultPreset;
+    excludedEvents = 0;
+    accountChoice = null;
+    resumingChoice = null;
+    legacyPreferences = false;
     presetStorageKey = null;
     display = defaultDisplay;
     displayRevision = -1;
@@ -684,10 +868,13 @@
         memberSession = session;
         memberAccess = access;
         if (newSession && document.body.dataset.page !== 'settings') {
-          await restorePreset(session, access);
+          if (!useAccountChoices()) await restorePreset(session, access);
           if (pendingSearch?.session === session && pendingSearch.access === access) {
             historyQuery = pendingSearch.query;
-            selected = pendingSearch.selected;
+            if (!useAccountChoices()) {
+              selected = pendingSearch.selected;
+              excludedEvents = pendingSearch.excludedEvents;
+            }
           }
           pendingSearch = null;
         }
@@ -706,16 +893,58 @@
     accessCheck = check.finally(() => {
       if (accessController !== controller) return;
       accessController = undefined;
-      out.hidden = document.visibilityState !== 'visible';
-      if (!out.hidden) releaseSuspendedLayout();
+      restoreVisibility();
       accessCheck = undefined;
     });
     return accessCheck;
   }
 
+  function restoreVisibility() {
+    out.hidden = document.visibilityState !== 'visible' || resumingChoice !== null;
+    if (!out.hidden) releaseSuspendedLayout();
+  }
+
+  function scopeCurrent(scope) {
+    return fundamentalPage === scope && memberSession === scope.session && memberAccess === scope.access
+      && snapshot === scope.generation && selected === scope.preset && excludedEvents === scope.eventFilter;
+  }
+
+  function scopedOptions(scope, signal) {
+    const { generation, session, preset, eventFilter, eventFiltersReady } = scope;
+    return { signal, generation, session, preset, eventFilter, eventFiltersReady };
+  }
+
   async function refreshVisibleAccess(hideUntilChecked = false) {
     const recover = snapshot === null && attempt === undefined && status.textContent === unavailable;
-    if (!await verifyAccess(hideUntilChecked)) return;
+    // A restored page can predate an edit from another tab, login or device.
+    // Keep it hidden until both the current identity and saved choices agree.
+    const restoring = hideUntilChecked && useAccountChoices() && accountChoice && fundamentalPage;
+    if (restoring) {
+      if (resumingChoice === restoring) return;
+      resumingChoice = restoring;
+      try {
+        if (!await verifyAccess(true) || !scopeCurrent(restoring)) return;
+        const saved = await selectionRequest(attempt.signal, restoring.session, restoring.access);
+        if (!scopeCurrent(restoring)) return;
+        acceptAccountChoice(saved);
+        if (restoring.preset !== selected || restoring.eventFilter !== excludedEvents) {
+          return reloadChoices({ fresh:saved });
+        }
+      } catch (error) {
+        if (fundamentalPage === restoring) {
+          clearDisplay(error.message === accessDenied ? accessDenied : '運用条件を確認できませんでした', error.requiresLogin);
+        }
+        return;
+      } finally {
+        if (resumingChoice === restoring) {
+          resumingChoice = null;
+          restoreVisibility();
+        }
+      }
+    } else {
+      if (!await verifyAccess(hideUntilChecked)) return;
+      if (hideUntilChecked && attempt && !useAccountChoices() && readChoices()) return reloadChoices();
+    }
     if (recover && snapshot === null && attempt === undefined && status.textContent === unavailable) return load();
     const scope = fundamentalPage;
     if (!scope || publicationCheck || document.visibilityState !== 'visible'
@@ -723,13 +952,14 @@
     // Keep the 30-second access check independent of this infrequent, body-free request.
     lastPublicationCheck = Date.now();
     publicationCheck = scope;
-    const current = () => fundamentalPage === scope && memberSession === scope.session
-      && memberAccess === scope.access && snapshot === scope.generation;
+    const current = () => scopeCurrent(scope);
     try {
       const response = await request('history.json?page=1', { method:'HEAD', signal:attempt.signal, timeout:8000,
-        headers:{ 'x-cloud-member-session':scope.session, 'x-cloud-publication':'check' } });
+        headers:{ 'x-cloud-member-session':scope.session, 'x-cloud-publication':'check',
+          [filterHeader]:String(scope.eventFilter) } });
       if (!current()) return;
       if (denied(response)) return clearDisplay(accessDenied, requiresLogin(response));
+      if (!matchesFilter(response, scope)) return;
       const generation = response.headers.get('x-cloud-generation');
       const asOf = response.headers.get('x-cloud-published-as-of');
       if (response.status !== 204 || !isToken(generation) || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return;
@@ -833,8 +1063,7 @@
     const ui = g.NewAMemberPresentation;
     const keys = Object.keys(initialHistoryQuery);
     const inputs = Object.fromEntries(keys.map(key => [key, controls.querySelector('[data-history-filter="' + key + '"]')]));
-    const current = () => historySearch === state && scope.generation === snapshot
-      && scope.session === memberSession && memberAccess === scope.access;
+    const current = () => historySearch === state && scopeCurrent(scope);
     const updateScope = rows => {
       const entries = new Map(dashboardItems);
       for (const row of rows) if (row.item && !entries.has(row.item)) entries.set(row.item, row);
@@ -865,7 +1094,7 @@
       target.setAttribute('aria-busy', 'true');
       try {
         if (!await verifyAccess() || !active()) return;
-        const options = { signal: controller.signal, generation: scope.generation, session: scope.session,preset:scope.preset };
+        const options = scopedOptions(scope, controller.signal);
         if (state.index === null) {
           const markup = await readReference(historyReference(scope,'index'), options);
           if (!active()) return;
@@ -974,12 +1203,11 @@
     const controller = new AbortController();
     const current = { controller, button, dialog: null };
     openFundamental = current;
-    const active = () => openFundamental === current && fundamentalPage === scope && button.isConnected
-      && memberAccess === scope.access && scope.generation === snapshot && scope.session === memberSession
-      && scope.rows.get(item) === row;
+    const active = () => openFundamental === current && scopeCurrent(scope)
+      && button.isConnected && scope.rows.get(item) === row;
     button.setAttribute('aria-busy', 'true');
     try {
-      const options = { signal:controller.signal,generation:scope.generation,session:scope.session };
+      const options = scopedOptions(scope, controller.signal);
       const response = scope.access === 'free'
         ? await g.NewAMemberTransport.reference('history.fundamental.'+scope.preset+'.'+item,options)
         : await g.NewAMemberTransport.fundamental(item,options);
@@ -1039,7 +1267,8 @@
 
   async function openSettings(target, message, context) {
     const session = memberSession;
-    const active = () => context.active() && memberSession === session && memberAccess !== null;
+    const access = memberAccess;
+    const active = () => context.active() && memberSession === session && memberAccess === access && access !== null;
     if (campaign?.viewOnly) {
       if (active()) message.textContent = 'オープンβテストの閲覧専用です。設定を保存するにはDiscordサーバーへの参加が必要です。';
       return;
@@ -1048,6 +1277,15 @@
     if (!active()) return;
     await g.mountMemberSettings(target, message, {
       ...context, active, session, verifyAccess,
+      readSelection: document.body.dataset.memberSelection === 'v1' ? async () => {
+        try {
+          const saved = await selectionRequest(context.signal, session, access);
+          return active() ? saved.selection : null;
+        } catch (error) {
+          if (active() && error.message === accessDenied) clearDisplay(accessDenied, error.requiresLogin);
+          throw error;
+        }
+      } : null,
       accessDenied: reauthenticate => clearDisplay(accessDenied, reauthenticate),
       onLoaded: saved => applyDisplaySettings(saved, session),
       onSaved: saved => applyDisplaySettings(saved, session),
@@ -1070,8 +1308,7 @@
     let requestedOffset = historyOffset;
     let loaded;
     let knownPageCount;
-    const active = () => isDashboardActive() && scope.generation === snapshot
-      && scope.session === memberSession && memberAccess === scope.access;
+    const active = () => isDashboardActive() && scopeCurrent(scope);
 
     function renderHistory(number, offset, { history, referenceRows }, restoreFocus = false) {
       stopHistorySearch();
@@ -1127,7 +1364,7 @@
       const controller = new AbortController();
       historyAttempt = controller;
       const current = () => active() && historyAttempt === controller;
-      const options = { signal: controller.signal, generation: scope.generation, session: scope.session,preset:scope.preset };
+      const options = scopedOptions(scope, controller.signal);
       if (restoreFocus) panel.focus();
       region.replaceChildren();
       region.setAttribute('aria-busy', 'true');
@@ -1182,7 +1419,79 @@
     }
   }
 
-  async function load({ restorePresetFocus = false } = {}) {
+  function reloadChoices(options) {
+    page = 1;
+    historyOffset = 0;
+    snapshot = null;
+    return load(options);
+  }
+
+  function mountEventFilters(fieldset, scope, focused) {
+    if (!fieldset || !scope.eventFiltersReady) return;
+    const wrap = document.createElement('div');
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', '除外条件');
+    wrap.className = 'member-event-filters';
+    let restore;
+    for (const [bit, label] of [[1, '権利落ち日を除外'], [2, '決算跨ぎを除外']]) {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.dataset.excludeEvent = String(bit);
+      control.setAttribute('role', 'switch');
+      control.setAttribute('aria-checked', String(Boolean(scope.eventFilter & bit)));
+      control.setAttribute('aria-label', label);
+      const knob = document.createElement('span');
+      knob.setAttribute('aria-hidden', 'true');
+      control.append(knob, label);
+      control.addEventListener('click', () => {
+        if (!control.isConnected) return;
+        return changeSelection(scope, { bit, enabled:!(scope.eventFilter & bit) },
+          { restoreEventFocus:document.activeElement === control ? bit : null });
+      });
+      if (focused === bit) restore = control;
+      wrap.append(control);
+    }
+    fieldset.append(wrap);
+    if (document.activeElement === document.body) restore?.focus({ preventScroll:true });
+  }
+
+  // After rollback or an unavailable filtered publication the user can explicitly
+  // return to the default. Never substitute its results for a filtered request.
+  function offerDefaultFilter(options) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'settings-secondary';
+    button.textContent = '除外なしで表示';
+    button.addEventListener('click', () => {
+      if (button.isConnected) return reloadChoices(options);
+    });
+    status.append(' ', button);
+  }
+
+  function arrangeEventFlags(fragment) {
+    for (const box of fragment.querySelectorAll('[data-common-entry-rules]')) {
+      const order = box.querySelector(':scope > .cloud-entry-next-order');
+      const list = box.querySelector(':scope > ul');
+      if (!order || !list) continue;
+      const detail = document.createElement('details');
+      detail.className = 'event-rule-detail';
+      const summary = document.createElement('summary');
+      summary.textContent = '判定条件を見る';
+      list.before(detail);
+      detail.append(summary, list);
+      const note = box.querySelector(':scope > p.note');
+      if (note) detail.append(note);
+    }
+    const targets = fragment.querySelectorAll('article[data-reference-kind="ENTRY_CANDIDATE"], #new-a-model-holdings tbody tr.cloud-current-row > td');
+    for (const card of targets) {
+      const detail = card.querySelector(':scope > .cloud-stock-detail');
+      for (const badge of card.querySelectorAll('.member-schedule')) {
+        card.insertBefore(badge,detail);
+      }
+    }
+  }
+
+  async function load({ restorePresetFocus = false, restoreEventFocus, resetFilterKey, change, fresh } = {}) {
     stopHistory();
     updateHistorySize = undefined;
     clearFundamentalPage();
@@ -1197,20 +1506,36 @@
     out.replaceChildren();
     retry.hidden = true;
     showInvite();
-    status.textContent = '読込中';
+    status.textContent = change ? '運用条件を保存中' : '読込中';
     if (!await verifyAccess() || !active()) return;
 
+    if (!useAccountChoices() && resetFilterKey === presetStorageKey) {
+      excludedEvents = 0;
+      saveChoice(filterKey, 0);
+    }
     const mode = document.body.dataset.page;
     const free = memberAccess === 'free';
     if (free && !campaign && mode !== 'settings') showInvite('free');
     const analytics = mode === 'analytics';
     const freeHome = free && mode === 'home';
+    let retryEdit;
+    if (useAccountChoices()) {
+      try {
+        retryEdit = await confirmChoices(signal, change, fresh);
+        if (!active()) return;
+        status.textContent = '読込中';
+      } catch (error) {
+        if (active()) clearDisplay(error.message === accessDenied ? accessDenied
+          : change ? '保存結果を確認できませんでした' : '運用条件を確認できませんでした', error.requiresLogin);
+        return;
+      }
+    }
     try {
       if (mode === 'settings') {
         await openSettings(out, status, { signal, active });
         return;
       }
-      if (displayRevision < 0 && !campaign?.viewOnly) {
+      if (displayRevision < 0 && !campaign?.viewOnly && !useAccountChoices()) {
         const session = memberSession;
         // Preferences are independent of market data and must not delay the cards.
         void g.NewAMemberTransport.preferences({ signal, session })
@@ -1220,14 +1545,14 @@
           });
       }
 
-      const options = { signal, generation: snapshot, session: memberSession,preset:selected };
+      const options = { signal, generation:snapshot, session:memberSession, preset:selected, eventFilter:excludedEvents };
       const [reference, history] = await Promise.all([
-        analytics ? analyticsOverview(selected, options, !free)
+        analytics ? analyticsOverview(selected, options, !free && !options.eventFilter)
           : freeHome ? null : optionalReference('dashboard.' + selected, options),
         freeHome ? g.NewAMemberTransport.history(page, options) : null,
       ]);
       if (!active()) return;
-      if (free && analytics && !reference) throw Error(unavailable);
+      if (!reference && !freeHome && (free || options.eventFilter)) throw Error(unavailable);
       const legacyDashboard = !free && reference === null;
       const projection = legacyDashboard ? await legacyProjection(options, analytics) : {};
       if (!active()) return;
@@ -1247,7 +1572,9 @@
 
       snapshot = source.generation;
       const dashboardAnalyses = display?.items ?? new Map();
-      const scope = { asOf:source.as_of,generation:snapshot,session:memberSession,rows:dashboardAnalyses,access:memberAccess,preset:selected };
+      const scope = { asOf:source.as_of, generation:snapshot, session:memberSession, rows:dashboardAnalyses,
+        access:memberAccess, preset:selected, eventFilter:options.eventFilter,
+        eventFiltersReady:!legacyDashboard && eventSources.has(source) };
       fundamentalPage = scope;
       out.innerHTML = g.NewAMemberPresentation.view({
         mode,
@@ -1265,23 +1592,23 @@
       });
       if (display) {
         const target = document.getElementById('member-reference-content');
+        if (mode === 'home' && scope.eventFiltersReady) arrangeEventFlags(display.fragment);
         target.append(display.fragment);
         if (analytics) {
           const item = 'analytics.daily.' + selected;
-          g.NewAReferenceAnalytics.mount(target, () => analyticsDaily(item, options, source, active));
+          g.NewAReferenceAnalytics.mount(target, () => analyticsDaily(item, scopedOptions(scope, signal), source, active),
+            scope.eventFiltersReady ? scope.eventFilter : null);
         }
       }
       status.textContent = legacyDashboard ? '一部の表示を読み込めませんでした。' : '';
       retry.hidden = !legacyDashboard;
       const preset = document.getElementById('member-preset');
+      mountEventFilters(preset, scope, restoreEventFocus);
+      offerSelectionRetry(preset, scope, retryEdit);
       preset?.addEventListener('change', event => {
         const { value } = event.target;
         if (!presets.has(value) || value === selected) return;
-        selected = value;
-        if (presetStorageKey) {
-          try { g.sessionStorage.setItem(presetStorageKey, selected); } catch {}
-        }
-        load({ restorePresetFocus: event.target === document.activeElement });
+        return changeSelection(scope, { preset:value }, { restorePresetFocus:event.target === document.activeElement });
       });
       if (restorePresetFocus && document.activeElement === document.body) {
         preset?.querySelector('input:checked')?.focus();
@@ -1290,6 +1617,9 @@
 
     } catch (error) {
       if (!active()) return;
+      const allowDefault = excludedEvents !== 0 && error.message !== accessDenied;
+      const resetOptions = useAccountChoices() && accountChoice
+        ? { change:scopedEdit({ clear:true }) } : { resetFilterKey:presetStorageKey };
       if (freeHome && error.message !== accessDenied
         && await verifyAccess() && active() && memberAccess === 'free') {
         snapshot = null;
@@ -1298,9 +1628,11 @@
         out.innerHTML = g.NewAMemberPresentation.freeHome();
         status.textContent = error.message === changed ? changed : '終了済みの検出履歴を読み込めませんでした。';
         retry.hidden = false;
-        return;
+      } else {
+        if (!active()) return;
+        clearDisplay([changed, accessDenied].includes(error.message) ? error.message : unavailable, error.requiresLogin);
       }
-      if (active()) clearDisplay([changed, accessDenied].includes(error.message) ? error.message : unavailable, error.requiresLogin);
+      if (allowDefault) offerDefaultFilter(resetOptions);
     }
   }
 

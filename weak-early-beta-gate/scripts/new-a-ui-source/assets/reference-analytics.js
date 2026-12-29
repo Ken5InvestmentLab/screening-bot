@@ -74,10 +74,28 @@
     );
   }
 
-  function mount(root, loadDaily) {
+  function showEventResults(root, eventFilter) {
+    for (const panel of root.querySelectorAll('[aria-labelledby="analytics-overview"], [aria-labelledby="analytics-latest-year"]')) {
+      panel.classList.add('member-event-analytics');
+      for (const label of panel.querySelectorAll('.kpi small')) {
+        if (label.textContent === '株価のみの勝率') {
+          label.title = '株価のみで判定　損益0円の引き分けを除外';
+        } else if (label.textContent === '配当込み勝率' || label.textContent === '勝率') {
+          label.title = '受取配当を含めて判定　損益0円の引き分けを除外';
+        }
+      }
+    }
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = ['除外なし', '権利落ち日を除外', '決算跨ぎを除外', '権利落ち日・決算跨ぎを除外'][eventFilter];
+    return badge;
+  }
+
+  function mount(root, loadDaily, eventFilter = null) {
     root.querySelector('section[aria-labelledby="analytics-export"]')?.remove();
     // The retained overview predates display-only account settings. Update the
     // member presentation without changing the published simulation or Free view.
+    const badge = eventFilter === null ? null : showEventResults(root, eventFilter);
     const summary = root.querySelector('#cloud-applied-summary');
     const conditions = summary?.closest('details');
     const heading = conditions?.querySelector('summary');
@@ -85,10 +103,23 @@
       heading.textContent = '成績の試算条件';
       showPriceLimits(summary);
       conditions.querySelector('a[href="./weak_early_beta_settings.html"]')?.remove();
-      const explanation = document.createElement('p');
-      explanation.className = 'note';
-      explanation.textContent = 'この成績は全会員共通の条件で試算しています。表示設定を変更しても成績は変わりません。';
-      heading.after(explanation);
+      if (badge) {
+        heading.after(badge);
+        const split = root.querySelector('#new-a-trial-summary')?.querySelector('br');
+        const line = split?.nextSibling;
+        if (line?.nodeType === 3 && line.textContent.startsWith('新規買付は前月末')) {
+          const note = document.createElement('p');
+          note.className = 'note';
+          note.append(line);
+          split.remove();
+          badge.after(note);
+        }
+      } else {
+        const explanation = document.createElement('p');
+        explanation.className = 'note';
+        explanation.textContent = 'この成績は全会員共通の条件で試算しています。表示設定を変更しても成績は変わりません。';
+        heading.after(explanation);
+      }
     }
     const { wholeYen } = global.NewAMemberPresentation;
     roundYenText(root, wholeYen);

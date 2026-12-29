@@ -261,6 +261,7 @@ function element(type) {
     innerHTML: '',
     children: [],
     attributes: {},
+    dataset: {},
     isConnected: true,
     get lastElementChild() { return this.children.at(-1); },
     get textContent() { return content; },
@@ -293,7 +294,7 @@ function element(type) {
 function browser(options = {}) {
   let access = 204;
   let tier = options.tier ?? 'premium';
-  let session = initialSession;
+  let session = options.session ?? initialSession;
   let interval;
   const requests = [];
   const windowEvents = {};
@@ -331,7 +332,7 @@ function browser(options = {}) {
   const freeHistoryRegion = element('div');
   const document = {
     documentElement: { dataset: {} },
-    body: { dataset: { page: options.page ?? 'home' } },
+    body: { dataset: { page: options.page ?? 'home', memberSelection:options.account ? 'v1' : undefined } },
     visibilityState: 'visible',
     events: {},
     getElementById(id) {
@@ -355,7 +356,7 @@ function browser(options = {}) {
         const children = () => typeof options.referenceElements === 'function'
           ? options.referenceElements(node.innerHTML) : options.referenceElements ?? [];
         node.content = {
-          querySelectorAll: children,
+          querySelectorAll: selector => options.referenceMatches?.(selector, node.innerHTML) ?? children(),
           querySelector: selector => options.referenceQuery?.(selector) ?? children().find(item => '#' + item.id === selector),
           get children() { return children(); },
         };
@@ -367,6 +368,7 @@ function browser(options = {}) {
   const context = {
     document,
     location: { pathname: '/weak_early_beta_latest.html', hash: options.hash ?? '' },
+    sessionStorage: options.storage, crypto: webcrypto, TextEncoder,
     IntersectionObserver: class {
       constructor(callback) { this.callback = callback; }
       observe(panel) {
@@ -382,7 +384,11 @@ function browser(options = {}) {
     AbortController,
     addEventListener(name,handler) { windowEvents[name]=handler; },
     CloudSettingsDialog:settingsDialog,
-    NewAReferenceAnalytics:{ mount(root, loadDaily) { referenceMounts.push(root); dailyLoads.push(loadDaily); } },
+    NewAReferenceAnalytics:{ mount(root, loadDaily, mask) {
+      referenceMounts.push(root);
+      dailyLoads.push(loadDaily);
+      options.analyticsFilter?.(mask);
+    } },
     structuredClone,
     performance: options.clock,
     setTimeout: options.schedule ?? (callback => setImmediate(callback)),
@@ -390,6 +396,7 @@ function browser(options = {}) {
     setInterval(handler) { interval = handler; },
     NewAMemberPresentation: {
       view: values => {
+        nodes['member-preset'].replaceChildren();
         options.capture?.(values);
         return values.reference ? 'synthetic-reference-slot'
           : values.access === 'premium' ? 'synthetic-private-content' : 'synthetic-closed-history';
@@ -778,6 +785,495 @@ function projectedElement(localName, values = {}) {
     dataset:{memberFundamental:values['data-member-fundamental']},
   };
 }
+
+const eventHeader = 'x-cloud-event-filter';
+function eventResponse(name, url, init) {
+  if (name === 'preferences') return null;
+  const mask = init.headers[eventHeader];
+  const generation = String(Number(mask) + 1).repeat(64);
+  const headers = { [eventHeader]:mask };
+  const json = data => Response.json({ ...data, generation, as_of:day }, { headers });
+  if (init.method === 'HEAD') return new Response(null, { status:204, headers:{
+    ...headers, 'x-cloud-generation':generation, 'x-cloud-published-as-of':day,
+  } });
+  const active = mask === '0';
+  if (name === 'history.json') return json({ page:1, pages:1, rows:active ? [availableAnalysis] : [] });
+  if (name === 'fundamental.json') return json(analysis);
+  if (name !== 'reference.json') return null;
+  const item = url.searchParams.get('item');
+  if (item.startsWith('history.fundamental.')) return json({ markup:JSON.stringify(analysis) });
+  if (item.endsWith('.index')) return json({ markup:JSON.stringify({
+    names:active ? ['合成'] : [], rows:active ? [[detailRow.date, detailRow.symbol, 0]] : [],
+  }) });
+  if (item.endsWith('.1')) return json(historyReference(1, active ? [detailRow] : []));
+  return json({ ...navigationView, item });
+}
+
+function eventSwitches(view) {
+  return view.nodes['member-preset'].children.find(child => child.className === 'member-event-filters')?.children ?? [];
+}
+function eventStates(view) {
+  return eventSwitches(view).map(node => node.getAttribute('aria-checked'));
+}
+async function eventPage(options = {}) {
+  const rendered = Promise.withResolvers();
+  const view = browser({
+    read:eventResponse, ...options,
+    capture(values) { options.capture?.(values); rendered.resolve(); },
+  });
+  // A single turn does not await the per-session digest used to scope sessionStorage.
+  await rendered.promise;
+  await flush();
+  return view;
+}
+
+const selectionHeader = 'x-cloud-member-selection';
+const standardChoice = { preset:'return_priority', event_filter:0 };
+const choiceDisplay = { revision:2, view_preferences:{ theme:'light', font_size:'large', page_size:50 } };
+
+function accountServer() {
+  const accounts = new Map();
+  const sessions = new Map();
+  const requests = [];
+  const service = { accounts, sessions, requests,
+    record(session) {
+      const id = sessions.get(session) ?? session;
+      if (!accounts.has(id)) accounts.set(id, { revision:0, selection:{...standardChoice} });
+      return accounts.get(id);
+    },
+    read(name, url, init) {
+      if (name !== 'preferences') return eventResponse(name, url, init);
+      const session = init.headers['x-cloud-member-session'];
+      const saved = service.record(session);
+      const binding = () => saved.revision.toString(16).padStart(64, session[0]);
+      const json = () => Response.json({ ...saved, save_binding:binding(), display:choiceDisplay });
+      const body = init.body && JSON.parse(init.body);
+      const request = { session, headers:init.headers, method:init.method ?? 'GET', body, saved, json };
+      requests.push(request);
+      if (request.method === 'GET') return service.readOverride?.(request) ?? json();
+      const commit = () => {
+        if (saved.revision !== body.expected_revision || body.save_binding !== binding()) return new Response(null, { status:409 });
+        saved.revision++;
+        saved.selection = body.selection;
+        return Response.json({ ...saved, save_binding:binding() });
+      };
+      return service.writeOverride?.(request, commit) ?? commit();
+    },
+  };
+  return service;
+}
+
+function choiceRetry(view) {
+  return view.nodes['member-preset'].children.find(child => child.className === 'member-selection-retry')?.lastElementChild;
+}
+
+test('account choices restore across tabs, devices, new logins and role changes without consulting browser storage', async () => {
+  const server = accountServer();
+  // A different session can belong to the same Discord subject.
+  server.sessions.set(nextSession, initialSession);
+  const stale = { reads:0, writes:0, getItem() { this.reads++; return '3'; }, setItem() { this.writes++; } };
+  const account = { account:true, read:server.read, storage:stale, historyOffscreen:true };
+  const home = await eventPage(account);
+  assert.match(fs.readFileSync(path.join(assets, '../frame.html'), 'utf8'), /<body[^>]*data-member-selection="v1"/);
+  assert.deepEqual(eventStates(home), ['false','false']);
+  assert.deepEqual(home.requests.slice(0,3).map(r => r.name), ['session','preferences','reference.json']);
+  assert.equal(home.requests[2].url.searchParams.get('item'), 'dashboard.return_priority');
+  assert.equal(home.document.documentElement.dataset.theme, 'light');
+  await home.nodes['member-preset'].events.change({ target:{ value:'defensive' } });
+  await eventSwitches(home)[0].events.click();
+  const analytics = await eventPage({ ...account, page:'analytics', session:nextSession, tier:'free' });
+  assert.equal(analytics.requests[2].url.searchParams.get('item'), 'analytics.overview.defensive');
+  assert.deepEqual(eventStates(analytics), ['true','false']);
+  await eventSwitches(analytics)[1].events.click();
+  home.navigateAway();
+  home.restore();
+  await flush();
+  assert.deepEqual(eventStates(home), ['true','true']);
+  assert.equal(home.requests.filter(r => r.name === 'reference.json').at(-1).init.headers[eventHeader], '3');
+  const reentered = await eventPage({ ...account, storage:undefined, session:nextSession });
+  assert.deepEqual(eventStates(reentered), ['true','true']);
+  const other = await eventPage({ ...account, session:'e'.repeat(64) });
+  assert.deepEqual(eventStates(other), ['false','false']);
+  assert.equal(other.requests[2].url.searchParams.get('item'), 'dashboard.return_priority');
+  const writes = server.requests.filter(r => r.method === 'PUT');
+  assert.deepEqual(writes.map(r => [r.session, r.body.expected_revision, r.body.selection.preset, r.body.selection.event_filter]),
+    [[initialSession,0,'defensive',0], [initialSession,1,'defensive',1], [nextSession,2,'defensive',3]]);
+  for (const request of server.requests) {
+    assert.equal(request.headers[selectionHeader], 'v1');
+    assert.equal(request.headers['x-cloud-member-session'], request.session);
+    assert.equal(request.headers[eventHeader], undefined);
+    if (request.method === 'PUT') {
+      assert.equal(request.headers['Content-Type'], 'application/json');
+      assert.deepEqual(Object.keys(request.body).sort(), ['expected_revision','save_binding','selection']);
+      assert.deepEqual(Object.keys(request.body.selection).sort(), ['event_filter','preset']);
+    }
+  }
+  assert.equal(stale.reads + stale.writes, 0);
+});
+
+test('no market result is requested before a save receipt, or made visible before a resumed selection GET', async () => {
+  const server = accountServer();
+  const home = await eventPage({ account:true, read:server.read, historyOffscreen:true });
+  const barrier = Promise.withResolvers();
+  const writing = Promise.withResolvers();
+  server.writeOverride = (request, commit) => { writing.resolve(commit); return barrier.promise; };
+  const save = eventSwitches(home)[0].events.click();
+  const commit = await writing.promise;
+  const markets = () => home.requests.filter(r => r.name === 'reference.json');
+  assert.equal(markets().length, 1);
+  assert.equal(home.nodes['member-content'].innerHTML, '');
+  barrier.resolve(commit());
+  await save;
+  assert.equal(markets().at(-1).init.headers[eventHeader], '1');
+  const checking = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  server.readOverride = ({json}) => { checking.resolve(json); return read.promise; };
+  server.record(initialSession).revision++;
+  server.record(initialSession).selection = { preset:'medium', event_filter:2 };
+  home.hide();
+  home.show();
+  const json = await checking.promise;
+  assert.ok(home.nodes['member-content'].hidden);
+  assert.equal(markets().length, 2);
+  read.resolve(json());
+  await flush();
+  assert.equal(markets().length, 3);
+  assert.equal(markets().at(-1).url.searchParams.get('item'), 'dashboard.medium');
+  assert.equal(markets().at(-1).init.headers[eventHeader], '2');
+  assert.equal(home.nodes['member-content'].hidden, false);
+  assert.equal(server.requests.filter(r => r.method === 'GET').length, 2);
+});
+
+test('selection save ambiguity is resolved by GET and only an explicit retry can apply a stale edit to the latest settings', async () => {
+  for (const failure of ['lost-receipt', 'conflict', 'malformed', 'unavailable']) {
+    const server = accountServer();
+    const home = await eventPage({ account:true, read:server.read, historyOffscreen:true });
+    server.writeOverride = ({saved}, commit) => {
+      if (failure === 'lost-receipt') { commit(); throw Error('connection_lost'); }
+      if (failure === 'conflict') {
+        saved.revision++;
+        saved.selection = { preset:'medium', event_filter:2 };
+        return new Response(null, { status:409 });
+      }
+      if (failure === 'malformed') {
+        return Response.json({ ...saved, revision:1, save_binding:initialToken });
+      }
+      return new Response(null, { status:503 });
+    };
+    await eventSwitches(home)[0].events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+    if (failure === 'lost-receipt') {
+      assert.equal(choiceRetry(home), undefined);
+      assert.deepEqual(eventStates(home), ['true','false']);
+      continue;
+    }
+    const latest = failure === 'conflict';
+    assert.deepEqual(eventStates(home), ['false',String(latest)]);
+    const last = home.requests.filter(r => r.name === 'reference.json').at(-1);
+    assert.equal(last.init.headers[eventHeader], latest ? '2' : '0');
+    assert.equal(choiceRetry(home).textContent, '再試行');
+    server.writeOverride = undefined;
+    await choiceRetry(home).events.click();
+    assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET','PUT']);
+    assert.deepEqual(server.requests.at(-1).body.selection,
+      { preset:latest ? 'medium' : 'return_priority', event_filter:latest ? 3 : 1 });
+    assert.equal(choiceRetry(home), undefined);
+  }
+});
+
+test('a failed save readback keeps content hidden and retry only reads, never replays a PUT to another account', async () => {
+  const server = accountServer();
+  const home = await eventPage({ account:true, read:server.read, historyOffscreen:true });
+  server.writeOverride = () => new Response(null, { status:503 });
+  server.readOverride = () => new Response(null, { status:503 });
+  await eventSwitches(home)[1].events.click();
+  assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+  assert.match(home.nodes['member-state'].textContent, /保存結果を確認できません/);
+  assert.equal(home.nodes['member-content'].innerHTML, '');
+  server.readOverride = undefined;
+  home.setSession(nextSession);
+  await home.nodes['member-retry'].events.click();
+  assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET','GET']);
+  assert.equal(server.requests.at(-1).session, nextSession);
+  assert.deepEqual(eventStates(home), ['false','false']);
+  assert.equal(choiceRetry(home), undefined);
+});
+
+test('changing the authenticated account during a conflicting PUT drops the old edit, binding and controls', async () => {
+  const server = accountServer();
+  const home = await eventPage({ account:true, read:server.read, historyOffscreen:true });
+  const [oldButton] = eventSwitches(home);
+  server.writeOverride = () => {
+    home.setSession(nextSession);
+    return new Response(null, { status:409 });
+  };
+  await oldButton.events.click();
+  assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT']);
+  assert.equal(home.nodes['member-content'].innerHTML, '');
+  await home.nodes['member-retry'].events.click();
+  await oldButton.events.click();
+  assert.deepEqual(server.requests.map(r => r.method), ['GET','PUT','GET']);
+  assert.equal(server.requests.at(-1).session, nextSession);
+  assert.equal(choiceRetry(home), undefined);
+  assert.deepEqual(eventStates(home), ['false','false']);
+});
+
+test('view-only campaign and old Worker never receive account selection writes, malformed new responses fail closed', async () => {
+  const guest = campaignTab(betaStart + 100, { guest:true, account:true, read:eventResponse });
+  await flush();
+  await eventSwitches(guest)[0].events.click();
+  assert.equal(guest.requests.some(call => call.name === 'preferences'), false);
+  assert.deepEqual(eventStates(guest), ['true','false']);
+  const server = accountServer();
+  const legacy = { ...choiceDisplay, preferences:{ initial_cash_yen:1000000 }, save_binding:initialToken };
+  server.readOverride = () => Response.json(legacy);
+  const home = await eventPage({ account:true, read:server.read, historyOffscreen:true });
+  await home.nodes['member-preset'].events.change({ target:{ value:'medium' } });
+  assert.deepEqual(server.requests.map(r => r.method), ['GET']);
+  assert.equal(home.requests.filter(r => r.name === 'reference.json').at(-1).url.searchParams.get('item'), 'dashboard.medium');
+  for (const invalid of [{ ...legacy, selection:null }, { ...legacy, selection:{ ...standardChoice, event_filter:4 } },
+    { ...legacy, selection:{ ...standardChoice, unknown:true } }, { ...legacy, preferences:{} },
+    { revision:0, save_binding:'wrong', selection:standardChoice }, { ...choiceDisplay }]) {
+    server.readOverride = () => Response.json(invalid);
+    const tab = browser({ account:true, read:server.read });
+    await flush();
+    assert.deepEqual(tab.requests.map(r => r.name), ['session','preferences']);
+    assert.equal(tab.nodes['member-content'].innerHTML, '');
+    assert.match(tab.nodes['member-state'].textContent, /運用条件を確認できません/);
+  }
+});
+
+test('event choices are shared between dashboard and Analytics in this account tab, including a restored page', async () => {
+  const values = new Map();
+  const storage = { getItem:key => values.get(key) ?? null, setItem:(key,value) => values.set(key, value) };
+  const home = await eventPage({ storage, historyOffscreen:true });
+  assert.deepEqual(eventStates(home), ['false','false']);
+  const [rights, earnings] = eventSwitches(home);
+  assert.deepEqual([rights, earnings].map(node => [node.getAttribute('role'), node.getAttribute('aria-label')]),
+    [['switch','権利落ち日を除外'], ['switch','決算跨ぎを除外']]);
+  home.document.activeElement = rights;
+  const loading = rights.events.click();
+  home.document.activeElement = home.document.body;
+  await loading;
+  assert.equal(eventSwitches(home)[0].focused, true);
+  assert.deepEqual(eventStates(home), ['true','false']);
+  // A detached control from an older render cannot change the active selection.
+  await earnings.events.click();
+  assert.deepEqual(eventStates(home), ['true','false']);
+  home.navigateAway();
+
+  const masks = [];
+  const analytics = await eventPage({ storage, page:'analytics', analyticsFilter:mask => masks.push(mask) });
+  assert.deepEqual(eventStates(analytics), ['true','false']);
+  await eventSwitches(analytics)[1].events.click();
+  await analytics.nodes['member-preset'].events.change({ target:{ value:'medium' } });
+  await eventSwitches(analytics)[0].events.click();
+  assert.deepEqual(masks, [1,3,3,2]);
+  assert.deepEqual(eventStates(analytics), ['false','true']);
+  assert.equal(analytics.requests.filter(call => call.name === 'reference.json').at(-1).url.searchParams.get('item'),
+    'analytics.overview.medium');
+  assert.equal(values.size, 2);
+  assert.doesNotMatch(JSON.stringify([...values]), new RegExp(initialSession));
+  assert.ok([...values].some(([key, value]) => key.endsWith(':exclude-events-v1') && value === '2'));
+
+  home.restore();
+  await flush();
+  assert.deepEqual(eventStates(home), ['false','true']);
+  const requests = home.requests.filter(call => call.name === 'reference.json');
+  assert.deepEqual(requests.map(call => call.init.headers[eventHeader]), ['0','1','2']);
+  assert.equal(requests.at(-1).url.searchParams.get('item'), 'dashboard.medium');
+  assert.equal(requests.at(-1).init.headers['x-cloud-generation'], undefined);
+  assert.ok(home.requests.filter(call => ['session','preferences'].includes(call.name))
+    .every(call => call.init.headers?.[eventHeader] === undefined));
+
+  for (const boundary of [{ session:nextSession }, { tier:'free' }]) {
+    const other = await eventPage({ storage, ...boundary });
+    assert.deepEqual(eventStates(other), ['false','false']);
+  }
+  const filter = [...values.keys()].find(key => key.endsWith(':exclude-events-v1'));
+  values.set(filter, '03');
+  assert.deepEqual(eventStates(await eventPage({ storage })), ['false','false']);
+});
+
+test('event filters require explicit capability and exact echoes without falling back to a different portfolio', async () => {
+  const retained = await eventPage({ historyOffscreen:true, read:name => name === 'reference.json' ? Response.json(navigationView) : null });
+  assert.equal(eventSwitches(retained).length, 0);
+  for (const response of [
+    () => Response.json(navigationView),
+    () => Response.json(navigationView, { headers:{ [eventHeader]:'0' } }),
+    () => new Response(null, { status:404 }),
+    () => new Response(null, { status:503 }),
+  ]) {
+    const view = await eventPage({ historyOffscreen:true, read(name, url, init) {
+      if (init.headers?.[eventHeader] === '1') return response();
+      return eventResponse(name, url, init);
+    } });
+    await eventSwitches(view)[0].events.click();
+    assert.equal(view.nodes['member-content'].innerHTML, '');
+    assert.equal(view.nodes['member-retry'].hidden, false);
+    assert.ok(view.requests.every(request => !['analytics.json','chart.json','personal.json','dashboard.json'].includes(request.name)));
+    const reset = view.nodes['member-state'].lastElementChild;
+    assert.equal(reset.textContent, '除外なしで表示');
+    await reset.events.click();
+    assert.deepEqual(eventStates(view), ['false','false']);
+    assert.equal(view.nodes['member-content'].innerHTML, 'synthetic-reference-slot');
+  }
+  const wrongDefault = browser({ read:name => name === 'reference.json'
+    ? Response.json(navigationView, { headers:{ [eventHeader]:'2' } }) : null });
+  await flush();
+  assert.equal(wrongDefault.nodes['member-content'].innerHTML, '');
+});
+
+test('switching conditions aborts prior analyses and rebuilds searchable history under the new generation for both tiers', async () => {
+  for (const tier of ['premium','free']) {
+    const pending = Promise.withResolvers();
+    const view = await eventPage({ tier, historyFilters:true, read(name, url, init) {
+      if (name === 'fundamental.json' || url.searchParams.get('item')?.startsWith('history.fundamental.')) return pending.promise;
+      return eventResponse(name, url, init);
+    } });
+    const content = view.nodes['member-content'];
+    const button = element('button');
+    button.dataset.memberFundamental = analysisItem;
+    button.closest = () => button;
+    view.historyRegion.append(button);
+    content.events.click({ target:button });
+    await flush();
+    const report = view.requests.find(r => r.name === 'fundamental.json' || r.url.searchParams.get('item')?.startsWith('history.fundamental.'));
+    assert.equal(report.init.headers[eventHeader], '0');
+    assert.equal(report.init.headers['x-cloud-generation'], '1'.repeat(64));
+    const start = view.requests.length;
+    await eventSwitches(view)[1].events.click();
+    await flush();
+    assert.ok(report.init.signal.aborted);
+    pending.resolve(eventResponse(report.name, report.url, report.init));
+    await flush();
+    assert.ok(!content.children.some(node => node.type === 'dialog'));
+    assert.deepEqual(eventStates(view), ['false','true']);
+    assert.doesNotMatch(view.historyResults.innerHTML, /234A/);
+    const filtered = view.requests.slice(start).filter(r => ['reference.json','history.json'].includes(r.name));
+    assert.ok(filtered.some(r => r.name === 'history.json'));
+    assert.ok(filtered.some(r => r.url.searchParams.get('item')?.endsWith('.index')));
+    assert.ok(filtered.every(r => r.init.headers[eventHeader] === '2'));
+    assert.ok(filtered.filter(r => r.url.searchParams.get('item')?.startsWith('history.closed.'))
+      .every(r => r.init.headers['x-cloud-generation'] === '3'.repeat(64)));
+    view.hide();
+    view.show();
+    await flush();
+    assert.equal(view.requests.find(r => r.init.method === 'HEAD').init.headers[eventHeader], '2');
+    assert.equal(view.nodes['member-state'].textContent, '');
+  }
+});
+
+test('a daily analytics table accepts only the selected event response, including on Free', async () => {
+  const data = JSON.stringify({ daily:[[day, 100, 0, 100, 0, false]] });
+  const template = projectedElement('template', { id:'new-a-reference-daily-values' });
+  template.content = { children:[], textContent:data };
+  for (const tier of ['premium','free']) {
+    let echo = true;
+    const view = await eventPage({ page:'analytics', tier,
+      referenceElements:markup => markup === 'daily-template' ? [template] : [],
+      read(name, url, init) {
+        const item = url.searchParams.get('item');
+        if (item?.startsWith('analytics.daily.')) {
+          return Response.json({ ...navigationView, item, markup:'daily-template', generation:'3'.repeat(64) },
+            { headers:echo ? { [eventHeader]:'2' } : {} });
+        }
+        return eventResponse(name, url, init);
+      },
+    });
+    await eventSwitches(view)[1].events.click();
+    assert.equal(await view.dailyLoads.at(-1)(), data);
+    const daily = view.requests.find(request => request.url.searchParams.get('item')?.startsWith('analytics.daily.'));
+    assert.equal(daily.init.headers[eventHeader], '2');
+    assert.equal(daily.init.headers['x-cloud-generation'], '3'.repeat(64));
+    echo = false;
+    assert.equal(await view.dailyLoads.at(-1)(), null);
+    assert.equal(view.nodes['member-content'].innerHTML, '');
+    assert.match(view.nodes['member-state'].textContent, /データが更新/);
+  }
+});
+
+test('active event filters identify their win rates without changing server values or counting ties', () => {
+  const context = { NewAMemberPresentation:presenter.module.exports, document:{ createElement:element } };
+  vm.runInNewContext(fs.readFileSync(path.join(assets, 'reference-analytics.js'), 'utf8'), context);
+  const labels = ['除外なし', '権利落ち日を除外', '決算跨ぎを除外', '権利落ち日・決算跨ぎを除外'];
+  const shell = fs.readFileSync(path.join(assets, '../frame.html'), 'utf8');
+  for (const [mask, label] of labels.entries()) {
+    const titles = mask & 1 ? ['勝率'] : ['配当込み勝率','株価のみの勝率'];
+    const panels = ['analytics-overview','analytics-latest-year'].map((id, index) => {
+      const names = ['純損益','年率', ...titles, ...(index ? [] : ['最大下落率']), '決済済み'];
+      const nodes = names.map(textContent => ({ textContent }));
+      const classes = new Set();
+      return { names, nodes, classes, classList:classes, querySelectorAll:selector => selector === '.kpi small' ? nodes : [] };
+    });
+    const summary = element('summary');
+    summary.after = badge => { summary.badge = badge; };
+    const applied = {
+      closest:() => ({ querySelector:selector => selector === 'summary' ? summary : null }),
+      querySelectorAll:() => [],
+    };
+    context.NewAReferenceAnalytics.mount({
+      querySelector:selector => selector === '#cloud-applied-summary' ? applied : null,
+      querySelectorAll:selector => selector.includes('analytics-overview') && selector.includes('analytics-latest-year') ? panels : [],
+    }, null, mask);
+    assert.equal(summary.badge.textContent, label);
+    for (const panel of panels) {
+      assert.ok(panel.classes.has('member-event-analytics'));
+      assert.deepEqual(panel.nodes.map(node => node.textContent), panel.names);
+      assert.ok(shell.includes('grid-template-columns:repeat(' + panel.names.length + ',minmax(0,1fr))'));
+      for (const node of panel.nodes.filter(node => node.textContent.endsWith('勝率'))) {
+        assert.match(node.title, /損益0円の引き分けを除外/);
+        assert.match(node.title, node.textContent === '株価のみの勝率' ? /株価のみ/ : /受取配当を含めて/);
+      }
+    }
+  }
+});
+
+test('event schedules stay above details for both next-entry candidates and open positions', async () => {
+  const rows = ['candidate','holding'].map(kind => {
+    const detail = element('div');
+    const schedules = ['権利落ち日','決算'].map(name => ({ kind, name }));
+    const row = element(kind);
+    row.append(detail);
+    row.querySelector = selector => selector === ':scope > .cloud-stock-detail' ? detail : null;
+    row.querySelectorAll = selector => selector === '.member-schedule' ? schedules : [];
+    row.insertBefore = (badge, target) => row.children.splice(row.children.indexOf(target), 0, badge);
+    return { row, detail, schedules };
+  });
+  const list = element('ul');
+  list.before = detail => { list.wrapper = detail; };
+  const rule = { querySelector:selector => selector === ':scope > ul' ? list
+    : selector === ':scope > .cloud-entry-next-order' ? element('p') : null };
+  const tab = await eventPage({ historyOffscreen:true, referenceMatches(selector) {
+    if (selector === '[data-common-entry-rules]') return [rule];
+    if (selector.includes('ENTRY_CANDIDATE') && selector.includes('new-a-model-holdings')) return rows.map(item => item.row);
+    return [];
+  } });
+  assert.deepEqual(eventStates(tab), ['false','false']);
+  for (const { row, detail, schedules } of rows) assert.deepEqual(row.children, [...schedules, detail]);
+  assert.equal(list.wrapper.children[0].textContent, '判定条件を見る');
+});
+
+test('the market transport pins event headers independently of the current DOM or preferences', async () => {
+  const requests = [];
+  const context = {
+    AbortController, AbortSignal,
+    fetch:async (path, init) => {
+      requests.push([path, init.headers[eventHeader]]);
+      return Response.json({ generation:initialToken }, { headers:{ [eventHeader]:'3' } });
+    },
+  };
+  vm.runInNewContext(loader, context);
+  const api = context.NewAMemberTransport;
+  const options = { eventFilter:3, session:initialSession };
+  await Promise.all([api.analytics(options), api.dashboard(options), api.reference('dashboard.medium',options),
+    api.chart('medium',options), api.history(1,options), api.fundamental(analysisItem,options), api.preferences(options)]);
+  assert.deepEqual(requests.map(([, filter]) => filter), ['3','3','3','3','3','3',undefined]);
+  for (const eventFilter of [-1, 4, '1', 0.5]) await assert.rejects(api.analytics({eventFilter}), /現在読み込めません/);
+  assert.equal(requests.length, 7);
+  context.fetch = async () => Response.json({ generation:initialToken });
+  await assert.rejects(api.history(1,{ eventFilter:0, eventFiltersReady:true }), /データが更新/);
+});
 
 test('publication change is opt-in, visible-tab only and reloads the same history filters for both tiers',async()=>{
   for (const tier of ['free','premium']) {
@@ -1551,9 +2047,10 @@ test('free settings save only display fields and update history page size withou
   for(let i=0;i<4;i++){await next();await flush();}
   assert.match(view.historyRegion.innerHTML, />1200</);
 
-  const direct = browser({ page: 'settings', tier: 'free', read });
+  const direct = browser({ page: 'settings', tier: 'free', account:true, read });
   await flush();
   assert.deepEqual(direct.requests.map(request => request.name), ['session', 'preferences', 'session']);
+  assert.equal(direct.requests[1].init.headers[selectionHeader], undefined);
   assert.equal(direct.nodes['member-content'].children[0].type, 'form');
 });
 

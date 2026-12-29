@@ -8,7 +8,7 @@ from .approval_git import approval_blobs
 from .continuing_transition import ordinary_runtime_release
 from .files import atomic_write, digest, file_sha, private_root, read
 from .member_publisher import import_member_projection, read_member_marker
-from .member_reference_publication import build_member_reference, import_member_reference
+from .member_reference_publication import build_member_references, import_member_references
 from .operational_admission import now, observe_normal_response, read_active_metadata
 from .publisher import logical_manifest, validate_manifest
 
@@ -58,6 +58,8 @@ def _verified_release(repo):
 
 def publish_current_member_view(repo, owner_db, member_db, *, node):
     """Run only the data publication stage. Never compute detection or send notifications."""
+    from .event_calendar import prepare_event_calendar
+
     repo = Path(repo).resolve()
     root = private_root(repo)
     release = _verified_release(repo)
@@ -114,10 +116,11 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
             current, current_manifest, current_active = read_active_metadata(owner_db)
             return ready_identity(current, current_manifest) if current_active == active else None
 
+        calendar = prepare_event_calendar(repo, bundle, root, original)
+        references = build_member_references(repo, node, bundle, proof, workdir / 'reference', calendar)
         if _verified_release(repo) != release:
             raise ValueError('Ordinary Worker approval changed before member publication')
-        reference = build_member_reference(repo, node, bundle, proof, workdir / 'reference')
-        import_member_reference(member_db, reference, original, official_ready)
+        import_member_references(member_db, references, original, official_ready)
         result = import_member_projection(
             member_db, output, read_official_ready=official_ready, receipt_sha256=receipt_sha,
             expected_previous=read_member_marker(member_db),
@@ -130,6 +133,16 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
         if read_member_marker(member_db) != {'identity': result['identity'], 'digest': result['digest']}:
             raise ValueError('Member generation changed after activation')
 
+        # Data only. A manual publication must never mint a dispatch token.
+        # Missing or incomplete forecasts must not block this publication or Discord.
+        notice_pin = None
+        if result['status'] == 'activated':
+            try:
+                from .member_push_host import retain_plan
+                notice_pin = retain_plan(root, workdir / 'reference', original, result['digest'], release)
+            except Exception:
+                pass
+
     receipt = {
         'schema': 'NEW_A_MEMBER_PUBLICATION_V1',
         'published': True,
@@ -140,5 +153,7 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
         'worker_version_id': release['version_id'],
         'same_generation_replay': result['status'] == 'already_active',
     }
+    if notice_pin is not None:
+        receipt['notice_plan_sha256'] = notice_pin
     atomic_write(root / 'latest-member-publication.json', receipt)
     return receipt

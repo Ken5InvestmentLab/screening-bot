@@ -30,7 +30,7 @@ const ordinaryFixture = (head = 'f'.repeat(40)) => ({
  activation_sha256: '1'.repeat(64), build_input_sha256: '2'.repeat(64), policy_sha256: '3'.repeat(64),
  tag: 'cloud-deploy-transition-fixture', ci_run_id: 1234,
 });
-export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nativeInspector=null,dateOverride=null,detected=0,fundamentalOK=true,modelOK=true,fundamentalInvariant=false,approvedWorker=null,failApprovedAt=null,noticeConfigured=false,noticeHost=null,memberEnabled=false,memberDrift=false,memberFailure=false,memberReceiptChange=null,detectFailure=null,fundamentalWaiting=false}={}){
+export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nativeInspector=null,dateOverride=null,detected=0,fundamentalOK=true,modelOK=true,fundamentalInvariant=false,approvedWorker=null,failApprovedAt=null,noticeConfigured=false,noticeHost=null,memberPushHost=null,memberEnabled=false,memberDrift=false,memberFailure=false,memberReceiptChange=null,detectFailure=null,fundamentalWaiting=false}={}){
  const {repo,runtime}=fixture(),today=dateOverride||'2026-11-13',head='f'.repeat(40),calls=[];let sent=false;
  const config={repoPath:repo,runtimeDir:runtime,nodePath:'FAKE_NODE_NO_EXEC',pythonPath:'FAKE_PYTHON_NO_EXEC',npmPath:'FAKE_NPM_NO_EXEC',ghPath:'FAKE_GH_NO_EXEC',date:today};
  if(memberEnabled)write(path.join(repo,'weak-early-beta-gate/wrangler.jsonc'),{
@@ -80,6 +80,10 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
    if(args[2]==='weak_early_beta.new_a.owner_notice_host'){
     assert(noticeHost,'Unconfigured notice host subprocess');
     return noticeHost(args,options);
+   }
+   if(args[2]==='weak_early_beta.new_a.member_push_host'){
+    assert(memberPushHost,'Unconfigured member push subprocess');
+    return memberPushHost(args,options);
    }
    if(args.includes('inspect-worker'))return{code:0,stdout:JSON.stringify(approvedWorker),stderr:''};
    if(args[1]==='weak_early_beta.new_a.native_recovery'){
@@ -370,6 +374,72 @@ test('a missing optional memory-failure fingerprint does not block direct ordina
 });
 
 const stagingPath = (runtime, result) => path.join(runtime,`daily-${result.startedAt.replace(/[:.]/g,'-')}`,'owner-notices-staging.json');
+const dispatchPath = (runtime, result) => path.join(path.dirname(stagingPath(runtime,result)), 'member-push-dispatch.json');
+const pushReady = receipt => Object.assign(receipt, {same_generation_replay:false, notice_plan_sha256:'a'.repeat(64)});
+const pushCalls = calls => calls.filter(({args})=>args.includes('weak_early_beta.new_a.member_push_host'));
+
+test('Member push follows confirmed Discord and owner staging and never reruns on same-day replay',async()=>{
+ const counts={accepted:2,suppressed:1,rejected:0,expired:0,unknown:0};
+ const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,memberReceiptChange:pushReady,
+  noticeConfigured:true,noticeHost:async()=>{throw Error('isolated owner staging failure');},
+  memberPushHost:async(args,options)=>{
+   const terminal=JSON.parse(fs.readFileSync(args[4],'utf8'));
+   assert.equal(options.cwd,f.repo);
+   assert.equal(terminal.ok,true);
+   assert.equal(terminal.notifications.external_sends,1);
+   assert.equal(fs.readFileSync(path.join(f.runtime,'daily.lock'),'utf8'),terminal.startedAt);
+   assert.equal(JSON.parse(fs.readFileSync(stagingPath(f.runtime,terminal),'utf8')).status,'reconcile-required');
+   const handoff=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,terminal),'utf8'));
+   assert.equal(handoff.status,'pending');
+   assert.equal(handoff.resultSha256,hash(fs.readFileSync(args[4])));
+   return{code:0,stdout:JSON.stringify({status:'verified',counts})};
+  }});
+ const result=await f.run();
+ const receipt=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8'));
+ assert.equal(result.ok,true);
+ assert.equal(receipt.status,'verified');
+ assert.deepEqual(receipt.counts,counts);
+ assert.deepEqual(await f.run(),result);
+ assert.equal(pushCalls(f.calls).length,1);
+ assert(!fs.existsSync(path.join(f.runtime,'daily.lock')));
+});
+
+test('Member push failure or missing counts cannot fail or replay the successful daily',async()=>{
+ for(const failure of ['timeout','unknown','missing','disabled','held']){
+  const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,
+   memberReceiptChange:receipt=>{pushReady(receipt);if(failure==='held')delete receipt.notice_plan_sha256;},
+   memberPushHost:async()=>{
+    if(failure==='timeout')throw Error('private fixture must not appear in receipt');
+    const summary=failure==='disabled'?{status:'disabled'}:{status:'verified'};
+    if(failure==='unknown')summary.counts={accepted:1,suppressed:0,expired:0,rejected:0,unknown:1};
+    return{code:0,stdout:JSON.stringify(summary)};
+   }});
+  const result=await f.run();
+  const raw=fs.readFileSync(dispatchPath(f.runtime,result),'utf8');
+  assert.equal(result.ok,true);
+  assert.equal(result.notifications.external_sends,1);
+  assert.equal(JSON.parse(raw).status,['disabled','held'].includes(failure)?failure:'reconcile-required');
+  assert.equal(JSON.parse(raw).counts,undefined);
+  assert(!raw.includes('private fixture'));
+  assert.deepEqual(await f.run(),result);
+  assert.equal(pushCalls(f.calls).length,failure==='held'?0:1);
+ }
+});
+
+test('Publication replay, failed publication and detection retry cannot issue member push',async()=>{
+ for(const options of [{memberReceiptChange:receipt=>{pushReady(receipt);receipt.same_generation_replay=true;}},
+                       {memberFailure:true},{memberDrift:true},{fundamentalWaiting:true}]){
+  const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,memberReceiptChange:pushReady,...options});
+  const result=await f.run();
+  assert.equal(pushCalls(f.calls).length,0);
+  assert(!fs.existsSync(dispatchPath(f.runtime,result)));
+ }
+ const {resume}=await preparePreProviderRecovery({memberEnabled:true,memberReceiptChange:pushReady});
+ const {resumed,calls}=await resume();
+ assert.equal(resumed.ok,true);
+ assert.equal(resumed.memberPublication.published,true);
+ assert.equal(pushCalls(calls).length,0);
+});
 
 test('Ordinary terminal publication stages owner notices once, even with zero new detections',async()=>{
  const f=runnerFixture({approvedWorker:ordinaryFixture(),noticeConfigured:true,noticeHost:async(args,options)=>{

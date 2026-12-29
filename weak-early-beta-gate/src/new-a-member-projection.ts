@@ -99,7 +99,8 @@ function validateFundamental(report: unknown, lookup: FundamentalSelector): void
       && field.label === fundamentalFields[index] && reportText(field.text, 8192)));
 }
 
-export function validateRows(kind: ViewKind, rows: unknown[], through: string, withReports: boolean): void {
+export function validateRows(kind: ViewKind, rows: unknown[], through: string, withReports: boolean,
+  excludeDraws = false): void {
   if (kind === 'analytics') requireValid(rows.length === 3);
   let previous: string | undefined;
   const seen = new Set<string>();
@@ -139,9 +140,11 @@ export function validateRows(kind: ViewKind, rows: unknown[], through: string, w
         && amount(metrics.net_profit) && amount(metrics.max_drawdown_pct)
         && metrics.max_drawdown_pct >= -100 && metrics.max_drawdown_pct <= 0
         && count(metrics.trade_count)
-        && (metrics.trade_count === 0
-          ? metrics.win_rate_pct === null
-          : amount(metrics.win_rate_pct) && metrics.win_rate_pct >= 0 && metrics.win_rate_pct <= 100));
+        // V12 counts every settlement, but if all are draws there is no win-rate denominator.
+        && (metrics.win_rate_pct === null
+          ? metrics.trade_count === 0 || excludeDraws
+          : metrics.trade_count > 0 && amount(metrics.win_rate_pct)
+            && metrics.win_rate_pct >= 0 && metrics.win_rate_pct <= 100));
     } else {
       requireValid(exactKeys(row, ['date', 'equity_yen', 'holding_count']) && day(row.date)
         && row.date <= through && (previous === undefined || previous < row.date)

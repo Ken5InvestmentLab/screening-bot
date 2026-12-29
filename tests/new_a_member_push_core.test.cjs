@@ -15,7 +15,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const approve = async () => true;
 const daily = {
   v: 1, kind: 'daily', title: '天底極致 Cloud 2.0', tag: 'cloud-daily-2027-01-04',
-  body: '1/4（月）\n仮想保有開始候補 2件（開始日は権利落ち 1件）\n仮想保有終了予定 1件\n権利付最終日 1件（権利落ち 1/5）\n決算発表予定 1件',
+  body: '1/4（月）\n仮想保有開始候補 2件（開始日は権利落ち日 1件）\n仮想保有終了予定 1件\n権利付最終日 1件（権利落ち 1/5）\n決算発表予定 1件',
 };
 const testNotice = proof => ({
   v: 1, kind: 'test', title: daily.title, body: 'テスト通知です。タップして受信を確認してください',
@@ -66,7 +66,7 @@ function fixture() {
 
 // Fetch the real install resource through the isolated Worker, then simulate
 // push events without credentials, a browser subscription or any live fetch.
-async function simulatedDisplay(f) {
+async function simulatedDisplay(f, receipts = []) {
   const { memberRouteCandidate } = f.load('new-a-role-integration');
   const request = new Request(new URL('/cloud-app/notify-sw.js', vars.CLOUD_VAPID_SUBJECT));
   const response = await memberRouteCandidate(request, f.env, new Response(null, { status: 401 }), {});
@@ -76,7 +76,10 @@ async function simulatedDisplay(f) {
     addEventListener(name, handler) { hooks[name] = handler; },
     registration: { showNotification: async (title, options) => shown.push({ title, ...options }) },
   };
-  runInNewContext(await response.text(), { self });
+  runInNewContext(await response.text(), { self, fetch: async (path, init) => {
+    receipts.push({ path, method: init.method, credentials: init.credentials, ...JSON.parse(init.body) });
+    return new Response(null, { status: 204 });
+  } });
   return async value => {
     const pending = [];
     shown.length = 0;
@@ -194,7 +197,8 @@ test('a verified free account is distinguished from unavailable Discord credenti
   f.roles = [];
   assert.equal(await core.freshPaid(env, owner), false);
   for (const change of [{ roles: undefined }, { roles: null }, { roles: [false] }, { identity: member }, { roleStatus: 401 },
-    { roleStatus: 403 }, { roleStatus: 404 }, { roleStatus: 429 }, { roleStatus: 503 }, { roleError: true }]) {
+    { roleStatus: 302 }, { roleStatus: 307 }, { roleStatus: 403 }, { roleStatus: 404 },
+    { roleStatus: 429 }, { roleStatus: 503 }, { roleError: true }]) {
     Object.assign(f, { identity: owner, roles: [env.DISCORD_ALLOWED_ROLE_IDS], roleStatus: null }, change);
     await assert.rejects(core.freshPaid(env, owner), { message: 'fresh_membership_unavailable' });
     await assert.rejects(core.freshPushEligibility(env, owner), { message: 'fresh_membership_unavailable' });
@@ -310,14 +314,14 @@ test('each authorized POST is encrypted for the exact device, with fresh role an
     assert.deepEqual(calls, ['role', 'recheck', 'push']);
     assert.equal(f.role.url, 'https://discord.com/api/v10/guilds/' + env.DISCORD_GUILD_ID + '/members/' + subject);
     assert.equal(f.role.init.cache, 'no-store');
-    assert.equal(f.role.init.redirect, 'error');
+    assert.equal(f.role.init.redirect, 'manual');
     assert.ok(f.role.init.headers.Authorization === 'Bot ' + env.CLOUD_DISCORD_BOT_TOKEN);
     assert.equal(f.push.url, sub.endpoint);
     assert.equal(f.provider.bodyUsed, true);
     const { init } = f.push;
     assert.equal(init.method, 'POST');
     assert.equal(init.cache, 'no-store');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     assert.ok(init.signal instanceof AbortSignal);
     assert.equal(init.headers['Content-Encoding'], 'aes128gcm');
     assert.equal(init.headers['Content-Type'], 'application/octet-stream');
@@ -354,6 +358,118 @@ test('test sends require the owner and an exact receipt template, daily allows o
   assert.deepEqual(calls, []);
 });
 
+test('member test verifies once, sends only the fixed encrypted template and matches the service worker proof', async () => {
+  const f = fixture();
+  const { core, env, sub, browser, clock, calls, campaign: { campaignEnd: end } } = f;
+  const receipts = [];
+  const display = await simulatedDisplay(f, receipts);
+  const device = await core.sealDevice(env, member, sub);
+  clock.now = end;
+  const proof = core.randomProof();
+  const result = await core.sendMemberSelfTest(env, device, proof, async subject => {
+    calls.push('recheck');
+    return subject === member;
+  });
+  assert.deepEqual({ ...result }, { status: 'accepted', reason: 'provider_accepted_not_arrival' });
+  assert.deepEqual(calls, ['role', 'recheck', 'push']);
+  assert.equal(f.push.url, sub.endpoint);
+  const { init } = f.push;
+  assert.equal(init.headers.TTL, '60');
+  assert.equal(init.headers.Urgency, 'high');
+  assert.equal(init.headers['Content-Encoding'], 'aes128gcm');
+  assert.equal(init.redirect, 'manual');
+  assert.ok(!Buffer.from(init.body).includes(proof) && !JSON.stringify(init.headers).includes(proof));
+  const message = delivered(browser, sub, init.body);
+  assert.deepEqual(message, testNotice(proof));
+  assert.deepEqual(await display(message), [message.body]);
+  assert.deepEqual(receipts, ['received', 'displayed'].map(stage => ({
+    path: '/cloud-app/notify-receipt', method: 'POST', credentials: 'omit', stage, proof,
+  })));
+  calls.length = 0;
+  assert.equal((await core.sendMemberPush(env, device, message, approve, 'self_test')).status, 'held');
+  assert.deepEqual(calls, []);
+});
+
+test('member test cannot take arbitrary text, bypass the reservation or select another account', async () => {
+  const f = fixture();
+  const { core, env, sub, calls } = f;
+  const device = await core.sealDevice(env, member, sub);
+  const proof = core.randomProof();
+  for (const bad of [undefined, null, '', 'A'.repeat(64), proof + '0', testNotice(proof), daily,
+    { proof, body: 'untrusted' }, { toJSON() { return proof; } }])
+    assert.equal((await core.sendMemberSelfTest(env, device, bad, approve)).status, 'held');
+  assert.equal((await core.sendMemberSelfTest(env, device, proof)).status, 'held');
+  const other = { ...device, scope: await core.pushScope(owner) };
+  assert.equal((await core.sendMemberSelfTest(env, other, proof, approve)).status, 'held');
+  assert.deepEqual(calls, []);
+  for (const verify of [subject => subject === owner, () => false, () => 1,
+    () => { throw new Error(sub.endpoint); }, () => { f.clock.now += 30001; return true; }]) {
+    calls.length = 0;
+    const result = await core.sendMemberSelfTest(env, device, proof, async subject => {
+      calls.push('recheck');
+      return verify(subject);
+    });
+    assert.equal(result.status, 'held');
+    assert.match(result.reason, /^[a-z_]{1,100}$/);
+    assert.deepEqual(calls, ['role', 'recheck']);
+  }
+  assert.equal(f.push, undefined);
+});
+
+test('free self-test uses the same beta boundaries, including expiration during either last read', async () => {
+  const f = fixture();
+  const { core, env, sub, calls, clock, campaign: { campaignStart: start, campaignEnd: end } } = f;
+  const device = await core.sealDevice(env, member, sub);
+  f.roles = [];
+  for (const [at, roleDelay, recheckDelay, ttl, rechecked] of [
+    [start - 1, 1, 0, null, false], [start, 0, 0, 60, true], [end - 68000, 0, 0, 60, true],
+    [end - 22000, 2000, 1000, 11, true], [end - 1, 0, 0, 0, true],
+    [end - 2, 1, 1, null, true], [end - 1, 1, 0, null, false], [end, 0, 0, null, false],
+  ]) {
+    clock.now = at;
+    f.roleDelay = roleDelay;
+    calls.length = 0;
+    const result = await core.sendMemberSelfTest(env, device, core.randomProof(), async subject => {
+      calls.push('recheck');
+      clock.now += recheckDelay;
+      return subject === member;
+    });
+    assert.equal(result.status, ttl === null ? 'held' : 'accepted');
+    assert.deepEqual(calls, ['role', ...(rechecked ? ['recheck'] : []), ...(ttl === null ? [] : ['push'])]);
+    if (ttl !== null) assert.equal(f.push.init.headers.TTL, String(ttl));
+  }
+});
+
+test('member test refuses unavailable identities and revoked devices, and never retries an uncertain POST', async () => {
+  const f = fixture();
+  const { core, env, calls, sub, clock } = f;
+  const device = await core.sealDevice(env, member, sub);
+  for (const change of [{ roles: undefined }, { identity: owner }, { roleStatus: 404 }, { roleStatus: 429 },
+    { roleStatus: 503 }, { roleError: true }]) {
+    Object.assign(f, { identity: member, roles: [], roleStatus: null, roleError: false }, change);
+    calls.length = 0;
+    const result = await core.sendMemberSelfTest(env, device, core.randomProof(), async () => {
+      calls.push('recheck');
+      return true;
+    });
+    assert.equal(result.status, 'held');
+    assert.deepEqual(calls, ['role']);
+  }
+  f.roleError = false;
+  const expiring = await core.sealDevice(env, member, { ...sub, expirationTime: clock.now + 1 });
+  calls.length = 0;
+  assert.equal((await core.sendMemberSelfTest(env, expiring, core.randomProof(), async () => {
+    clock.now += 1;
+    return true;
+  })).status, 'expired');
+  assert.deepEqual(calls, ['role']);
+  calls.length = 0;
+  f.throwAfterPost = true;
+  const result = await core.sendMemberSelfTest(env, device, core.randomProof(), approve);
+  assert.deepEqual({ ...result }, { status: 'unknown', reason: 'delivery_outcome_unknown_no_auto_retry' });
+  assert.deepEqual(calls, ['role', 'push']);
+});
+
 test('candidate warnings and the next ex-date survive encryption and the real service worker', async () => {
   const f = fixture();
   const { env, sub, browser, core, calls } = f;
@@ -361,7 +477,7 @@ test('candidate warnings and the next ex-date survive encryption and the real se
   const display = await simulatedDisplay(f);
   const examples = [
     daily, { ...daily, body: '1/4（月）\n仮想保有開始候補 1件' },
-    { ...daily, body: '1/4（月）\n仮想保有開始候補 1000件（開始日は権利落ち 1000件）' },
+    { ...daily, body: '1/4（月）\n仮想保有開始候補 1000件（開始日は権利落ち日 1000件）' },
     { ...daily, tag: 'cloud-daily-2026-12-30', body: '12/30（水）\n権利付最終日 1件（権利落ち 1/4）' },
     { ...daily, tag: 'cloud-daily-2027-01-08', body: '1/8（金）\n権利付最終日 2件（権利落ち 1/12）' },
     { ...daily, tag: 'cloud-daily-2026-05-01', body: '5/1（金）\n権利付最終日 4件（権利落ち 5/7）' },
@@ -383,10 +499,10 @@ test('server and service worker both reject legacy, malformed, duplicated or ide
   const device = await core.sealDevice(env, member, sub);
   const display = await simulatedDisplay(f);
   const invalid = [
-    '仮想保有開始候補 1件（開始日は権利落ち 2件）', '仮想保有開始候補 2件（開始日は権利落ち 0件）',
-    '仮想保有開始候補 2件（開始日は権利落ち 01件）', '仮想保有開始候補 1件（開始日は権利落ち 1件） 余分',
-    '仮想保有開始候補 1件（開始日は権利落ち 1件）\n仮想保有開始候補 2件',
-    '仮想保有終了予定 1件（開始日は権利落ち 1件）', '権利落ち日 1件', '権利付最終日 1件',
+    '仮想保有開始候補 1件（開始日は権利落ち日 2件）', '仮想保有開始候補 2件（開始日は権利落ち日 0件）',
+    '仮想保有開始候補 2件（開始日は権利落ち日 01件）', '仮想保有開始候補 1件（開始日は権利落ち日 1件） 余分',
+    '仮想保有開始候補 1件（開始日は権利落ち日 1件）\n仮想保有開始候補 2件',
+    '仮想保有終了予定 1件（開始日は権利落ち日 1件）', '権利落ち日 1件', '権利付最終日 1件',
     '権利付最終日 1件（権利落ち 1/5）\n権利付最終日 2件（権利落ち 1/5）',
     '権利付最終日 1件（権利落ち 1/5）\n仮想保有終了予定 1件',
     '権利付最終日 0件（権利落ち 1/5）', '権利付最終日 1001件（権利落ち 1/5）',
@@ -457,7 +573,8 @@ test('expired, rejected and unknown outcomes never leak the endpoint or retry au
   const f = fixture();
   const { core, env, sub, calls } = f;
   const device = await core.sealDevice(env, member, sub);
-  for (const [http, status] of [[404, 'expired'], [410, 'expired'], [403, 'rejected'], [429, 'rejected'], [503, 'rejected'], [null, 'unknown']]) {
+  for (const [http, status] of [[302, 'rejected'], [307, 'rejected'], [308, 'rejected'], [404, 'expired'],
+    [410, 'expired'], [403, 'rejected'], [429, 'rejected'], [503, 'rejected'], [null, 'unknown']]) {
     calls.length = 0;
     f.status = http;
     f.throwAfterPost = http === null;

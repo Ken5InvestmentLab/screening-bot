@@ -86,6 +86,7 @@ DIVIDEND_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_LABEL_SUCCESSOR_SOURCE_REV
 DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE_REVIEW_V1"
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
+NOTIFICATION_RESUME_REVIEW_SCHEMA = "NEW_A_MEMBER_NOTIFICATION_RESUME_SUCCESSOR_SOURCE_REVIEW_V1"
 STATE_STORAGE_REVIEW_SCHEMA = "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1"
 FILTER_CONTROLS_REVIEW_SCHEMA = "NEW_A_MEMBER_FILTER_CONTROLS_SUCCESSOR_SOURCE_REVIEW_V1"
 EVENT_DISPLAY_REVIEW_SCHEMA = "NEW_A_MEMBER_EVENT_DISPLAY_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -103,6 +104,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    NOTIFICATION_RESUME_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA,
     EVENT_DISPLAY_REVIEW_SCHEMA,
@@ -1415,6 +1417,31 @@ _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_PATHS = frozenset({'scripts/windows/test-is
 _INDIVIDUAL_HTML_PUBLICATION_ADDITIONS = frozenset({'scripts/windows/test-issuer-html-evidence.mjs', 'scripts/windows/cloud-premium-references/issuer-html-evidence.mjs'})
 _INDIVIDUAL_HTML_PUBLICATION_PRODUCT_SHA256 = 'dd95988a31e035db3c971ce7af135a97b9a6c6933ada04a80dbd385fd0414774'
 
+_NOTIFICATION_RESUME_BASELINE = 'b7a7dff4525050ab142abeef681bcba82e45f86e'
+_NOTIFICATION_RESUME_PRODUCT_PATHS = frozenset({
+    'tests/cloud_role_runtime.test.cjs',
+    'tests/new_a_event_filter.test.cjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_push.test.cjs',
+    'tests/new_a_member_push_core.test.cjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_push_ui.test.cjs',
+    'tests/new_a_owner_push.test.cjs',
+    'tests/test_new_a_notification_assets.py',
+    'weak-early-beta-gate/scripts/event-calendar.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+    'weak-early-beta-gate/src/cloud-push-dispatch.ts',
+    'weak-early-beta-gate/src/new-a-member-push-core.ts',
+    'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+    'weak-early-beta-gate/src/new-a-member-push.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak_early_beta/new_a/notifications.py',
+})
+_NOTIFICATION_RESUME_ADDITIONS = frozenset()
+_NOTIFICATION_RESUME_PRODUCT_SHA256 = '084cc3b50390ab87d9ae8d1890b8b0da80868bee69a1bd8fe471b7b96a47b8b2'
+_NOTIFICATION_RESUME_CONFIG_SHA256 = '0f9e46d3a89aa1a4cc558c19603d64373894f7e5cad055cb02da1029336e25f0'
+
 _STATE_STORAGE_BASELINE = 'd7ccd7e41952760010f932af56b6a128784ac959'
 _STATE_STORAGE_PRODUCT_PATHS = frozenset({
     'tests/cloud_release_config.test.cjs',
@@ -1761,7 +1788,21 @@ def _state_storage_config(original):
 
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _STATE_STORAGE_BASELINE:
+    if baseline == _NOTIFICATION_RESUME_BASELINE:
+        if (not _NOTIFICATION_RESUME_PRODUCT_PATHS or len(_NOTIFICATION_RESUME_PRODUCT_PATHS) != 18
+                or _NOTIFICATION_RESUME_ADDITIONS != frozenset()
+                or _NOTIFICATION_RESUME_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {
+                    CONFIG, "weak-early-beta-gate/member-state-migrations/0001_member_state.sql",
+                    "weak-early-beta-gate/member-migrations/0008_new_a_push_self_tests.sql"})
+                or not re.fullmatch(r"[a-f0-9]{64}", _NOTIFICATION_RESUME_PRODUCT_SHA256 or "")):
+            raise ValueError("Notification resume product bytes are not pinned")
+        paths = _successor_paths(repo, baseline, candidate)
+        if paths != _NOTIFICATION_RESUME_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Notification resume successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _NOTIFICATION_RESUME_PRODUCT_PATHS) != _NOTIFICATION_RESUME_PRODUCT_SHA256:
+            raise ValueError("Notification resume successor differs from the reviewed bytes")
+        schema = NOTIFICATION_RESUME_REVIEW_SCHEMA
+    elif baseline == _STATE_STORAGE_BASELINE:
         if (len(_STATE_STORAGE_PRODUCT_PATHS) != 22 or CONFIG not in _STATE_STORAGE_PRODUCT_PATHS
                 or _STATE_STORAGE_ADDITIONS != {"weak-early-beta-gate/member-state-migrations/0001_member_state.sql"}
                 or not _STATE_STORAGE_ADDITIONS <= _STATE_STORAGE_PRODUCT_PATHS
@@ -2571,7 +2612,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,
@@ -2580,6 +2621,9 @@ def review_member_release_source(repo, baseline, candidate):
                          _PUBLICATION_RECOVERY_BASELINE, _CARD_EDITORIAL_BASELINE, _SETTLED_HISTORY_BASELINE, _SOURCE_BASELINE_BASELINE, _HOLD_HEADING_BASELINE, _MEMBER_READY_BASELINE, _FUNDAMENTAL_BATCH_BASELINE, _PUBLICATION_FIRST_BASELINE, _HELP_LABEL_BASELINE, _FUNDAMENTAL_CONTINUATION_BASELINE, _FREE_HISTORY_PARITY_BASELINE, _APPEND_SOURCE_BASELINE, _CAPITAL_CUTOFF_BASELINE, _PORTFOLIO_ASSETS_BASELINE, _FUNDAMENTAL_RELIABILITY_BASELINE, _FUNDAMENTAL_COVERAGE_COMPATIBILITY_BASELINE, _HISTORY_DISPLAY_BASELINE, _STATIC_STOCK_LAYOUT_BASELINE, _COMPACT_WATCH_CARDS_BASELINE, _LABEL_CONTRAST_BASELINE, _VERIFIED_FUNDAMENTAL_ORIGINALS_BASELINE, _HOLDING_CARDS_BASELINE, _LOADING_PERFORMANCE_BASELINE, _ISSUER_DATE_AND_CACHE_NAMES_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered"):
             raise ValueError("Cloud successor requires the existing tiered audience")
+        if (baseline == _NOTIFICATION_RESUME_BASELINE
+                and hashlib.sha256(baseline_config_bytes).hexdigest() != _NOTIFICATION_RESUME_CONFIG_SHA256):
+            raise ValueError("Notification resume requires the approved Worker configuration with member state")
         return _member_successor(repo, baseline, candidate)
 
     if changed != [ENTRY]:

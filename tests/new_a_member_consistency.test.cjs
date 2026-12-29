@@ -1317,7 +1317,8 @@ test('both card layouts put chronological dates beside planned shares or the sch
         this.children=[small,lead];
       } };
   }
-  const dateLabels = ['権利落ち日　12/29（火）','決算発表　1/5（火） 15:30'].map(textContent => Object.assign(element('b'),{textContent}));
+  const dateLabels = ['権利落ち日　12/29（火）','決算発表　1/5（火） 15:30',
+    '権利付け日　 12/28 （月）','権利落ち日 1/4\u00a0(月)','決算発表  1/7　（木） 14:00'].map(textContent => Object.assign(element('b'),{textContent}));
   const dates = [rights('ex','権利落ち日　12/29（火）'),rights('ex','開始日は権利落ち　12/29（火）'),rights('last')];
   const earnings = {classList:{contains:key=>key==='member-schedule-earnings'}};
   function card(localName,empty,schedules) {
@@ -1342,8 +1343,11 @@ test('both card layouts put chronological dates beside planned shares or the sch
     assert.equal(badge.children[0].textContent,'権利付け日　12/28（月）');
     assert.equal(badge.children[1].textContent,'権利落ち日　12/29（火）');
   }
-  assert.deepEqual(dateLabels.map(d=>d.children[1].textContent),['12/29（火）','1/5（火）']);
+  assert.deepEqual(dateLabels.map(d=>d.children[1].textContent),['12/29（火）','1/5（火）','12/28（月）','1/4(月)','1/7（木）']);
   assert.equal(dateLabels[1].children[2],' 15:30');
+  assert.deepEqual(dateLabels.map(d=>d.children[0]),['権利落ち日 ','決算発表 ','権利付け日 ','権利落ち日 ','決算発表 ']);
+  assert.equal(dateLabels[4].children[2],' 14:00');
+  assert.ok(dateLabels.every(d=>d.children[1].className==='member-schedule-date'));
   assert.deepEqual(rows.map(r=>r.stats.length),[1,1,0,1,1,1]);
   assert.equal(rows[2].children[0],dates[2]);
   assert.equal(rows[1].stats[0].className,'member-calendar-slot');

@@ -69,7 +69,7 @@ function payload(value) {
     last = categories.indexOf(fields[1]);
     const suffix = fields[3];
     if (fields[1] === '仮想保有開始候補' && suffix) {
-      const warning = /^（開始日は権利落ち ([1-9]\d{0,2}|1000)件）$/.exec(suffix);
+      const warning = /^（開始日は権利落ち日 ([1-9]\d{0,2}|1000)件）$/.exec(suffix);
       if (!warning || Number(warning[1]) > Number(fields[2])) return false;
     } else if (fields[1] === '権利付最終日') {
       // The sender checks the exact JPX session. Compare canonical dates

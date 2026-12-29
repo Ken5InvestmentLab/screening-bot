@@ -19,7 +19,7 @@ from .notification_fundamentals import notification_readiness, WAITING
 
 SUMMARY = "DAILY_SUMMARY"
 PROFIT_MODE_LABEL = "利益優先モード（決算跨ぎ・権利落ち日を含む）"
-ENTRY_DAY_RIGHTS_LABEL = "開始日は権利落ち"
+ENTRY_DAY_RIGHTS_LABEL = "開始日は権利落ち日"
 DELAYED = "DELAYED_SCHEDULED_OBSERVATION"
 FOOTER_PREFIX = "A_BASE | daily batch | "
 JST = datetime.timezone(datetime.timedelta(hours=9))

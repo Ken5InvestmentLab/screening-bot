@@ -140,6 +140,62 @@ class MemberReleaseSourceReviewTest(unittest.TestCase):
         self.assertEqual(review._MONTHLY_SIZING_PRODUCT_SHA256,
                          "b208e91a5da51eb479c720dac80dadfc03a4dec88cc94e99915ee5626ada5811")
 
+    def test_notification_resume_rejects_additions_and_protected_scope(self):
+        path_set = review._NOTIFICATION_RESUME_PRODUCT_PATHS
+        protected = review.acceptance.AUTH_FILES | review._SUCCESSOR_REVIEW_PATHS | {
+            review.CONFIG, "weak-early-beta-gate/member-state-migrations/0001_member_state.sql",
+            "weak-early-beta-gate/member-migrations/0008_new_a_push_self_tests.sql"}
+        variants = [("_NOTIFICATION_RESUME_ADDITIONS", frozenset({"extra.py"})),
+                    ("_NOTIFICATION_RESUME_ADDITIONS", None)]
+        variants.extend(("_NOTIFICATION_RESUME_PRODUCT_PATHS", path_set - {min(path_set)} | {name})
+                        for name in sorted(protected))
+        for attr, value in variants:
+            with (self.subTest(attribute=attr, value=value), patch.object(review, attr, value),
+                  patch.object(review, "_successor_paths", side_effect=AssertionError("invalid scope reached Git")),
+                  self.assertRaisesRegex(ValueError, "product bytes are not pinned")):
+                review._member_successor(Path("."), review._NOTIFICATION_RESUME_BASELINE, AFTER)
+
+    def test_notification_resume_requires_existing_tiered_audience(self):
+        self.old_config = json.loads(state_storage_config_pair("role_only")[1])
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with (patch.object(review, "_NOTIFICATION_RESUME_BASELINE", BEFORE),
+              self.assertRaisesRegex(ValueError, "existing tiered audience")):
+            self.inspect()
+
+    def test_notification_resume_requires_exact_existing_config(self):
+        self.old_config = json.loads(state_storage_config_pair()[1])
+        self.new_config = copy.deepcopy(self.old_config)
+        self.source_after = OLD_ENTRY
+        with (patch.object(review, "_NOTIFICATION_RESUME_BASELINE", BEFORE),
+              self.assertRaisesRegex(ValueError, "approved Worker configuration with member state")):
+            self.inspect()
+        original_sha = hashlib.sha256(json.dumps(self.old_config).encode()).hexdigest()
+        variants = []
+        for index in range(3):
+            changed = copy.deepcopy(self.old_config)
+            changed["d1_databases"][index]["database_name"] = "unexpected"
+            variants.append(changed)
+        preview = copy.deepcopy(self.old_config)
+        preview["env"]["preview"]["d1_databases"].append(self.old_config["d1_databases"][2])
+        variants.append(preview)
+        for index, config in enumerate(variants):
+            self.new_config = config
+            with (self.subTest(change=index), patch.object(review, "_NOTIFICATION_RESUME_BASELINE", BEFORE),
+                  patch.object(review, "_NOTIFICATION_RESUME_CONFIG_SHA256", original_sha),
+                  self.assertRaisesRegex(ValueError, "approved Worker configuration")):
+                self.inspect()
+
+    def test_notification_resume_requires_all_seven_auth_files_unchanged(self):
+        self.old_config = json.loads(state_storage_config_pair()[1])
+        self.new_config = copy.deepcopy(self.old_config)
+        for path in sorted(review.acceptance.AUTH_FILES):
+            self.source_after = NEW_ENTRY if path == review.ENTRY else OLD_ENTRY
+            self.changed_protected = path
+            with (self.subTest(path=path), patch.object(review, "_NOTIFICATION_RESUME_BASELINE", BEFORE),
+                  self.assertRaisesRegex(ValueError, "existing Discord or owner authorization")):
+                self.inspect()
+
     def test_state_storage_rejects_missing_or_unrelated_additions(self):
         for additions in (frozenset(), review._STATE_STORAGE_ADDITIONS | {"unrelated.py"},
                           {review.CONFIG}, {"weak_early_beta/new_a/publisher.py"}):
@@ -3153,6 +3209,56 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
         self._check_disclosure_source("_XML_PUBLICATION", review.XML_PUBLICATION_REVIEW_SCHEMA,
                                       review._XML_PUBLICATION_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs")
+
+    def test_notification_resume_requires_exact_scope_bytes_and_authorization(self):
+        self.assertEqual(review._NOTIFICATION_RESUME_BASELINE, 'b7a7dff4525050ab142abeef681bcba82e45f86e')
+        self.assertEqual(review.NOTIFICATION_RESUME_REVIEW_SCHEMA,
+                         "NEW_A_MEMBER_NOTIFICATION_RESUME_SUCCESSOR_SOURCE_REVIEW_V1")
+        self.assertEqual(review._NOTIFICATION_RESUME_PRODUCT_SHA256, '084cc3b50390ab87d9ae8d1890b8b0da80868bee69a1bd8fe471b7b96a47b8b2')
+        self.assertEqual(review._NOTIFICATION_RESUME_CONFIG_SHA256, '0f9e46d3a89aa1a4cc558c19603d64373894f7e5cad055cb02da1029336e25f0')
+        self.assertEqual(review._NOTIFICATION_RESUME_CONFIG_SHA256, review._STATE_STORAGE_CONFIG_AFTER_SHA256)
+        self.assertEqual(review._NOTIFICATION_RESUME_ADDITIONS, frozenset())
+        self.assertEqual(review._NOTIFICATION_RESUME_PRODUCT_PATHS, {
+            'tests/cloud_role_runtime.test.cjs',
+            'tests/new_a_event_filter.test.cjs',
+            'tests/new_a_member_consistency.test.cjs',
+            'tests/new_a_member_push.test.cjs',
+            'tests/new_a_member_push_core.test.cjs',
+            'tests/new_a_member_push_dispatch.test.cjs',
+            'tests/new_a_member_push_ui.test.cjs',
+            'tests/new_a_owner_push.test.cjs',
+            'tests/test_new_a_notification_assets.py',
+            'weak-early-beta-gate/scripts/event-calendar.cjs',
+            'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+            'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+            'weak-early-beta-gate/src/cloud-push-dispatch.ts',
+            'weak-early-beta-gate/src/new-a-member-push-core.ts',
+            'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+            'weak-early-beta-gate/src/new-a-member-push.ts',
+            'weak-early-beta-gate/src/new-a-role-integration.ts',
+            'weak_early_beta/new_a/notifications.py',
+        })
+        self.assertEqual(review.acceptance.AUTH_FILES, {
+            'report-gate/src/index.ts',
+            'weak-early-beta-gate/src/cloud-api.ts',
+            'weak-early-beta-gate/src/cloud-membership.ts',
+            'weak-early-beta-gate/src/cloud-owner-only.ts',
+            'weak-early-beta-gate/src/cloud-role-authority.ts',
+            'weak-early-beta-gate/src/index.ts',
+            'weak-early-beta-gate/src/new-a-cloud.ts',
+        })
+        self.assertTrue(review._NOTIFICATION_RESUME_PRODUCT_PATHS.isdisjoint(
+            review._SUCCESSOR_REVIEW_PATHS | review.acceptance.AUTH_FILES | {
+                review.CONFIG, 'weak-early-beta-gate/member-state-migrations/0001_member_state.sql', 'weak-early-beta-gate/member-migrations/0008_new_a_push_self_tests.sql'}))
+        self.config = json.loads(state_storage_config_pair()[1])
+        fixture_hash = hashlib.sha256(json.dumps(self.config).encode()).hexdigest()
+        del self.config["vars"]["CLOUD_MEMBER_AUDIENCE"]
+        with (approval_blobs(self.repo),
+              patch.object(review, "_NOTIFICATION_RESUME_CONFIG_SHA256", fixture_hash)):
+            self._check_disclosure_source("_NOTIFICATION_RESUME", review.NOTIFICATION_RESUME_REVIEW_SCHEMA,
+                                          review._NOTIFICATION_RESUME_PRODUCT_PATHS,
+                                          "weak-early-beta-gate/src/new-a-member-push.ts",
+                                          other='weak-early-beta-gate/member-migrations/0008_new_a_push_self_tests.sql')
 
     def test_state_storage_requires_exact_scope_bytes_and_authorization(self):
         self.assertEqual(review._STATE_STORAGE_BASELINE, 'd7ccd7e41952760010f932af56b6a128784ac959')

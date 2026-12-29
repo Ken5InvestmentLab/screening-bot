@@ -78,9 +78,13 @@ export async function readBackgroundDiscordRole(env: BackgroundPushEnv, subject:
   if (!roles.length || roles.some(role => !/^\d{17,20}$/.test(role))) return denied();
   try {
     const response = await fetch(`https://discord.com/api/v10/guilds/${env.DISCORD_GUILD_ID}/members/${subject}`, {
-      headers: { Authorization: `Bot ${env.CLOUD_DISCORD_BOT_TOKEN}` }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000),
+      // This Worker's compatibility date requires manual handling. Never forward the bot token.
+      headers: { Authorization: `Bot ${env.CLOUD_DISCORD_BOT_TOKEN}` }, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) return denied();
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return denied();
+    }
     const member: unknown = await response.json();
     if (!isObject(member) || !isObject(member.user) || member.user.id !== subject || !Array.isArray(member.roles) ||
         member.roles.some(role => typeof role !== "string")) return denied();

@@ -28,7 +28,7 @@ async function setup(t, { morning = false } = {}) {
   const state = { role: true, roleReads: 0, queries: 0, sends: 0, afterClaim: null, failSave: false, failSend: false };
   const m = modules({ clock, fetchMock: async (url, init) => {
     assert.equal(url, `https://discord.com/api/v10/guilds/${guild}/members/${subject}`);
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     state.roleReads += 1;
     return Response.json({ user: { id: subject }, roles: state.role ? [role] : [] });
   } });

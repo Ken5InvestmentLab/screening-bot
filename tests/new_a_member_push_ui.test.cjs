@@ -141,7 +141,7 @@ async function mount(options={}) {
   return Response.json(data);
  };
  const context=vm.createContext({
-  navigator,Notification,PushManager:options.unsupported ? null : function(){},
+  navigator,Notification,CloudScreenLayout:options.layout,PushManager:options.unsupported ? null : function(){},
   location:{origin,hash:options.anchor ?? ''},document:{createElement:element},
   isSecureContext:options.secure ?? true,fetch:transport,crypto:webcrypto,atob,AbortController,
   structuredClone,setTimeout,clearTimeout,TextEncoder,matchMedia:() => ({matches:!!options.pwa}),
@@ -153,9 +153,7 @@ async function mount(options={}) {
   Object.assign(context.document,{documentElement:element('html'),visibilityState:'visible',
    body:{dataset:{page:'settings',memberSelection:'v1'}},getElementById:key=>nodes[key],addEventListener(){}});
   Object.assign(context,{setInterval(){},addEventListener(){}});
-  const loader=readFileSync(path.join(base,'assets/member-loader.js'),'utf8');
-  vm.runInContext(options.deferredControls
-    ? loader.replace('const notificationControlsEnabled = false;', 'const notificationControlsEnabled = true;') : loader,context);
+  vm.runInContext(readFileSync(path.join(base,'assets/member-loader.js'),'utf8'),context);
   await new Promise(resolve=>setImmediate(resolve));
  } else await context.mountMemberSettings(out,status,{
   signal:controller.signal,active:()=>local.alive && !controller.signal.aborted,
@@ -236,25 +234,29 @@ test('free beta members can opt in and edit kinds until the exclusive server bou
  assert.equal(ui.local.sub,null);
 });
 
-test('display settings stay independent of account event choices and notification actions',async()=>{
- for(const page of ['betaMember','free']){
-  const ui=await mount({page,anchor:'#notifications',clock:campaignClock(),server:beta(10000)});
-  assert.equal(ui.out.hidden,false);
-  assert.match(ui.content(),/設定を保存/);
-  assert.equal(ui.find('cloud-setting-tab-notifications'),undefined);
-  assert.doesNotMatch(ui.content(),/決算跨ぎ|権利落ち日を除外|除外なし/);
-  assert.ok(!ui.calls.some(call=>call.headers?.['x-cloud-member-selection']||call.headers?.['x-cloud-member-push']));
+test('normal settings open on display with the PC layout intact, without push or selection queries',async()=>{
+ for (const page of ['betaMember','free']) {
+  const layout={get:()=> 'pc',save:()=>assert.fail('unexpected layout change')};
+  const ui=await mount({page,layout,clock:campaignClock(),server:page==='free' ? free : beta(10000)});
+  assert.equal(ui.find('cloud-setting-tab-display').attrs['aria-selected'],'true');
+  assert.equal(ui.find('cloud-setting-pane-notifications').hidden,true);
+  assert.equal(ui.find('cloud-screen-layout').value,'pc');
+  assert.ok(!ui.calls.some(c=>c.headers['x-cloud-member-selection'] || c.headers['x-cloud-member-push']));
+  assert.deepEqual(ui.timeline,[]);
+  await ui.tab(); await ui.click('cloud-setting-tab-display');
+  assert.equal(ui.find('cloud-screen-layout').value,'pc');
   assert.deepEqual(ui.effects(),[]);
+  ui.controller.abort();
  }
 });
 
 test('the member loader opens real settings for free members during and after beta, but no guest settings',async()=>{
- const options={deferredControls:true,anchor:'#notifications',selection:{preset:'medium',event_filter:3}};
+ const options={anchor:'#notifications',selection:{preset:'medium',event_filter:3}};
  const during=await mount({...options,clock:campaignClock(),server:beta(10000),page:'betaMember'});
  assert.equal(during.out.hidden,false);
  assert.match(during.content(),/6月10日からPremium限定/);
  assert.match(during.content(),/中間 ／ 権利落ち日・決算跨ぎを除外/);
- assert.match(during.content(),/翌営業日の権利付最終日.*翌営業日の決算発表/);
+ assert.match(during.content(),/翌営業日の権利付け日.*翌営業日の決算発表/);
  assert.doesNotMatch(during.content(),/翌営業日の権利落ち/);
  assert.equal(during.find('cloud-notice-device').disabled,false);
  await during.toggle();
@@ -375,7 +377,7 @@ test('direct #notifications restores all 12 account conditions without any conse
    assert.equal(ui.find('cloud-setting-pane-notifications').hidden,false);
    assert.ok(ui.content().includes(label+' ／ '+suffix));
    assert.deepEqual(ui.effects(),[]);
-   assert.match(ui.content(),/ホーム画面への追加は任意/);
+   assert.match(ui.content(),/ホーム画面に追加.*任意/);
   }
  }
  const loader=readFileSync(path.join(base,'assets/member-loader.js'),'utf8');
@@ -416,7 +418,7 @@ test('Android Discord WebViews use the Chrome handoff before enrollment, even wh
    const ui=await mount({server,ua,permission:'granted'});
    await ui.tab();
    assert.equal(ui.find('cloud-notice-device').disabled,true);
-   assert.match(ui.content(),/この画面では通知を使えません.*Chromeで開く.*ホーム画面に追加.*アイコン.*設定.*通知.*許可/);
+   assert.match(ui.content(),/この画面では通知を使えません.*Chromeで開く.*ホーム画面に追加.*アイコン.*任意.*設定.*通知.*許可/);
    assert.equal(all(ui.out).find(n=>n.tag==='img').src,'/cloud-app/cloud-192.png');
    await ui.toggle();
    assert.deepEqual(ui.effects(),[]);
@@ -588,6 +590,222 @@ test('a partial release remains recoverable, and a failed or changed release nev
  }
 });
 
+const memberTest = { self_test:'none',test_seq:0,retry_after_ms:0 };
+function acceptedTest(body,data) {
+ data.test_seq=body.test_seq+1;
+ data.self_test='accepted';
+ data.retry_after_ms=60000;
+ return Response.json(data);
+}
+
+test('a paid device tests only on explicit action, with a per-device sequence independent of the pilot',async()=>{
+ const clock=campaignClock();
+ const ui=await mount({clock,anchor:'#notifications',device:'active',
+  server:{...memberTest,owner:true,test:'clicked'},write:acceptedTest});
+ const button=ui.find(send);
+ assert.equal(button.hidden,false);
+ assert.equal(button.disabled,false);
+ assert.match(ui.content(),/1分に1回/);
+ assert.doesNotMatch(ui.content(),/タップを確認しました/);
+ await ui.click(send,false);
+ assert.deepEqual(ui.effects(),[]);
+ await Promise.all([ui.click(send),ui.click(send)]);
+ assert.deepEqual(ui.effects(),['PUT:self_test']);
+ assert.deepEqual(ui.writes,[{action:'self_test',device_hash:hash,revision:1,test_seq:0}]);
+ assert.equal(ui.calls.at(-1).method,'GET');
+ assert.equal(ui.calls.at(-1).headers['x-cloud-device-hash'],hash);
+ assert.equal(button.disabled,true);
+ assert.match(ui.content(),/受け付けました.*\n.*Android.*Chrome.*\n再テストまであと60秒/);
+ assert.doesNotMatch(ui.content(),/受信しました|通知を表示しました|通知を開いたこと/);
+ const count=ui.calls.length;
+ clock.advance(59999);
+ assert.match(ui.content(),/あと1秒/);
+ await ui.click(send);
+ assert.equal(ui.calls.length,count);
+ clock.advance(1);
+ assert.equal(ui.calls.length,count);
+ assert.equal(button.disabled,false);
+ assert.doesNotMatch(ui.content(),/再テストまで/);
+ await ui.click(send);
+ assert.deepEqual(ui.writes[1],{action:'self_test',device_hash:hash,revision:1,test_seq:1});
+ assert.deepEqual(ui.data.choices,defaults);
+ ui.controller.abort();
+ assert.equal(clock.pending(),0);
+});
+
+test('opening or registering a device never sends, and a later visit restores the server countdown',async()=>{
+ const clock=campaignClock();
+ const ui=await mount({clock,write(body,data){
+  if(body.action==='enroll'){
+   Object.assign(data,memberTest,{device:'active',revision:1});
+   return Response.json(data);
+  }
+  return acceptedTest(body,data);
+ }});
+ await ui.tab();
+ assert.equal(ui.find(send).hidden,true);
+ await ui.toggle();
+ assert.deepEqual(ui.effects(),['permission','register','subscribe','PUT:enroll']);
+ assert.equal(ui.find(send).hidden,false);
+ await ui.click(send);
+ assert.equal(ui.writes.length,2);
+ ui.controller.abort();
+ const next=await mount({clock,device:'active',server:{...ui.data,retry_after_ms:13001}});
+ await next.tab();
+ assert.equal(next.find(send).disabled,true);
+ assert.match(next.content(),/あと14秒/);
+ await next.click(send);
+ clock.advance(13000);
+ assert.match(next.content(),/あと1秒/);
+ await next.click(send);
+ assert.deepEqual(next.effects(),[]);
+ clock.advance(1);
+ assert.equal(next.find(send).disabled,false);
+ assert.deepEqual(next.effects(),[]);
+});
+
+test('test controls are absent for other devices, missing capabilities, disabled settings and ungranted permission',async()=>{
+ for (const changes of [
+  {device:'absent'},{device:'other'},{device:'paused'},{device:'expired'},
+  {server:{phase:'off'}},{server:{eligible:false}},{server:{available:false}},
+  {permission:'denied'},{permission:'default'},{unsupported:true},{ua:android+'; wv)'},{ua:'iPhone Safari'},
+  {server:{self_test:'bad'}},{server:{self_test:undefined}},{server:{test_seq:-1}},
+  {server:{test_seq:1.5}},{server:{test_seq:Number.MAX_SAFE_INTEGER+1}},{server:{retry_after_ms:60001}},
+  {server:{retry_after_ms:-1}},{server:{retry_after_ms:'500'}},{server:{retry_after_ms:undefined}},
+ ]) {
+  const ui=await mount({device:'active',...changes,server:{...memberTest,...changes.server},clock:campaignClock()});
+  await ui.tab();
+  assert.equal(ui.find(send).hidden,true,JSON.stringify(changes));
+  await ui.click(send);
+  assert.deepEqual(ui.effects(),[]);
+ }
+ const previous=await mount({device:'active',server:memberTest,clock:campaignClock()});
+ await previous.tab();
+ previous.local.sub=previous.subscription(endpoint+'-replaced');
+ await previous.click(send);
+ assert.deepEqual(previous.effects(),[]);
+ const stale=await mount({device:'active',server:memberTest,clock:campaignClock()});
+ await stale.tab(); stale.local.expired=true; await stale.click(send);
+ assert.deepEqual(stale.effects(),[]);
+});
+
+test('manual readback distinguishes acceptance, receipt, display and opening on iOS and desktop',async()=>{
+ for(const [options,hint] of [
+  [{ua:'iPhone Safari',standalone:true},/設定.*通知.*天底極致/],
+  [{ua:'Macintosh; Safari'},/端末とブラウザの通知設定/],
+  [{ua:'Windows Chrome/140'},/端末とブラウザの通知設定/],
+ ]) {
+  const ui=await mount({...options,clock:campaignClock(),device:'active',server:memberTest,write:acceptedTest});
+  await ui.tab(); await ui.click(send);
+  assert.match(ui.content(),hint);
+  assert.doesNotMatch(ui.content(),/Android/);
+  for(const [result,text] of [['received','この端末で受信しました'],['displayed','通知を表示しました'],
+    ['clicked','通知を開いたことを確認しました'],['display_failed','表示できませんでした'],
+    ['rejected','送信できませんでした'],['expired','有効期限が切れました']]) {
+   ui.data.self_test=result;
+   await ui.click('状態を確認');
+   assert.ok(ui.find('cloud-notice-test-status').textContent.includes(text));
+   assert.equal(ui.find(send).disabled,true);
+  }
+  assert.deepEqual(ui.effects(),['PUT:self_test']);
+  ui.controller.abort();
+ }
+});
+
+test('a stalled test PUT reconciles by GET only, even when a late reply eventually reaches the tab',async()=>{
+ const clock=campaignClock(), started=Promise.withResolvers(), late=Promise.withResolvers();
+ const ui=await mount({device:'active',clock,server:memberTest,write(_,data){
+  Object.assign(data,{self_test:'displayed',test_seq:1,retry_after_ms:48000});
+  started.resolve();
+  return late.promise;
+ }});
+ await ui.tab();
+ const sending=ui.click(send);
+ await started.promise;
+ assert.equal(ui.find(send).disabled,true);
+ await ui.click(send);
+ clock.advance(12000);
+ await sending;
+ assert.equal(ui.calls.at(-1).method,'GET');
+ assert.match(ui.content(),/通知を表示しました.*\n再テストまであと48秒/);
+ assert.deepEqual(ui.busy,[true,false]);
+ late.resolve(Response.json({...ui.data,self_test:'accepted'}));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(ui.content(),/通知を表示しました/);
+ assert.doesNotMatch(ui.content(),/受け付けました/);
+ assert.deepEqual(ui.effects(),['PUT:self_test']);
+ ui.controller.abort();
+});
+
+test('a lost response and unknown or rejected provider result are never retried and cannot show a prior success',async()=>{
+ for (const state of ['unknown','rejected','reserved','lost','unreadable']){
+  const clock=campaignClock();
+  const ui=await mount({device:'active',clock,server:{...memberTest,self_test:'clicked',test_seq:4},
+   write(body,data,local){
+    if (state==='unreadable') local.offline=true;
+    if (['lost','unreadable'].includes(state)) throw Error('lost');
+    Object.assign(data,{self_test:state,test_seq:5,retry_after_ms:60000});
+    return Response.json({error:'self_test_unknown'},{status:503});
+   }});
+  await ui.tab(); await ui.click(send);
+  if (state==='unreadable') {
+   assert.match(ui.message(),/送信結果は不明/);
+   assert.equal(ui.find(send).hidden,true);
+   ui.local.offline=false;
+   await ui.click('状態を確認');
+  }
+  assert.doesNotMatch(ui.content(),/通知を開いたことを確認/);
+  assert.match(ui.content(),/送信結果は不明|送信できませんでした|通知を送信中/);
+  assert.equal(ui.find(send).disabled,true);
+  await ui.click('状態を確認'); await ui.click(send);
+  clock.advance(60000);
+  assert.deepEqual(ui.effects(),['PUT:self_test']);
+  assert.equal(ui.calls.at(-1).method,'GET');
+  ui.controller.abort();
+ }
+});
+
+test('a rate limit or stale revision reloads state without replaying a test or changing notification kinds',async()=>{
+ for(const status of [403,409,429]){
+  const clock=campaignClock();
+  const ui=await mount({device:'active',clock,server:memberTest,write(body,data){
+   if(status===409) data.revision++;
+   if(status===429) Object.assign(data,{test_seq:1,self_test:'accepted',retry_after_ms:44000});
+   if(status===403) Object.assign(data,free);
+   const error={403:'self_test_unavailable',409:'self_test_conflict',429:'self_test_too_soon'}[status];
+   return Response.json({error},{status});
+  }});
+  await ui.tab(); await ui.click(send);
+  assert.equal(ui.calls.at(-1).method,'GET');
+  if(status===403) assert.equal(ui.find(send).hidden,true);
+  if(status===409) assert.match(ui.message(),/別の更新/);
+  if(status===429) {
+   assert.match(ui.content(),/あと44秒/);
+   await ui.click(send);
+  }
+  clock.advance(60000);
+  assert.deepEqual(ui.effects(),['PUT:self_test']);
+  assert.deepEqual(ui.data.choices,defaults);
+  ui.controller.abort();
+ }
+});
+
+test('free beta access can test while valid, then expiry blocks new attempts even if browser timers sleep',async()=>{
+ for(const before of [true,false]){
+  const clock=campaignClock();
+  const ui=await mount({clock,device:'active',server:{...memberTest,...beta(100)},write:acceptedTest});
+  await ui.tab();
+  assert.equal(ui.find(send).hidden,false);
+  if(before) await ui.click(send);
+  clock.advance(100,before);
+  await ui.click(send);
+  assert.equal(ui.find(send).hidden,true);
+  assert.equal(ui.writes.length,before?1:0);
+  assert.equal(ui.find(unlink).hidden,false);
+  assert.equal(clock.pending(),0);
+ }
+});
+
 test('test notifications require a second user action on one Android Chrome owner device, never merely enrolling',async()=>{
  for (const [ua,extra] of [
   ['Chrome/140.0 Windows',{}],['iPhone Safari',{standalone:true}],
@@ -630,6 +848,70 @@ test('expired test registrations never suggest switching devices, and a blocked 
  assert.match(blocked.message(),/通知サービスは未対応/);
  assert.equal(blocked.checked(),false);
  assert.equal(blocked.find(send).hidden,true);
+});
+
+test('a failed owner enrollment can be retried on the same Android browser without subscribing or prompting twice',async()=>{
+ let attempts=0;
+ const retry='端末登録を再試行';
+ const ui=await mount({pwa:true,server:pilot,write(body,data){
+  assert.equal(body.action,'enroll');
+  if (!attempts++) return Response.json({error:'push_unavailable'},{status:503});
+  Object.assign(data,{device:'active',revision:1,choices:body.choices});
+  return Response.json(data);
+ }});
+ await ui.tab(); await ui.click(retry); await ui.toggle();
+ const sub=ui.local.sub;
+ assert.equal(ui.checked(),false);
+ assert.match(ui.message(),/端末登録.*503/);
+ assert.equal(ui.find(retry).hidden,false);
+ assert.equal(ui.find(send).hidden,true);
+ assert.equal(ui.calls.at(-1).headers['x-cloud-device-hash'],hash);
+ await ui.click(retry,false);
+ assert.deepEqual(ui.effects(),['permission','register','subscribe','PUT:enroll']);
+ await Promise.all([ui.click(retry),ui.click(retry)]);
+ assert.equal(ui.local.sub,sub);
+ assert.equal(ui.checked(),true);
+ assert.equal(ui.find(retry).hidden,true);
+ assert.equal(ui.find(send).hidden,false);
+ assert.deepEqual(ui.effects(),['permission','register','subscribe','PUT:enroll','PUT:enroll']);
+ assert.deepEqual(ui.writes[1],ui.writes[0]);
+});
+
+test('no enrollment replay for lost readback, revoked eligibility, or an unsupported subscription',async()=>{
+ for (const [code,status,note] of [
+  ['registration_unavailable',403,/現在この端末は登録できません/],
+  ['notification_eligibility_required',403,/利用資格/],
+  ['origin_required',403,/開き直して/],
+  ['provider_not_allowed',403,/未対応/],
+  ['invalid_subscription',400,/通知情報/],
+  ['unreadable',503,/変更結果を確認できません/],
+ ]) {
+  const ui=await mount({server:pilot,write(_,data,local){
+   if (code==='unreadable') local.offline=true;
+   return Response.json({error:code},{status});
+  }});
+  await ui.tab(); await ui.toggle();
+  assert.match(ui.message(),note);
+  assert.equal(ui.find('端末登録を再試行').hidden,true);
+  await ui.click('端末登録を再試行');
+  ui.local.offline=false;
+  await ui.click('状態を確認');
+  assert.deepEqual(ui.effects(),['permission','register','subscribe','PUT:enroll']);
+  assert.equal(ui.find(send).hidden,true);
+ }
+});
+
+test('an expired subscription takes priority over a missing self-test status',async()=>{
+ const ui=await mount({device:'active',clock:campaignClock(),server:memberTest,write(_,data){
+  data.device='expired';
+  delete data.self_test; delete data.test_seq; delete data.retry_after_ms;
+  return Response.json({error:'self_test_expired'},{status:503});
+ }});
+ await ui.tab(); await ui.click(send);
+ assert.match(ui.content(),/端末登録の有効期限.*登録を解除/);
+ assert.doesNotMatch(ui.message(),/送信結果/);
+ assert.equal(ui.find(send).hidden,true);
+ assert.deepEqual(ui.effects(),['PUT:self_test']);
 });
 
 test('loss of a response is reconciled by GET; a test request is never retried on an unknown status',async()=>{

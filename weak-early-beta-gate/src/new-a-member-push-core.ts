@@ -16,6 +16,12 @@ export type PushPayload = { v: 1; title: string; body: string; tag: string } &
 type Device = { scope: string; device_hash: string; sealed: string };
 type OpenDevice = { subject: string; subscription: PushSubscription; expires_at: number | null };
 type PushResult = { status: 'accepted' | 'expired' | 'held' | 'rejected' | 'unknown'; reason: string };
+type ReservedNotice = { source: 'dispatch'; payload: PushPayload } | { source: 'self_test'; proof: string };
+
+const testTemplate = {
+  v: 1, kind: 'test', title: '天底極致 Cloud 2.0',
+  body: 'テスト通知です。タップして受信を確認してください', tag: 'cloud-member-device-test',
+} as const;
 
 const hash = /^[a-f0-9]{64}$/;
 const validSubject = (value: unknown): value is string => typeof value === 'string' && /^\d{17,20}$/.test(value);
@@ -158,12 +164,12 @@ export async function openDevice(env: PushEnv, scope: string, deviceHash: string
 // Never allow user-supplied content or destinations to travel with a notification.
 // Daily messages contain only a date and the ordered, non-zero category counts.
 function validPayload(value: PushPayload): boolean {
-  if (!value || value.v !== 1 || value.title !== '天底極致 Cloud 2.0'
+  if (!value || value.v !== 1 || value.title !== testTemplate.title
     || typeof value.body !== 'string' || typeof value.tag !== 'string') return false;
   const keys = Object.keys(value).sort().join(',');
   if (value.kind === 'test') {
-    return keys === 'body,kind,proof,tag,title,v' && value.tag === 'cloud-member-device-test'
-      && value.body === 'テスト通知です。タップして受信を確認してください'
+    return keys === 'body,kind,proof,tag,title,v' && value.tag === testTemplate.tag
+      && value.body === testTemplate.body
       && typeof value.proof === 'string' && hash.test(value.proof);
   }
   if (value.kind !== 'daily' || keys !== 'body,kind,tag,title,v'
@@ -182,7 +188,7 @@ function validPayload(value: PushPayload): boolean {
     last = categories.indexOf(fields[1]);
     const suffix = fields[3];
     if (fields[1] === '仮想保有開始候補' && suffix) {
-      const warning = /^（開始日は権利落ち ([1-9]\d{0,2}|1000)件）$/.exec(suffix);
+      const warning = /^（開始日は権利落ち日 ([1-9]\d{0,2}|1000)件）$/.exec(suffix);
       if (!warning || Number(warning[1]) > Number(fields[2])) return false;
     } else if (fields[1] === '権利付最終日') {
       const next = plannedHoldingExit(day, day, 2);
@@ -192,27 +198,44 @@ function validPayload(value: PushPayload): boolean {
   return true;
 }
 
-// Called only for a pre-reserved device. The fresh role check and caller's
-// authoritative re-read must both succeed immediately before the single POST.
+// A test passed to the original dispatcher is always the paid owner's pilot.
 export async function sendMemberPush(
   env: PushEnv, device: Device, payload: PushPayload, recheck: (subject: string) => Promise<boolean>,
 ): Promise<PushResult> {
+  return sendReservedNotice(env, device, { source: 'dispatch', payload }, recheck);
+}
+
+// The separate member action takes only a server-generated proof. Its caller
+// must verify the signed session, current browser and matching reservation.
+export async function sendMemberSelfTest(
+  env: PushEnv, device: Device, proof: string, recheck: (subject: string) => Promise<boolean>,
+): Promise<PushResult> {
+  return sendReservedNotice(env, device, { source: 'self_test', proof }, recheck);
+}
+
+// Called only for a pre-reserved device. The fresh role check and caller's
+// authoritative re-read must both succeed immediately before the single POST.
+async function sendReservedNotice(
+  env: PushEnv, device: Device, notice: ReservedNotice, recheck: (subject: string) => Promise<boolean>,
+): Promise<PushResult> {
   const expired: PushResult = { status: 'expired', reason: 'subscription_expired' };
   let endpoint: URL, authorization: string, body: Uint8Array<ArrayBuffer>, test: boolean;
-  let ttl = 300, timeout = 8000;
+  let ttl = notice.source === 'self_test' ? 60 : 300, timeout = 8000;
   try {
+    const payload = notice.source === 'self_test' ? { ...testTemplate, proof: notice.proof } : notice.payload;
     if (!configured(env) || typeof recheck !== 'function' || !validPayload(payload))
       return { status: 'held', reason: 'invalid_dispatch' };
     const message = JSON.stringify(payload);
     test = payload.kind === 'test';
+    const pilot = test && notice.source === 'dispatch';
     const { subject, subscription, expires_at } = await openDevice(env, device.scope, device.device_hash, device.sealed);
-    if (test && subject !== env.CLOUD_OWNER_DISCORD_ID) return { status: 'held', reason: 'owner_required' };
+    if (pilot && subject !== env.CLOUD_OWNER_DISCORD_ID) return { status: 'held', reason: 'owner_required' };
     endpoint = allowedEndpoint(subscription.endpoint, env);
     authorization = await vapidAuthorization(endpoint, env);
     body = await encryptPushPayload(subscription, message);
     const started = Date.now();
     const eligibility = await freshPushEligibility(env, subject);
-    if (test && eligibility !== 'premium') return { status: 'held', reason: 'fresh_paid_membership_required' };
+    if (pilot && eligibility !== 'premium') return { status: 'held', reason: 'fresh_paid_membership_required' };
     if (eligibility === 'ineligible' || (eligibility === 'beta' && !campaignActive(started)))
       return { status: 'held', reason: 'fresh_membership_required' };
     if (await recheck(subject) !== true || !configured(env))
@@ -235,7 +258,8 @@ export async function sendMemberPush(
   }
   try {
     const response = await fetch(endpoint.href, {
-      method: 'POST', body, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeout),
+      // Do not follow a provider redirect. Only the original endpoint can accept this POST.
+      method: 'POST', body, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(timeout),
       headers: { Authorization: authorization, TTL: String(ttl), Urgency: test ? 'high' : 'normal',
         'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream' },
     });

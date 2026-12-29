@@ -119,6 +119,20 @@ function preview(active,dates,next_session,open_positions={}) {
     rows:active.runtime.input.intents.map(e=>({...e,status:'PLANNED_CONDITIONAL'}))};
   return nextNoticeCounts(active,model,plan,next_session,3);
 }
+test('an exit at the open only counts confirmed pre-open earnings, without losing other scheduled announcements',()=>{
+  for (const mask of [0,1,2,3]) {
+    for (const [time,count] of [[undefined,0],['08:59',1],['09:00',0],['15:30',0]]) {
+      const {active}=fixture(mask,[observe('5678',trigger,[earnings(entry,time)])]);
+      const counts=preview(active,[earlier,trigger],entry,{'5678':{entry_date:earlier}});
+      assert.equal(counts.earnings,count);
+      assert.equal(counts.exit,1);
+    }
+    const {active}=fixture(mask,[observe('5678',trigger,[earnings(entry)])]);
+    const held=preview(active,[earlier,trigger],entry,{'5678':{entry_date:trigger}});
+    assert.equal(held.earnings,1);
+    assert.equal(held.exit,0);
+  }
+});
 test('Friday evening covers Monday cum-rights for entrants and existing holdings, including an ex-open exit',()=>{
   const dates=['2026-12-24',earlier];
   const observations=[observe('7128',earlier,[rights(entry)]),observe('5678',earlier,[rights(entry,'both')]),

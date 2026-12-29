@@ -351,9 +351,9 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         self.assertIn("仮想保有開始候補", field["name"])
         lines = field["value"].split("\n\n")
         self.assertIn("[7128]", lines[0])
-        self.assertIn("開始日は権利落ち", lines[0])
+        self.assertIn("開始日は権利落ち日", lines[0])
         self.assertIn("始値3,400円以下", lines[0])
-        self.assertEqual(field["value"].count("開始日は権利落ち"), 1)
+        self.assertEqual(field["value"].count("開始日は権利落ち日"), 1)
         self.assertNotIn("9999", field["value"])
 
     def test_unverified_calendar_skips_only_the_entry_day_warning(self):
@@ -375,7 +375,7 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         self.assertEqual(f.call()["external_sends"], 1)
         field = f.posts[0][0]["embeds"][0]["fields"][0]
         self.assertIn("[7128]", field["value"])
-        self.assertNotIn("開始日は権利落ち", field["value"])
+        self.assertNotIn("開始日は権利落ち日", field["value"])
 
     def test_shared_mode_label_survives_late_delivery_and_csv_fallback_with_long_names(self):
         snapshot = {**SNAPSHOT, "source_sha256": "b" * 64}
@@ -405,9 +405,9 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
                 self.assertIn("添付CSV", body)
                 self.assertIn(symbols[-1], batch["attachment"]["text"])
                 entries = next(f["value"] for f in embed["fields"] if "開始候補" in f["name"])
-                self.assertIn("開始日は権利落ち", entries)
+                self.assertIn("開始日は権利落ち日", entries)
                 self.assertIn(symbols[-1], entries)
-                self.assertEqual(batch["attachment"]["text"].count("開始日は権利落ち"), 2)
+                self.assertEqual(batch["attachment"]["text"].count("開始日は権利落ち日"), 2)
                 self.assertNotIn("profit_including_events_v1", json.dumps(batch["payload"]))
                 self.assertEqual(batch["batch_id"], notifications._delivery_sha(batch))
                 self.assertLessEqual(units(body), 4096)

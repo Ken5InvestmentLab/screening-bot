@@ -187,7 +187,7 @@
  const pushScript = pushScope + 'notify-sw.js';
  const pushTopics = [
   ['entry','仮想保有開始候補'], ['exit','翌営業日の仮想保有終了予定'],
-  ['rights','翌営業日の権利付最終日'], ['earnings','翌営業日の決算発表'],
+  ['rights','翌営業日の権利付け日'], ['earnings','翌営業日の決算発表'],
  ];
  const testStages = {
   none:'', reserved:'送信を準備中', accepted:'配信サービスが受け付けました。届いた通知をタップしてください',
@@ -196,6 +196,19 @@
   rejected:'通知を送信できませんでした', unknown:'送信結果を確認できません。再送はしません',
   expired:'テストの有効期限が切れました',
  };
+ const selfStages = {
+  none:'テストは1分に1回まで', reserved:'テスト通知を送信中',
+  accepted:'配信サービスが受け付けました', received:'この端末で受信しました',
+  displayed:'通知を表示しました。通知を開いてください', clicked:'通知を開いたことを確認しました',
+  display_failed:'通知を表示できませんでした', rejected:'テスト通知を送信できませんでした',
+  unknown:'送信結果は不明です。自動再送はしません', expired:'テストの有効期限が切れました',
+ };
+ const selfInterval = 60000;
+ function hasSelfTest(data) {
+  return data?.phase === 'paid' && typeof data.self_test === 'string' && Object.hasOwn(selfStages,data.self_test)
+   && Number.isSafeInteger(data.test_seq) && data.test_seq >= 0 && data.test_seq < Number.MAX_SAFE_INTEGER
+   && Number.isSafeInteger(data.retry_after_ms) && data.retry_after_ms >= 0 && data.retry_after_ms <= selfInterval;
+ }
  function selectionSummary(selection) {
   const presets = { defensive:'守り', medium:'中間', return_priority:'利益優先' };
   const filters = ['除外なし','権利落ち日を除外','決算跨ぎを除外','権利落ち日・決算跨ぎを除外'];
@@ -295,8 +308,8 @@
  function noticePanel(panel,{ active,signal,verifyAccess,readSelection,request,lock }) {
   const platform = pushPlatform();
   let state = null, hash = null, summary = '', busy = false, attempted = false;
-  let pendingRemoval = null, cleanupHash = null;
-  let betaTimer;
+  let pendingRemoval = null, cleanupHash = null, retryHash = null;
+  let betaTimer, selfTimer, pendingSelf;
   const live = () => active() && !panel.hidden;
   const registered = () => ['active','paused','expired'].includes(state?.device) && !!hash;
   const enabled = () => state?.device === 'active';
@@ -321,6 +334,11 @@
    },Math.min(Math.ceil(remaining),0x7fffffff));
   }
   signal.addEventListener('abort',clearBetaTimer,{once:true});
+  function clearSelfTimer() {
+   if (selfTimer !== undefined) clearTimeout(selfTimer);
+   selfTimer = undefined;
+  }
+  signal.addEventListener('abort',clearSelfTimer,{once:true});
   function el(tag,className,text='') {
    const node = document.createElement(tag);
    node.className = className;
@@ -349,6 +367,12 @@
   const message = el('p','notice-message');
   message.setAttribute('role','status');
   message.setAttribute('aria-atomic','true');
+  const retry = action('端末登録を再試行',() => {
+   if (retryHash && retryHash === hash && state?.device === 'absent' && g.Notification?.permission === 'granted') {
+    return change('device');
+   }
+  },'settings-primary');
+  retry.hidden = true;
   const deviceHelp = el('div','notice-guide');
   const conditions = el('div','notice-conditions');
   const chosen = el('strong','');
@@ -359,7 +383,10 @@
   const schedule = el('p','note notice-schedule');
   const test = el('div','notice-test');
   const stage = el('p','note');
-  const send = action('この端末にテスト通知を送る',() => change('test'),'settings-primary');
+  const send = action('この端末にテスト通知を送る',() => change(state?.phase === 'paid' ? 'self_test' : 'test'),'settings-primary');
+  send.id = 'cloud-notice-test';
+  stage.id = 'cloud-notice-test-status';
+  send.setAttribute('aria-describedby',stage.id);
   test.append(stage,send);
   const controls = el('div','notice-controls');
   const reload = action('状態を確認',() => refresh());
@@ -381,7 +408,7 @@
   const cleanup = action('この端末の解除を完了する',() => change('cleanup'));
   confirm.hidden = true;
   panel.className = 'member-notices';
-  panel.append(master,deviceHelp,message,conditions,test,topics,schedule,controls,confirm,cleanup);
+  panel.append(master,message,retry,deviceHelp,conditions,test,topics,schedule,controls,confirm,cleanup);
   function installCard(title,items,android=false) {
    const card = el('div','notice-install');
    const icon = el('img','');
@@ -398,9 +425,8 @@
    const card = installCard(!platform.supported ? 'この画面では通知を使えません'
     : required ? '通知はChromeで設定してください' : 'Discordから開いた方へ',[
     'Discord内ならメニューからChromeで開く',
-    '右上のメニューで「ホーム画面に追加」',
-    'アイコンから「設定」の「通知」を開く',
-    '「この端末で受け取る」をオンにして許可',
+    '「ホーム画面に追加」でアイコンを作成（任意）',
+    '「設定」の「通知」で受け取りをオンにして許可',
    ],true);
    browserLink(card,'Chrome',required);
   }
@@ -463,15 +489,47 @@
      : 'ブラウザのサイト設定で通知を許可し「状態を確認」を押してください');
     if (platform.android && !platform.installed && !enabled()) androidHelp(false);
    } else if (platform.android && !platform.installed && state.device === 'absent') {
-    note(g.Notification.permission === 'default' ? 'オンにして通知を「許可」\nChromeではホーム画面への追加は任意です'
-     : 'Chromeではホーム画面への追加は任意です');
     androidHelp(false);
    } else if (!enabled() && g.Notification.permission === 'default') {
     note('オンにして通知を「許可」してください');
    } else if (state.device === 'paused') note('通知を一時停止中です。端末の登録は残ります');
   }
+  function readyForSelfTest() {
+   return hasSelfTest(state) && registered() && enabled() && state.available && eligible()
+    && platform.supported && g.Notification.permission === 'granted' && !cleanupHash;
+  }
+  function unresolvedSelf() {
+   return pendingSelf && pendingSelf.hash === hash && pendingSelf.seq === state.test_seq;
+  }
+  function remainingSelf() {
+   return Math.max(state.retryDeadline,unresolvedSelf() ? pendingSelf.until : 0) - clock();
+  }
+  function showSelfTest() {
+   clearSelfTimer();
+   test.hidden = send.hidden = false;
+   const remaining = remainingSelf();
+   const result = unresolvedSelf() ? 'unknown' : state.self_test;
+   let detail = selfStages[result];
+   if (result === 'accepted' || result === 'display_failed') {
+    detail += '\n' + (platform.ios ? '未着なら「設定」の「通知」で天底極致を確認'
+     : platform.androidChrome ? '未着ならAndroidの設定でChromeの通知を確認'
+     : '未着なら端末とブラウザの通知設定を確認');
+   }
+   if (remaining > 0) detail += '\n再テストまであと' + Math.ceil(remaining/1000) + '秒';
+   stage.textContent = detail;
+   send.disabled = busy || remaining > 0;
+   if (!busy && remaining > 0) {
+    // The countdown only paints the UI. Never schedule a new send or poll.
+    selfTimer = setTimeout(() => {
+     if (!live()) return;
+     if (readyForSelfTest()) showSelfTest();
+     else render();
+    },Math.min(1000,Math.ceil(remaining)));
+   }
+  }
   function render(text='',error=false) {
    watchBeta();
+   clearSelfTimer();
    const granted = g.Notification?.permission === 'granted';
    const canStart = allowed() && (granted || g.Notification.permission === 'default')
     && (state.device !== 'absent' || !!decodeKey(state.public_key));
@@ -481,6 +539,8 @@
    master.setAttribute('aria-label',deviceLabel);
    master.setAttribute('aria-checked',String(enabled()));
    master.disabled = busy || !(enabled() ? registered() : canStart);
+   retry.hidden = !retryHash || retryHash !== hash || !canStart || !granted || state.device !== 'absent';
+   retry.disabled = busy;
    conditions.hidden = !state;
    chosen.textContent = summary || '未確認';
    const testDevice = state?.phase === 'owner_test' && state.owner && platform.androidChrome && platform.supported;
@@ -494,12 +554,17 @@
    schedule.textContent = schedule.hidden ? '' : testDevice ? 'テスト中はこの端末に確認用の通知だけが届きます'
     : enabled() && !Object.values(state.choices).some(Boolean) ? '受け取る項目をオンにしてください'
     : '15時30分以降の更新後、対象がある日だけ1通にまとめてお知らせします';
-   test.hidden = !testDevice || !registered();
-   stage.textContent = testStages[state?.test] || (attempted ? testStages.unknown : '通知が届いたらタップしてください');
-   if (state?.test === 'accepted') stage.textContent += '\n未着ならAndroidの設定でChromeの通知を確認';
-   if (['reserved','received','displayed'].includes(state?.test)) stage.textContent += '\n「状態を確認」で更新できます';
-   send.hidden = test.hidden || attempted || state.test !== 'none' || !enabled() || !granted || !allowed();
-   send.disabled = reload.disabled = unlink.disabled = cleanup.disabled = busy;
+   if (readyForSelfTest()) {
+    showSelfTest();
+   } else {
+    test.hidden = !testDevice || !registered();
+    stage.textContent = test.hidden ? '' : testStages[state.test] || (attempted ? testStages.unknown : '通知が届いたらタップしてください');
+    if (!test.hidden && state.test === 'accepted') stage.textContent += '\n未着ならAndroidの設定でChromeの通知を確認';
+    if (!test.hidden && ['reserved','received','displayed'].includes(state.test)) stage.textContent += '\n「状態を確認」で更新できます';
+    send.hidden = test.hidden || attempted || state.test !== 'none' || !enabled() || !granted || !allowed();
+    send.disabled = busy;
+   }
+   reload.disabled = unlink.disabled = cleanup.disabled = busy;
    unlink.hidden = !registered();
    warning.textContent = state?.phase === 'owner_test'
     ? '登録を解除しますか？ テスト中は再登録できません' : 'この端末だけ登録を解除しますか？';
@@ -531,12 +596,15 @@
    if (!validNotice(data,target)) throw Error('invalid_notice');
    // Count the entire round trip against this temporary server grant. The
    // user's wall clock and time zone must never extend the beta window.
-   return data.beta_until_ms == null ? data : {...data,betaDeadline:start + (data.beta_until_ms - data.beta_now_ms)};
+   return {...data,
+    betaDeadline:data.beta_until_ms == null ? null : start + (data.beta_until_ms - data.beta_now_ms),
+    retryDeadline:hasSelfTest(data) ? clock() + data.retry_after_ms : 0,
+   };
   }
   async function refresh() {
    if (!live() || busy) return;
    busy = true;
-   state = hash = null;
+   state = hash = retryHash = null;
    summary = '';
    render('通知の設定を確認中');
    let text = '', error = false;
@@ -609,15 +677,19 @@
    const starting = key === 'device' && !enabled();
    const stopping = key === 'device' && enabled();
    const removing = key === 'revoke' || key === 'cleanup';
+   const self = key === 'self_test';
+   const testing = self || key === 'test';
    if (!stopping && !removing && !eligible()) return render();
-   if (key === 'cleanup' ? !cleanupHash || cleanupHash !== hash || saved.device !== 'absent'
+   if (self && (!readyForSelfTest() || remainingSelf() > 0)) return render();
+   if (!self && (key === 'cleanup' ? !cleanupHash || cleanupHash !== hash || saved.device !== 'absent'
      : (key === 'revoke' || stopping) ? !registered()
-     : !allowed() || (!starting && !enabled())) return;
+     : !allowed() || (!starting && !enabled()))) return;
    if (key === 'test' && (attempted || saved.phase !== 'owner_test' || !saved.owner || saved.test !== 'none')) return;
    let target = hash, submitted = false, text = '', error = false;
    busy = true;
+   retryHash = null;
    lock(true);
-   render(removing ? '登録を解除しています' : key === 'test' ? '送信結果を確認中' : '通知の設定を更新中');
+   render(removing ? '登録を解除しています' : testing ? '送信結果を確認中' : '通知の設定を更新中');
    try {
     // Only an explicit switch operation may open the native permission prompt.
     // Call it during user activation, before the first asynchronous check.
@@ -648,7 +720,8 @@
      if ((await currentDevice()).hash !== target) throw Error('changed');
     } else {
      if (!target) throw Error('missing_device');
-     body = {action:key === 'test' || removing ? key : 'settings',device_hash:target,revision:saved.revision};
+     body = {action:testing || removing ? key : 'settings',device_hash:target,revision:saved.revision};
+     if (self) body.test_seq = saved.test_seq;
      if (body.action === 'settings') {
       body.enabled = !stopping;
       body.choices = {...saved.choices};
@@ -658,6 +731,10 @@
     requireLive();
     if (!removing && !stopping) requireEligible();
     if (key === 'test') attempted = true;
+    if (self) {
+     if (!readyForSelfTest() || remainingSelf() > 0) return;
+     pendingSelf = {hash:target,seq:saved.test_seq,until:clock()+selfInterval};
+    }
     if (key === 'revoke') pendingRemoval = target;
     submitted = true;
     // A timed-out write might have committed. Resolve it with a GET, never a repeat PUT.
@@ -673,13 +750,40 @@
      text = 'この端末の登録を解除しました';
     } else if ((await currentDevice()).hash !== target) {
      throw Error('changed');
-    } else if (!stopping && !eligible()) {
+    } else if ((!stopping && !eligible()) || (self && state.device === 'expired')) {
      text = '';
+    } else if (self) {
+     const reason = failure?.message;
+     const conflict = reason === 'self_test_conflict' || reason === 'device_conflict'
+      || state.revision !== saved.revision || state.test_seq > saved.test_seq + 1;
+     if (conflict || reason === 'self_test_unavailable' || state.test_seq !== saved.test_seq
+         || (reason === 'self_test_too_soon' && state.retry_after_ms > 0)) pendingSelf = null;
+     if (conflict) text = '別の更新がありました。最新の状態を表示しています';
+     else if (reason === 'self_test_unavailable') text = '現在、この端末にはテスト通知を送れません';
+     else if (reason === 'self_test_too_soon') text = 'テストは1分に1回までです';
+     else if (!hasSelfTest(state) || state.test_seq !== saved.test_seq + 1 || state.self_test === 'none') {
+      text = '送信結果を「状態を確認」で読み直してください';
+     }
+     error = !!text;
     } else if (key === 'test') {
      if (state.test === 'none') throw Error('test_unknown');
     } else if (failure?.message === 'device_revoked' && state.device === 'absent') {
      cleanupHash = target;
      text = '以前の登録が残っています。この端末の解除を完了してください';
+     error = true;
+    } else if (body.action === 'enroll' && state.device === 'absent' && state.revision === 0) {
+     // Only an authoritative read of this same, unregistered browser can offer a retry.
+     // Never echo provider details or replay an ambiguous PUT.
+     const code = failure?.message;
+     if (code === 'provider_not_allowed') text = 'この端末の通知サービスは未対応です';
+     else if (code === 'invalid_subscription') text = 'この端末の通知情報を登録できませんでした';
+     else if (code === 'notification_eligibility_required') text = '通知の利用資格を確認してください';
+     else if (code === 'registration_unavailable') text = '現在この端末は登録できません';
+     else if (code === 'origin_required' || code === 'cross_site') text = 'ブラウザで設定を開き直してください';
+     else {
+      text = failure?.status === 503 ? '端末登録が一時的にできません（503）' : 'この端末は登録されていません';
+      if (!failure?.status || failure.status >= 500) retryHash = target;
+     }
      error = true;
     } else if (failure?.message === 'device_conflict' || state.revision !== saved.revision + 1 || state.device !== (stopping ? 'paused' : 'active')
         || !pushTopics.every(([name]) => state.choices[name] === body.choices[name])) {
@@ -698,7 +802,8 @@
     else if (reason.message === 'test_unknown') text = testStages.unknown;
     else {
      state = null;
-     text = submitted ? '変更結果を確認できませんでした。「状態を確認」で読み直してください'
+     text = self && submitted ? '送信結果は不明です。再送せず「状態を確認」で読み直してください'
+      : submitted ? '変更結果を確認できませんでした。「状態を確認」で読み直してください'
       : '端末の状態を確認できませんでした。「状態を確認」で読み直してください';
     }
    } finally {
@@ -741,7 +846,7 @@
        throw Error('access_denied');
       }
       if (push) return response.json().then(data => {
-       if (response.status !== 200) throw Error(data?.error || 'notification');
+       if (response.status !== 200) throw Object.assign(Error(data?.error || 'notification'),{status:response.status});
        return data;
       });
       if (options.method === 'PUT') return response;

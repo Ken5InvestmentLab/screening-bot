@@ -206,7 +206,8 @@ function nextNoticeCounts(active, model, plan, nextSession, sessions) {
       // Send the night BEFORE the last cum-rights session. At the following
       // close the exposure can no longer be changed before the ex-date open.
       if (event.kind === 'rights' && event.date === exAfterNext) rights.add(symbol);
-      if (event.kind === 'earnings' && event.date === nextSession) earnings.add(symbol);
+      // An untimed announcement on the exit date is not a confirmed pre-open event.
+      if (event.kind === 'earnings' && event.date === nextSession && event.bit !== 0) earnings.add(symbol);
     }
   }
   for (const item of active.current.events) {

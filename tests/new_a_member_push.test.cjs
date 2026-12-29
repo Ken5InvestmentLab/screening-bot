@@ -10,7 +10,7 @@ const { modules } = require('./helpers/cloud-worker-modules.cjs');
 
 const read = file => readFileSync(join(__dirname, '../weak-early-beta-gate', file), 'utf8');
 const vars = JSON.parse(read('wrangler.jsonc')).vars;
-const migration = read('member-migrations/0007_new_a_member_push.sql');
+const migration = read('member-state-migrations/0001_member_state.sql');
 const origin = 'https://tentei-kyokuchi-cloud.ipo-ken5-5489.workers.dev';
 const endpoint = origin + '/api/cloud/new-a-view/preferences';
 const receipt = origin + '/cloud-app/notify-receipt';
@@ -37,6 +37,7 @@ const { load } = modules({
     }
     if (url.startsWith(provider + '/') && init.method === 'POST' && init.headers['Content-Encoding'] === 'aes128gcm') {
       state.posts.push(url);
+      state.lastTtl = init.headers.TTL;
       return state.onPost();
     }
     state.unexpected++;
@@ -61,6 +62,7 @@ const freeRole = id => Response.json({ user: { id }, roles: [] });
 const freeMember = { subject: member, tier: 'free' };
 const enroll = sub => ({ action: 'enroll', subscription: sub, choices, revision: 0 });
 const action = (name, sub, revision = 1) => ({ action: name, revision, device_hash: sha(sub.endpoint) });
+const selfTest = (sub, test_seq = 0, revision = 1) => ({ ...action('self_test', sub, revision), test_seq });
 const setting = (sub, revision, enabled, updates = {}) => ({
   ...action('settings', sub, revision), enabled, choices: { ...choices, ...updates },
 });
@@ -68,10 +70,7 @@ function fixture(t) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys=ON');
   db.exec('CREATE TABLE old_devices (id INTEGER); INSERT INTO old_devices VALUES(123)');
-  const storage = read('member-migrations/0001_new_a_member_storage.sql');
-  db.exec(storage.slice(storage.indexOf('CREATE TABLE new_a_member_settings')));
   db.exec(migration);
-  db.exec(read('member-migrations/0008_new_a_push_self_tests.sql'));
   const state = { time: now, db, roles: [], posts: [], unexpected: 0, onRole: allow,
     onPost: () => new Response(null, { status: 201 }), sub: subscription('owner'), other: subscription('second') };
   db.function('unixepoch', () => Math.floor((state.sqlTime ?? state.time) / 1000));
@@ -97,7 +96,7 @@ function fixture(t) {
         if (state.dbFail?.test(sql)) throw new Error('synthetic_unavailable');
         const stmt = db.prepare(sql);
         return { bind: (...params) => ({ first: async () => {
-          state.beforeSql?.(sql);
+          await state.beforeSql?.(sql);
           return stmt.get(...params) ?? null;
         } }) };
       } };
@@ -107,6 +106,7 @@ function fixture(t) {
   state.phase = () => db.prepare('SELECT phase FROM new_a_push_gate').get().phase;
   state.devices = () => db.prepare('SELECT * FROM new_a_push_devices').all();
   state.trial = () => db.prepare('SELECT * FROM new_a_push_test').get();
+  state.attempts = () => db.prepare('SELECT * FROM new_a_push_self_tests ORDER BY seq').all();
   state.api = async (body, options = {}) => {
     const { url = endpoint, subject = owner, tier = 'premium', method = body === undefined ? 'GET' : 'PUT' } = options;
     const headers = new Headers({ 'user-agent': mobile, [header]: sha('verified_session'), 'x-cloud-member-push': 'v1',
@@ -688,3 +688,286 @@ for (const boundary of ['role lookup', 'database write']) {
     assert.deepEqual(s.posts, [s.sub.endpoint]);
   });
 }
+
+function withoutSelfTest(data) {
+  for (const key of ['self_test', 'test_seq', 'retry_after_ms']) assert.equal(Object.hasOwn(data, key), false);
+}
+
+const premiumMember = { subject: member, headers: { 'user-agent': 'Safari' } };
+async function prepareMember(s, options = premiumMember) {
+  await s.paid();
+  if (options.tier === 'free') s.onRole = freeRole;
+  const enrolled = await s.api(enroll(s.other), options);
+  assert.equal(enrolled.status, 200);
+  assert.equal(enrolled.data.self_test, 'none');
+  assert.equal(enrolled.data.test_seq, 0);
+  assert.equal(enrolled.data.retry_after_ms, 0);
+}
+
+check('self-test is a separate opt-in action for an active device and leaves the pilot and daily slots intact', async s => {
+  await prepareMember(s);
+  const pilot = s.trial(), pilotProof = s.payload.proof;
+  const devices = s.devices();
+  const target = sha(s.other.endpoint);
+  const batch = sha('daily');
+  s.db.prepare('INSERT INTO new_a_push_batches VALUES (?,?,?,NULL,?,?,2,?,?)')
+    .run(batch, now, now + 30000, 'a'.repeat(36), 'b'.repeat(40), '{}', JSON.stringify([{ device_hash: target, revision: 1 }]));
+  s.db.prepare('INSERT INTO new_a_push_deliveries VALUES (?,?,?,1,0,?,?)')
+    .run(target, '2026-12-29', batch, 'accepted', now);
+  const stable = () => ['new_a_push_gate', 'new_a_push_test', 'new_a_push_devices', 'new_a_push_batches',
+    'new_a_push_deliveries'].map(name => s.db.prepare('SELECT * FROM ' + name).all());
+  const snapshot = stable();
+  const roles = s.roles.length;
+  const sent = await s.api(selfTest(s.other), premiumMember);
+  assert.equal(sent.status, 200);
+  assert.equal(sent.data.test, 'none');
+  assert.equal(sent.data.self_test, 'accepted');
+  assert.equal(sent.data.test_seq, 1);
+  assert.equal(sent.data.retry_after_ms, 60000);
+  assert.equal(sent.data.revision, 1);
+  assert.deepEqual(s.roles.slice(roles), [member]);
+  assert.deepEqual(s.posts, [s.sub.endpoint, s.other.endpoint]);
+  assert.equal(s.lastTtl, '60');
+  assert.equal(s.payload.kind, 'test');
+  assert.equal(s.payload.tag, 'cloud-member-device-test');
+  assert.equal(s.payload.body, 'テスト通知です。タップして受信を確認してください');
+  assert.notEqual(s.payload.proof, pilotProof);
+  const [attempt] = s.attempts();
+  assert.equal(attempt.scope, sha(JSON.stringify(['new-a-member-selection-v1', member])));
+  assert.equal(attempt.proof_hash, sha(JSON.stringify(['new-a-member-self-test-v1', s.payload.proof])));
+  for (const secret of [s.payload.proof, member, s.other.keys.auth, s.other.endpoint]) {
+    assert.equal(JSON.stringify(attempt).includes(secret), false);
+  }
+  assert.equal(await s.ack('clicked', pilotProof), 204);
+  assert.equal(s.attempts()[0].clicked_at_ms, null);
+  for (const stage of ['received', 'displayed', 'clicked']) {
+    s.time += 100;
+    assert.equal(await s.ack(stage), 204);
+    assert.equal((await s.get(s.other, premiumMember)).self_test, stage);
+  }
+  assert.equal(await s.ack('display_failed'), 204);
+  assert.equal(s.attempts()[0].display_failed_at_ms, null);
+  const ownerStatus = await s.get();
+  assert.equal(ownerStatus.test, 'clicked');
+  assert.equal(ownerStatus.self_test, 'none');
+  assert.equal((await s.api(selfTest(s.sub))).data.self_test, 'accepted');
+  assert.equal((await s.get()).test, 'clicked');
+  assert.deepEqual(s.trial(), pilot);
+  assert.deepEqual(s.devices(), devices);
+  assert.deepEqual(stable(), snapshot);
+});
+
+check('no self-test before paid activation, for another account, a stopped device or malformed input', async s => {
+  withoutSelfTest(await s.get());
+  assert.equal((await s.api(selfTest(s.sub))).status, 403);
+  await s.begin();
+  withoutSelfTest(await s.get());
+  assert.equal((await s.api(selfTest(s.sub))).status, 403);
+  assert.equal(s.trial(), undefined);
+  assert.equal((await s.send()).status, 200);
+  const trial = s.trial();
+  assert.equal((await s.api(selfTest(s.sub))).status, 403);
+  assert.deepEqual(s.trial(), trial);
+  await s.ack('clicked');
+  assert.equal(s.activate(), 1);
+  withoutSelfTest(await s.get(s.other, premiumMember));
+  assert.equal((await s.api(selfTest(s.other), premiumMember)).status, 409);
+  assert.equal((await s.api(enroll(s.other), premiumMember)).status, 200);
+  const roles = s.roles.length;
+  withoutSelfTest(await s.get(s.other));
+  assert.equal((await s.api(selfTest(s.other))).status, 409);
+  assert.equal((await s.api(selfTest(s.sub), premiumMember)).status, 409);
+  for (const malformed of [
+    action('self_test', s.other), { ...selfTest(s.other), proof: sha('spoofed') },
+    { ...selfTest(s.other), body: 'no free text' }, { ...selfTest(s.other), subject: member },
+    { ...selfTest(s.other), subscription: s.sub }, ...[-1, 0.5, '0', null, Number.MAX_SAFE_INTEGER].map(seq => selfTest(s.other, seq)),
+  ]) assert.equal((await s.api(malformed, premiumMember)).status, 400);
+  assert.equal((await s.api(selfTest(s.other, 1), premiumMember)).status, 409);
+  assert.equal((await s.api(selfTest(s.other, 0, 2), premiumMember)).status, 409);
+  assert.equal((await s.api(selfTest(s.other), { ...premiumMember, missing: header })).status, 403);
+  assert.equal((await s.api(selfTest(s.other), { ...premiumMember, sub: s.sub })).status, 400);
+  assert.equal((await s.api(action('test', s.other), premiumMember)).status, 403);
+  const paused = await s.api(setting(s.other, 1, false), premiumMember);
+  assert.equal(paused.data.device, 'paused');
+  withoutSelfTest(paused.data);
+  assert.equal((await s.api(selfTest(s.other, 0, 2), premiumMember)).status, 409);
+  assert.equal((await s.api(action('revoke', s.other, 2), premiumMember)).status, 200);
+  assert.equal((await s.api(selfTest(s.other, 0, 3), premiumMember)).status, 409);
+  assert.equal(s.roles.length, roles);
+  assert.equal(s.attempts().length, 0);
+  assert.deepEqual(s.posts, [s.sub.endpoint]);
+});
+
+check('two tabs reaching the reservation together claim only once; stale sequence is never replayed', async s => {
+  await prepareMember(s);
+  const joined = Promise.withResolvers();
+  let joins = 0;
+  s.beforeSql = async sql => {
+    if (!sql.includes('INSERT INTO new_a_push_self_tests')) return;
+    if (++joins === 2) joined.resolve();
+    await joined.promise;
+  };
+  const roles = s.roles.length;
+  const run = seq => s.api(selfTest(s.other, seq), premiumMember);
+  const responses = await Promise.all([run(0), run(0)]);
+  s.beforeSql = undefined;
+  assert.equal(joins, 2);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+  assert.equal(s.attempts().length, 1);
+  assert.deepEqual(s.roles.slice(roles), [member]);
+  const oldProof = s.payload.proof;
+  assert.equal((await run(1)).status, 429);
+  s.time += 59999;
+  assert.equal((await s.get(s.other, premiumMember)).retry_after_ms, 1);
+  assert.equal((await run(1)).status, 429);
+  s.time++;
+  assert.equal((await run(0)).status, 409);
+  assert.equal((await s.get(s.other, premiumMember)).retry_after_ms, 0);
+  const next = await run(1);
+  assert.equal(next.status, 200);
+  assert.equal(next.data.test_seq, 2);
+  assert.equal(next.data.revision, 1);
+  assert.notEqual(s.payload.proof, oldProof);
+  assert.equal(await s.ack('clicked', oldProof), 204);
+  assert.equal((await s.get(s.other, premiumMember)).self_test, 'accepted');
+  assert.equal(s.attempts()[0].clicked_at_ms, s.time);
+  assert.equal(s.attempts()[1].clicked_at_ms, null);
+  assert.equal(await s.ack('display_failed'), 204);
+  assert.equal(await s.ack('clicked'), 204);
+  assert.equal((await s.get(s.other, premiumMember)).self_test, 'display_failed');
+  assert.deepEqual(s.roles.slice(roles), [member, member]);
+  assert.deepEqual(s.posts, [s.sub.endpoint, s.other.endpoint, s.other.endpoint]);
+});
+
+check('receipts can precede the provider response, and a repeated tap cannot replace the recorded time', async s => {
+  await prepareMember(s);
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  s.onPost = async () => { started.resolve(); await finish.promise; return new Response(null, { status: 201 }); };
+  const pending = s.api(selfTest(s.other), premiumMember);
+  await started.promise;
+  assert.equal(s.attempts()[0].status, 'reserved');
+  assert.equal((await s.get(s.other, premiumMember)).self_test, 'reserved');
+  assert.equal(await s.ack('received'), 204);
+  assert.equal(await s.ack('displayed'), 204);
+  assert.equal((await s.get(s.other, premiumMember)).self_test, 'displayed');
+  assert.equal((await s.api(selfTest(s.other), premiumMember)).status, 409);
+  finish.resolve();
+  assert.equal((await pending).data.self_test, 'displayed');
+  assert.equal(s.attempts()[0].status, 'accepted');
+  assert.equal(await s.ack('clicked'), 204);
+  s.time += 1000;
+  assert.equal(await s.ack('clicked'), 204);
+  assert.equal(s.attempts()[0].clicked_at_ms, now);
+  assert.equal(s.posts.length, 2);
+});
+
+check('a changed notification revision cannot reset the test timer or transfer a stale button operation', async s => {
+  await prepareMember(s);
+  assert.equal((await s.api(selfTest(s.other), premiumMember)).status, 200);
+  const oldProof = s.payload.proof;
+  const revised = await s.api(setting(s.other, 1, true, { rights: false }), premiumMember);
+  assert.equal(revised.data.revision, 2);
+  assert.equal(revised.data.test_seq, 1);
+  assert.equal((await s.api(selfTest(s.other, 1, 2), premiumMember)).status, 429);
+  assert.equal((await s.api(selfTest(s.other, 1, 1), premiumMember)).status, 409);
+  assert.equal(await s.ack('clicked', oldProof), 204);
+  assert.equal(s.attempts()[0].clicked_at_ms, null);
+  assert.equal((await s.api(action('revoke', s.other, 2), premiumMember)).status, 200);
+  assert.equal(await s.ack('clicked', oldProof), 204);
+  assert.equal(s.attempts()[0].clicked_at_ms, null);
+  assert.equal(s.posts.length, 2);
+});
+
+for (const change of ['pause', 'revoke', 'proof', 'gate', 'expiry', 'reservation']) {
+  check('self-test rechecks the original device and permission after a concurrent ' + change, async s => {
+    await prepareMember(s);
+    const started = Promise.withResolvers(), finish = Promise.withResolvers();
+    s.onRole = async id => { started.resolve(); await finish.promise; return allow(id); };
+    const pending = s.api(selfTest(s.other), premiumMember);
+    await started.promise;
+    assert.equal(s.attempts()[0].status, 'reserved');
+    if (change === 'pause') assert.equal((await s.api(setting(s.other, 1, false), premiumMember)).status, 200);
+    if (change === 'revoke') assert.equal((await s.api(action('revoke', s.other), premiumMember)).status, 200);
+    if (change === 'proof') s.db.exec('UPDATE new_a_push_test SET clicked_at_ms=NULL');
+    if (change === 'gate') s.db.exec("UPDATE new_a_push_gate SET phase='off',revision=revision+1");
+    if (change === 'expiry') s.db.prepare('UPDATE new_a_push_devices SET expires_at_ms=? WHERE device_hash=?')
+      .run(s.time, sha(s.other.endpoint));
+    if (change === 'reservation') s.time += 60001;
+    finish.resolve();
+    assert.equal((await pending).status, 503);
+    assert.equal(s.attempts()[0].status, 'held');
+    assert.deepEqual(s.posts, [s.sub.endpoint]);
+  });
+}
+
+check('free beta member can self-test while eligible, then loses the button and all sending rights at expiry', async s => {
+  await prepareMember(s, freeMember);
+  const count = s.roles.length;
+  assert.equal((await s.api(selfTest(s.other), freeMember)).status, 200);
+  assert.deepEqual(s.roles.slice(count), [member]);
+  s.time = campaignEnd - 1;
+  s.onRole = id => {
+    s.time = campaignEnd;
+    return freeRole(id);
+  };
+  assert.equal((await s.api(selfTest(s.other, 1), freeMember)).status, 503);
+  assert.equal(s.attempts()[1].status, 'held');
+  withoutSelfTest(await s.get(s.other, freeMember));
+  assert.equal((await s.api(selfTest(s.other, 2), freeMember)).status, 403);
+  assert.deepEqual(s.roles.slice(count), [member, member]);
+  assert.deepEqual(s.posts, [s.sub.endpoint, s.other.endpoint]);
+});
+
+check('expiry in the SQL queue prevents a free member reservation and a role request', async s => {
+  await prepareMember(s, freeMember);
+  s.time = campaignEnd - 1;
+  const count = s.roles.length;
+  s.beforeSql = sql => { if (sql.includes('INSERT INTO new_a_push_self_tests')) s.sqlTime = campaignEnd; };
+  assert.equal((await s.api(selfTest(s.other), freeMember)).status, 409);
+  assert.equal(s.attempts().length, 0);
+  assert.equal(s.roles.length, count);
+  assert.deepEqual(s.posts, [s.sub.endpoint]);
+});
+
+for (const outcome of ['expired', 'rejected', 'held', 'unknown', 'receipt_write_failure']) {
+  check('member self-test stores ' + outcome + ' without automatic redelivery', async s => {
+    await prepareMember(s);
+    const roles = s.roles.length;
+    if (outcome === 'held') s.onRole = () => new Response(null, { status: 404 });
+    if (outcome === 'receipt_write_failure') s.dbFail = /UPDATE new_a_push_self_tests SET status/;
+    s.onPost = () => {
+      if (outcome === 'unknown') throw new Error('lost_response');
+      return new Response(null, { status: outcome === 'expired' ? 410 : outcome === 'rejected' ? 400 : 201 });
+    };
+    const send = seq => s.api(selfTest(s.other, seq), premiumMember);
+    assert.equal((await send(0)).status, 503);
+    s.dbFail = null;
+    assert.equal(s.attempts()[0].status, outcome === 'receipt_write_failure' ? 'reserved' : outcome);
+    const next = await s.get(s.other, premiumMember);
+    if (outcome === 'expired') {
+      assert.equal(next.device, 'expired');
+      withoutSelfTest(next);
+    } else {
+      assert.equal(next.test_seq, 1);
+      assert.equal(next.self_test, outcome === 'receipt_write_failure' ? 'reserved' : outcome === 'held' ? 'rejected' : outcome);
+    }
+    s.time += 60001;
+    assert.equal((await send(0)).status, 409);
+    if (outcome === 'expired') assert.equal((await send(1)).status, 409);
+    if (outcome === 'receipt_write_failure') assert.equal((await s.get(s.other, premiumMember)).self_test, 'unknown');
+    assert.deepEqual(s.roles.slice(roles), [member]);
+    assert.equal(s.posts.length, outcome === 'held' ? 1 : 2);
+  });
+}
+
+check('unreadable self-test ledger keeps legacy status and opt-out available without assuming a fresh test', async s => {
+  await prepareMember(s);
+  s.dbFail = /new_a_push_self_tests/;
+  const existing = await s.get(s.other, premiumMember);
+  assert.equal(existing.device, 'active');
+  withoutSelfTest(existing);
+  assert.equal((await s.api(selfTest(s.other), premiumMember)).status, 503);
+  assert.equal((await s.api(action('revoke', s.other), premiumMember)).data.device, 'absent');
+  assert.equal(s.attempts().length, 0);
+  assert.deepEqual(s.posts, [s.sub.endpoint]);
+});

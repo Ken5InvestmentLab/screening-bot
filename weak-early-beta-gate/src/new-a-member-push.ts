@@ -6,7 +6,7 @@ import {
 } from './new-a-role-facade';
 import {
   freshPaid, freshPushEligibility, openDevice, parseChoices, pushConfigured, pushScope, randomProof, sealDevice, sendMemberPush,
-  type NoticeChoices, type PushEnv,
+  sendMemberSelfTest, type NoticeChoices, type PushEnv,
 } from './new-a-member-push-core';
 
 type Db = D1DatabaseSession;
@@ -126,6 +126,10 @@ async function testState(db: Db, device: Device) {
   const test = await db.prepare(`SELECT status,reserved_at_ms,received_at_ms,displayed_at_ms,
     display_failed_at_ms,clicked_at_ms FROM new_a_push_test WHERE singleton=1 AND device_hash=? AND scope=?`)
     .bind(device.device_hash, device.scope).first<Trial>();
+  return trialStage(test);
+}
+
+function trialStage(test: Trial | null) {
   if (!test) return 'none';
   if (test.status === 'held') return 'rejected';
   if (test.status === 'expired' || test.status === 'rejected') return test.status;
@@ -172,6 +176,84 @@ async function testOnce(db: Db, env: PushEnv, owner: string, gate: Gate, device:
       WHERE singleton=1 AND status='reserved' AND proof_hash=? RETURNING singleton`)
     .bind(result.status, reason, result.status === 'accepted' ? Math.max(now, Date.now()) : null, proofHash).first();
   if (!saved) throw new Error('missing_reservation');
+  return result.status;
+}
+
+// A member self-test is a separate operation from the original one-time pilot.
+// Neither a test sequence nor a receipt can change the pilot or a daily slot.
+const selfInterval = 60000;
+type SelfTarget = { device: Device; gate: Gate; ownerScope: string; premium: boolean };
+type SelfTrial = Trial & { seq: number; scope: string; device_revision: number; gate_revision: number };
+const selfProof = (proof: string) => digest(JSON.stringify(['new-a-member-self-test-v1', proof]));
+const selfDevice = `d.device_hash=? AND d.scope=? AND d.revision=? AND d.vapid_hash=? AND d.sealed=?
+  AND d.enabled=1 AND d.revoked_at_ms IS NULL AND (d.expires_at_ms IS NULL OR d.expires_at_ms>?)
+  AND d.updated_at_ms<=? AND g.singleton=1 AND g.phase='paid' AND g.revision=? AND g.updated_at_ms<=?
+  AND ((d.test_device=0 AND d.enrolled_at_ms>=g.updated_at_ms) OR (d.test_device=1 AND d.scope=?))
+  AND ` + paidEvidence + ' AND ' + withinWindow;
+function selfParams({ device, gate, ownerScope, premium }: SelfTarget, time: number) {
+  return [device.device_hash, device.scope, device.revision, device.vapid_hash, device.sealed, time,
+    time, gate.revision, time, ownerScope, ownerScope, Number(!premium), campaignStart, campaignEnd];
+}
+
+async function latestSelfTest(db: Db, target: SelfTarget): Promise<SelfTrial | null> {
+  const row = await db.prepare(`SELECT s.seq,s.scope,s.device_revision,s.gate_revision,s.status,s.reserved_at_ms,
+      s.received_at_ms,s.displayed_at_ms,s.display_failed_at_ms,s.clicked_at_ms
+    FROM new_a_push_devices d CROSS JOIN new_a_push_gate g
+    LEFT JOIN new_a_push_self_tests s ON s.device_hash=d.device_hash WHERE ` + selfDevice + `
+    ORDER BY s.seq DESC LIMIT 1`).bind(...selfParams(target, Date.now())).first<SelfTrial>();
+  if (!row) throw new Error('device_changed');
+  if (row.seq === null) return null;
+  if (row.scope !== target.device.scope || !Number.isSafeInteger(row.seq) || row.seq < 1
+    || row.device_revision > target.device.revision || row.gate_revision > target.gate.revision
+    || !Number.isSafeInteger(row.reserved_at_ms)) throw new Error('invalid_test_history');
+  return row;
+}
+
+function selfDelay(last: SelfTrial | null, now: number) {
+  return last ? Math.min(selfInterval, Math.max(0, last.reserved_at_ms + selfInterval - now)) : 0;
+}
+
+async function runSelfTest(db: Db, env: PushEnv, subject: string, target: SelfTarget, seq: number) {
+  const { device, premium, ownerScope } = target;
+  const proof = randomProof();
+  const proofHash = await selfProof(proof);
+  const started = Date.now();
+  if (!premium && !campaignActive(started)) return 'conflict';
+  // The counter survives a change of settings or a lost reply. A replay always
+  // carries an obsolete previous sequence, including after the cooldown ends.
+  const claim = await db.prepare(`INSERT INTO new_a_push_self_tests
+      (device_hash,seq,scope,device_revision,gate_revision,proof_hash,status,reason,reserved_at_ms)
+      SELECT d.device_hash,?,d.scope,d.revision,g.revision,?,'reserved','reserved',?
+      FROM new_a_push_devices d CROSS JOIN new_a_push_gate g WHERE ` + selfDevice + `
+      AND ?=COALESCE((SELECT MAX(seq) FROM new_a_push_self_tests WHERE device_hash=d.device_hash),0)
+      AND NOT EXISTS (SELECT 1 FROM new_a_push_self_tests prior WHERE prior.device_hash=d.device_hash
+        AND prior.seq=? AND (prior.scope<>d.scope OR prior.reserved_at_ms>? OR prior.status='expired'))
+      ON CONFLICT(device_hash,seq) DO NOTHING RETURNING seq`)
+    .bind(seq + 1, proofHash, started, ...selfParams(target, started), seq, seq, started - selfInterval)
+    .first<{ seq: number }>();
+  if (claim?.seq !== seq + 1) return 'conflict';
+
+  // The transport performs the sole fresh role lookup. Use a new primary read
+  // after it to catch a revocation, a changed gate or an obsolete reservation.
+  const result = await sendMemberSelfTest(env, device, proof, async recipient => {
+    if (recipient !== subject || await pushScope(env.CLOUD_OWNER_DISCORD_ID || '') !== ownerScope
+      || await digest(env.CLOUD_VAPID_PUBLIC_KEY || '') !== device.vapid_hash) return false;
+    const latest = await database(env);
+    const current = await latest.prepare(`SELECT s.seq FROM new_a_push_self_tests s
+        JOIN new_a_push_devices d ON d.device_hash=s.device_hash AND s.scope=d.scope AND s.device_revision=d.revision
+        JOIN new_a_push_gate g ON s.gate_revision=g.revision WHERE ` + selfDevice + `
+        AND s.seq=? AND s.status='reserved' AND s.proof_hash=? AND s.reserved_at_ms=?
+        AND NOT EXISTS (SELECT 1 FROM new_a_push_self_tests newer WHERE newer.device_hash=s.device_hash AND newer.seq>s.seq)`)
+      .bind(...selfParams(target, Date.now()), claim.seq, proofHash, started).first();
+    const now = Date.now();
+    return !!current && now >= started && now - started < selfInterval && (premium || campaignActive(now));
+  }).catch(() => ({ status: 'unknown' as const, reason: 'delivery_outcome_unknown_no_auto_retry' }));
+  const reason = /^[a-z0-9_]{1,100}$/.test(result.reason) ? result.reason : 'unknown';
+  const saved = await db.prepare(`UPDATE new_a_push_self_tests SET status=?,reason=?,accepted_at_ms=?
+      WHERE device_hash=? AND seq=? AND scope=? AND proof_hash=? AND status='reserved' RETURNING seq`)
+    .bind(result.status, reason, result.status === 'accepted' ? Math.max(started, Date.now()) : null,
+      device.device_hash, claim.seq, device.scope, proofHash).first();
+  if (!saved) throw new Error('missing_self_test');
   return result.status;
 }
 
@@ -231,17 +313,28 @@ export async function memberPushPreferences(
       if (!choices) throw new Error('invalid_choices');
       const test = owner && current?.test_device === 1 ? await testState(db, current) : 'none';
       const configured = !other && await canUse(gate);
-      const device = other ? 'other' : !current ? 'absent'
+      let device = other ? 'other' : !current ? 'absent'
         : await stale(current, configured) || test === 'expired' ? 'expired' : current.enabled ? 'active' : 'paused';
+      let last: SelfTrial | null | undefined;
+      if (gate.phase === 'paid' && current && device === 'active' && configured) {
+        // A missing or unreadable diagnostic ledger disables just the new
+        // button. Never turn a failed lookup into a fresh sequence of zero.
+        last = await latestSelfTest(db, { device: current, gate, ownerScope, premium }).catch(() => undefined);
+        if (last?.status === 'expired') device = 'expired';
+      }
       const now = Date.now();
       const temporary = beta(gate, now);
       const eligible = premium || temporary;
       const available = configured && eligible;
+      const self = available && device === 'active' && last !== undefined ? {
+        self_test: last?.status === 'reserved' && !selfDelay(last, now) ? 'unknown' : trialStage(last),
+        test_seq: last?.seq ?? 0, retry_after_ms: selfDelay(last, now),
+      } : {};
       return reply(request, 200, {
         phase: gate.phase === 'owner_test' && !owner ? 'off' : gate.phase, owner, eligible, available,
         beta_until_ms: temporary ? campaignEnd : null, beta_now_ms: temporary ? now : null,
         public_key: available ? env.CLOUD_VAPID_PUBLIC_KEY : null, revision: current?.revision ?? 0,
-        device, choices, test,
+        device, choices, test, ...self,
       });
     };
     if (request.method !== 'PUT') return await state(headerHash || '');
@@ -324,6 +417,28 @@ export async function memberPushPreferences(
           gate.phase, gate.revision, ownerScope, ...windowBindings).first();
       return saved ? await state(deviceHash) : conflict();
     }
+    if (action === 'self_test' && fields(body, 'action,device_hash,revision,test_seq')) {
+      const seq = body.test_seq;
+      if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0 || seq >= Number.MAX_SAFE_INTEGER) {
+        return fail(400, 'invalid_test_seq');
+      }
+      const gate = await readGate(db, ownerScope, deviceHash);
+      if (gate.phase !== 'paid' || !await canUse(gate)) return fail(403, 'self_test_unavailable');
+      const device = await readDevice(db, deviceHash);
+      if (!device || device.scope !== scope || device.revision !== revision || device.revoked_at_ms !== null
+        || device.enabled !== 1 || !parseChoices(JSON.parse(device.choices_json)) || await stale(device, true)) {
+        return fail(409, 'self_test_conflict');
+      }
+      const target = { device, gate, ownerScope, premium };
+      const last = await latestSelfTest(db, target);
+      if ((last?.seq ?? 0) !== seq || last?.status === 'expired') return fail(409, 'self_test_conflict');
+      if (selfDelay(last, Date.now())) return fail(429, 'self_test_too_soon');
+      if (!eligibleAt(gate, Date.now())) return fail(403, 'self_test_unavailable');
+      const result = await runSelfTest(db, env, subject, target, seq);
+      if (result === 'conflict') return fail(409, 'self_test_conflict');
+      if (result !== 'accepted') return fail(503, 'self_test_' + result);
+      return await state(deviceHash);
+    }
     if (action === 'test' && fields(body, 'action,device_hash,revision')) {
       const gate = await readGate(db, ownerScope, deviceHash);
       if (!owner || gate.phase !== 'owner_test' || !await canUse(gate)) return fail(403, 'test_unavailable');
@@ -356,13 +471,29 @@ export async function memberPushReceipt(request: Request, env: PushEnv): Promise
     }
     const db = await database(env);
     const scope = await pushScope(env.CLOUD_OWNER_DISCORD_ID || '');
-    const proofHash = await digest(proof);
+    const gate = await readGate(db, scope, '');
+    if (gate.phase === 'off') return reply(request, 204);
+    const proofHash = gate.phase === 'paid' ? await selfProof(proof) : await digest(proof);
     const now = Date.now();
     const column = stage + '_at_ms';
     // The handset can beat the sender's final UPDATE. Keep provider status
     // independent and never infer a tap from an earlier stage or vice versa.
     const compatible = stage === 'display_failed' ? 'clicked_at_ms IS NULL AND displayed_at_ms IS NULL'
       : stage === 'received' ? '1' : 'display_failed_at_ms IS NULL';
+    if (gate.phase === 'paid') {
+      // Separate proof domain and table. A delayed receipt belongs only to
+      // that operation, even if the browser has started a newer self-test.
+      await db.prepare('UPDATE new_a_push_self_tests AS s SET ' + column + '=max(?,reserved_at_ms) WHERE '
+        + column + ' IS NULL AND ' + compatible + ` AND proof_hash=? AND status IN ('reserved','accepted','unknown')
+          AND reserved_at_ms BETWEEN ? AND ? AND EXISTS (
+            SELECT 1 FROM new_a_push_devices d CROSS JOIN new_a_push_gate g WHERE g.singleton=1 AND g.phase='paid'
+            AND g.revision=s.gate_revision AND g.revision=? AND g.updated_at_ms<=s.reserved_at_ms
+            AND d.device_hash=s.device_hash AND d.scope=s.scope AND d.revision=s.device_revision
+            AND d.enabled=1 AND d.revoked_at_ms IS NULL AND (d.expires_at_ms IS NULL OR d.expires_at_ms>?)
+            AND ` + paidEvidence + ') RETURNING seq')
+        .bind(now, proofHash, now - 86400000, now + 1000, gate.revision, now, scope).first();
+      return reply(request, 204);
+    }
     await db.prepare('UPDATE new_a_push_test SET ' + column + '=max(?,reserved_at_ms) WHERE '
       + column + ' IS NULL AND ' + compatible + ` AND singleton=1 AND proof_hash=? AND scope=?
         AND status IN ('reserved','accepted','unknown') AND reserved_at_ms BETWEEN ? AND ?

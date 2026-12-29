@@ -9,7 +9,7 @@
   const defaultPreset = 'return_priority';
   const historyPartSize = 100;
   // The account's operating choices are independent of push enrollment.
-  const notificationControlsEnabled = false;
+  const notificationControlsEnabled = true;
   const filterHeader = 'x-cloud-event-filter';
   const filterKey = ':exclude-events-v1';
   // Capability is established by the Worker response, never by the JSON body.
@@ -1561,11 +1561,11 @@
     // Keep each weekday attached to its date, even with wider mobile fonts.
     for (const label of fragment.querySelectorAll('.member-schedule > b, .member-schedule > small')) {
       const text = label.textContent;
-      const day = /\d{1,2}\/\d{1,2}[（(][日月火水木金土][）)]/u.exec(text);
+      const day = /(\d{1,2}\/\d{1,2})\s*([（(][日月火水木金土][）)])/u.exec(text);
       if (!day || label.childElementCount) continue;
       const date = document.createElement('span');
       date.className = 'member-schedule-date';
-      date.textContent = day[0];
+      date.textContent = day[1] + day[2];
       label.replaceChildren(text.slice(0,day.index).replace(/\s+$/u,' '), date, text.slice(day.index + day[0].length));
     }
     for (const box of fragment.querySelectorAll('[data-common-entry-rules]')) {

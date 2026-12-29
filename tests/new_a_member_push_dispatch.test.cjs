@@ -689,7 +689,7 @@ test('entry warnings belong to the candidate line independently of the holding r
   const both = await f.device(3);
   f.plan.plans['return_priority:0'] = { entry: 2, entry_ex: 1, exit: 3, rights: 1, earnings: 4 };
   f.issue([entry, rights, both]);
-  const warning = '仮想保有開始候補 2件（開始日は権利落ち 1件）';
+  const warning = '仮想保有開始候補 2件（開始日は権利落ち日 1件）';
   const alert = '権利付最終日 1件（権利落ち 1/5）';
   assert.deepEqual(await f.run(), { status: 200, body: { ...zero, accepted: 3 } });
   assert.deepEqual(f.state.messages.map(m => m.body), [
@@ -712,7 +712,7 @@ test('an ex-date entry on its own triggers no second holding alert and no warnin
   f.issue([holdingOnly, entryOnly, filtered]);
   assert.deepEqual(await f.run(), { status: 200, body: { ...zero, accepted: 1, suppressed: 2 } });
   assert.deepEqual(f.state.posts.map(p => p.url), [entryOnly.url]);
-  assert.equal(f.state.messages[0].body, '1/4（月）\n仮想保有開始候補 1件（開始日は権利落ち 1件）');
+  assert.equal(f.state.messages[0].body, '1/4（月）\n仮想保有開始候補 1件（開始日は権利落ち日 1件）');
 });
 
 test('the last cum-rights session and its ex-date skip weekends, exchange holidays and the year boundary', async t => {

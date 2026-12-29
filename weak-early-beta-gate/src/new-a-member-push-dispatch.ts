@@ -140,7 +140,7 @@ function notice(plan: Plan, device: Device): PushPayload | null {
     const line = labels[item] + ' ' + counts[item] + '件';
     // A candidate first published at the cum-rights close must carry its own
     // warning even when the separate alert for existing holdings is disabled.
-    if (item === 'entry' && counts.entry_ex > 0) return line + '（開始日は権利落ち ' + counts.entry_ex + '件）';
+    if (item === 'entry' && counts.entry_ex > 0) return line + '（開始日は権利落ち日 ' + counts.entry_ex + '件）';
     if (item === 'rights') return line + '（権利落ち ' + plan.exDateLabel + '）';
     return line;
   });

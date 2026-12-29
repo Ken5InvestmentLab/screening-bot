@@ -8,6 +8,8 @@
   const presets = new Set(['defensive', 'medium', 'return_priority']);
   const defaultPreset = 'return_priority';
   const historyPartSize = 100;
+  // Show dates and both win rates without changing saved account choices.
+  const eventControlsEnabled = false;
   const filterHeader = 'x-cloud-event-filter';
   const filterKey = ':exclude-events-v1';
   // Capability is established by the Worker response, never by the JSON body.
@@ -503,6 +505,27 @@
             ...(maxPositions !== undefined || exitSessions !== undefined
               ? {max_positions:Number(maxPositions),exit_sessions:Number(exitSessions)} : {}) };
       group.insertAdjacentHTML('afterbegin', g.NewAMemberPresentation.entryRulesMarkup(selected, entryRule));
+      // Use this group's published next order. Existing positions and historical
+      // fallback amounts are not the planned size of a candidate.
+      for (const card of cards) {
+        if (card.dataset.referenceKind !== 'ENTRY_CANDIDATE') continue;
+        const stats = card.querySelector(':scope > .cloud-stock-detail > dl.scenario-stats');
+        if (!stats) continue;
+        stats.querySelector(':scope > [data-planned-shares]')?.remove();
+        const plan = card.querySelector(':scope > .cloud-entry-state > [data-entry-plan]')?.dataset.entryPlan;
+        if (!['PLANNED_CONDITIONAL', 'DAILY_CAP_STANDBY', 'UNCONFIRMED'].includes(plan)) continue;
+        const shares = plan === 'UNCONFIRMED' ? null : entryRule?.base_shares;
+        const amount = Number.isSafeInteger(shares) && shares > 0 ? shares.toLocaleString('ja-JP') + '株' : '未定';
+        const field = document.createElement('div');
+        field.dataset.stockField = 'shares';
+        field.dataset.plannedShares = '';
+        const label = document.createElement('dt');
+        label.textContent = plan === 'DAILY_CAP_STANDBY' ? '補欠採用時の株数' : '保有予定株数';
+        const value = document.createElement('dd');
+        value.textContent = amount;
+        field.append(label, value);
+        stats.append(field);
+      }
       const labelOrder = group.querySelector('[data-reference-sort="kind"]');
       if (labelOrder) labelOrder.textContent = 'ラベル順';
     }
@@ -565,7 +588,7 @@
   // The server owns these three choices for authenticated members. Legacy
   // shells and view-only guests keep the existing, isolated in-tab behavior.
   function useAccountChoices() {
-    return document.body.dataset.memberSelection === 'v1' && document.body.dataset.page !== 'settings'
+    return eventControlsEnabled && document.body.dataset.memberSelection === 'v1' && document.body.dataset.page !== 'settings'
       && !campaign?.viewOnly && !legacyPreferences;
   }
 
@@ -704,7 +727,7 @@
     if (!presetStorageKey) return false;
     try {
       const level = g.sessionStorage.getItem(presetStorageKey);
-      const mask = g.sessionStorage.getItem(presetStorageKey + filterKey);
+      const mask = eventControlsEnabled ? g.sessionStorage.getItem(presetStorageKey + filterKey) : null;
       const nextLevel = presets.has(level) ? level : defaultPreset;
       const nextFilter = /^[0-3]$/.test(mask) ? Number(mask) : 0;
       if (nextLevel === selected && nextFilter === excludedEvents) return false;
@@ -1277,7 +1300,7 @@
     if (!active()) return;
     await g.mountMemberSettings(target, message, {
       ...context, active, session, verifyAccess,
-      readSelection: document.body.dataset.memberSelection === 'v1' ? async () => {
+      readSelection: eventControlsEnabled && document.body.dataset.memberSelection === 'v1' ? async () => {
         try {
           const saved = await selectionRequest(context.signal, session, access);
           return active() ? saved.selection : null;
@@ -1469,6 +1492,35 @@
   }
 
   function arrangeEventFlags(fragment) {
+    // Do not put unknown dates or an unconfirmed exit-morning release on a card.
+    for (const label of fragment.querySelectorAll('.member-schedule-pending')) label.remove();
+    for (const badge of fragment.querySelectorAll('.member-schedule-earnings')) {
+      if (badge.textContent.includes('終了日・時刻未定')) badge.remove();
+    }
+    // A start on the ex date is already explained by the dated heading.
+    for (const label of fragment.querySelectorAll('.member-schedule-rights > span')) {
+      if (['配当対象外', '優待対象外', '配当・優待対象外'].includes(label.textContent.trim())) label.remove();
+    }
+    // Read in trading order even when the next open is already ex-rights.
+    for (const badge of fragment.querySelectorAll('.member-schedule-rights')) {
+      const other = badge.querySelector(':scope > small');
+      const lead = badge.querySelector(':scope > b');
+      if (lead) lead.textContent = lead.textContent.replace(/^開始日は権利落ち日?(?=\s)/u,'権利落ち日');
+      const finalDay = [lead,other].find(node => node?.textContent.trim().startsWith('権利付最終日'));
+      if (!finalDay) continue;
+      if (lead && finalDay === other) badge.insertBefore(other,lead);
+      finalDay.textContent = finalDay.textContent.replace('権利付最終日','権利付け日');
+    }
+    // Keep each weekday attached to its date, even with wider mobile fonts.
+    for (const label of fragment.querySelectorAll('.member-schedule > b, .member-schedule > small')) {
+      const text = label.textContent;
+      const day = /\d{1,2}\/\d{1,2}[（(][日月火水木金土][）)]/u.exec(text);
+      if (!day || label.childElementCount) continue;
+      const date = document.createElement('span');
+      date.className = 'member-schedule-date';
+      date.textContent = day[0];
+      label.replaceChildren(text.slice(0,day.index).replace(/\s+$/u,' '), date, text.slice(day.index + day[0].length));
+    }
     for (const box of fragment.querySelectorAll('[data-common-entry-rules]')) {
       const order = box.querySelector(':scope > .cloud-entry-next-order');
       const list = box.querySelector(':scope > ul');
@@ -1485,9 +1537,23 @@
     const targets = fragment.querySelectorAll('article[data-reference-kind="ENTRY_CANDIDATE"], #new-a-model-holdings tbody tr.cloud-current-row > td');
     for (const card of targets) {
       const detail = card.querySelector(':scope > .cloud-stock-detail');
-      for (const badge of card.querySelectorAll('.member-schedule')) {
-        card.insertBefore(badge,detail);
+      const badges = Array.from(card.querySelectorAll('.member-schedule'));
+      if (!badges.length) continue;
+      // Use the empty second cell beside the final value. Keep both events together.
+      const field = card.localName === 'td' ? '[data-stock-field="planned"]' : '[data-planned-shares]';
+      const anchor = detail?.querySelector(':scope > .scenario-stats > ' + field + ':nth-child(odd):last-child');
+      if (!anchor) {
+        for (const badge of badges) card.insertBefore(badge,detail);
+        continue;
       }
+      const slot = document.createElement('div');
+      slot.className = 'member-calendar-slot';
+      const title = document.createElement('dt');
+      title.textContent = '関連日程';
+      const dates = document.createElement('dd');
+      dates.append(...badges);
+      slot.append(title,dates);
+      anchor.after(slot);
     }
   }
 
@@ -1597,14 +1663,16 @@
         if (analytics) {
           const item = 'analytics.daily.' + selected;
           g.NewAReferenceAnalytics.mount(target, () => analyticsDaily(item, scopedOptions(scope, signal), source, active),
-            scope.eventFiltersReady ? scope.eventFilter : null);
+            scope.eventFiltersReady ? scope.eventFilter : null, eventControlsEnabled);
         }
       }
       status.textContent = legacyDashboard ? '一部の表示を読み込めませんでした。' : '';
       retry.hidden = !legacyDashboard;
       const preset = document.getElementById('member-preset');
-      mountEventFilters(preset, scope, restoreEventFocus);
-      offerSelectionRetry(preset, scope, retryEdit);
+      if (eventControlsEnabled) {
+        mountEventFilters(preset, scope, restoreEventFocus);
+        offerSelectionRetry(preset, scope, retryEdit);
+      }
       preset?.addEventListener('change', event => {
         const { value } = event.target;
         if (!presets.has(value) || value === selected) return;
@@ -1617,7 +1685,7 @@
 
     } catch (error) {
       if (!active()) return;
-      const allowDefault = excludedEvents !== 0 && error.message !== accessDenied;
+      const allowDefault = eventControlsEnabled && excludedEvents !== 0 && error.message !== accessDenied;
       const resetOptions = useAccountChoices() && accountChoice
         ? { change:scopedEdit({ clear:true }) } : { resetFilterKey:presetStorageKey };
       if (freeHome && error.message !== accessDenied

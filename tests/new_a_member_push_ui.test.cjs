@@ -153,7 +153,9 @@ async function mount(options={}) {
   Object.assign(context.document,{documentElement:element('html'),visibilityState:'visible',
    body:{dataset:{page:'settings',memberSelection:'v1'}},getElementById:key=>nodes[key],addEventListener(){}});
   Object.assign(context,{setInterval(){},addEventListener(){}});
-  vm.runInContext(readFileSync(path.join(base,'assets/member-loader.js'),'utf8'),context);
+  const loader=readFileSync(path.join(base,'assets/member-loader.js'),'utf8');
+  vm.runInContext(options.deferredControls
+    ? loader.replace('const eventControlsEnabled = false;', 'const eventControlsEnabled = true;') : loader,context);
   await new Promise(resolve=>setImmediate(resolve));
  } else await context.mountMemberSettings(out,status,{
   signal:controller.signal,active:()=>local.alive && !controller.signal.aborted,
@@ -234,8 +236,20 @@ test('free beta members can opt in and edit kinds until the exclusive server bou
  assert.equal(ui.local.sub,null);
 });
 
+test('date-only release keeps display settings without account event choices or notification actions',async()=>{
+ for(const page of ['betaMember','free']){
+  const ui=await mount({page,anchor:'#notifications',clock:campaignClock(),server:beta(10000)});
+  assert.equal(ui.out.hidden,false);
+  assert.match(ui.content(),/設定を保存/);
+  assert.equal(ui.find('cloud-setting-tab-notifications'),undefined);
+  assert.doesNotMatch(ui.content(),/決算跨ぎ|権利落ち日を除外|除外なし/);
+  assert.ok(!ui.calls.some(call=>call.headers?.['x-cloud-member-selection']||call.headers?.['x-cloud-member-push']));
+  assert.deepEqual(ui.effects(),[]);
+ }
+});
+
 test('the member loader opens real settings for free members during and after beta, but no guest settings',async()=>{
- const options={anchor:'#notifications',selection:{preset:'medium',event_filter:3}};
+ const options={deferredControls:true,anchor:'#notifications',selection:{preset:'medium',event_filter:3}};
  const during=await mount({...options,clock:campaignClock(),server:beta(10000),page:'betaMember'});
  assert.equal(during.out.hidden,false);
  assert.match(during.content(),/6月10日からPremium限定/);

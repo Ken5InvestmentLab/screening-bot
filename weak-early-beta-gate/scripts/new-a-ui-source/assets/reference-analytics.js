@@ -91,7 +91,7 @@
     return badge;
   }
 
-  function mount(root, loadDaily, eventFilter = null) {
+  function mount(root, loadDaily, eventFilter = null, showFilter = true) {
     root.querySelector('section[aria-labelledby="analytics-export"]')?.remove();
     // The retained overview predates display-only account settings. Update the
     // member presentation without changing the published simulation or Free view.
@@ -104,7 +104,7 @@
       showPriceLimits(summary);
       conditions.querySelector('a[href="./weak_early_beta_settings.html"]')?.remove();
       if (badge) {
-        heading.after(badge);
+        if (showFilter) heading.after(badge);
         const split = root.querySelector('#new-a-trial-summary')?.querySelector('br');
         const line = split?.nextSibling;
         if (line?.nodeType === 3 && line.textContent.startsWith('新規買付は前月末')) {
@@ -112,7 +112,7 @@
           note.className = 'note';
           note.append(line);
           split.remove();
-          badge.after(note);
+          (showFilter ? badge : heading).after(note);
         }
       } else {
         const explanation = document.createElement('p');

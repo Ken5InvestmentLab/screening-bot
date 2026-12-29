@@ -40,10 +40,24 @@ test('saved dashboard references merge candidate and other cards without droppin
  const card=(kind,symbol,label)=>({localName:'article',dataset:{referenceKind:kind,referenceSymbol:symbol},
   querySelectorAll:selector=>selector==='.cloud-transition'?[{textContent:label}]:[],
   querySelector(selector){return selector===':scope > [data-entry-plan]'?this.note??null
+    :selector===':scope > .cloud-entry-state > [data-entry-plan]'?this.planState?this.note:null
+    :selector===':scope > .cloud-stock-detail > dl.scenario-stats'?this.stats??null
     :selector===':scope > .cloud-entry-state'?this.planState??null:null;},
   insertBefore(note,next){if(note.localName==='div'){a.equal(next,this.note);this.planState=note;}
     else{a.equal(next,null);this.note=note;}}});
  const candidate=card('ENTRY_CANDIDATE','9000','仮想保有開始候補');
+ const stats=candidate.stats={
+  querySelector(selector){a.equal(selector,':scope > [data-planned-shares]');return this.shares;},
+  append(field){a.ok(!this.shares);this.shares=field;field.remove=()=>{delete this.shares;};},
+ };
+ const checkPlanned=(amount,title='保有予定株数')=>{
+  a.equal(candidate.note.children.length,1);
+  a.equal(stats.shares.dataset.stockField,'shares');
+  a.equal(stats.shares.dataset.plannedShares,'');
+  const [dt,dd]=stats.shares.children;
+  a.equal(dt.localName,'dt');a.equal(dt.textContent,title);
+  a.equal(dd.localName,'dd');a.equal(dd.textContent,amount);
+ };
  const watch=card('OTHER','1000','監視開始'),ended=card('HOLD_ENDED','8000','仮想保有終了');
  const first={children:[candidate],replaceChildren(...nodes){this.children=nodes;}};
  const extra={children:[watch,ended],remove(){this.removed=true;}};
@@ -61,7 +75,7 @@ test('saved dashboard references merge candidate and other cards without droppin
  a.ok(start>0&&end>start);
  const normalize=vm.runInNewContext('('+source.slice(start,end).trim()+')',
   {g:{NewAMemberPresentation:ui},selected:'return_priority',document:{
-   createElement(tag){a.ok(['p','div'].includes(tag),'Do not reconstruct an existing stock card');
+   createElement(tag){a.ok(['p','div','dt','dd'].includes(tag),'Do not reconstruct an existing stock card');
     return {localName:tag,dataset:{},querySelector:()=>null,classList:{add(){}},replaceChildren(...nodes){this.children=nodes;},
       append(...nodes){this.children=[...(this.children??[]),...nodes];}};},
    createTextNode(text){return {textContent:text};},
@@ -73,6 +87,10 @@ test('saved dashboard references merge candidate and other cards without droppin
  a.equal(heading.textContent,'銘柄一覧');a.equal(button.textContent,'ラベル順');
  a.equal(candidate.note.dataset.entryPlan,'UNCONFIRMED');
  a.match(candidate.note.children[0].textContent,/未確認/);
+ checkPlanned('未定');
+ candidate.note.dataset.entryPlan='PLANNED_CONDITIONAL';
+ normalize(fragment);
+ checkPlanned('未定');
  a.equal(candidate.planState.children[0],candidate.note);
  a.equal((group.commonRules.match(/data-common-entry-rules/g)||[]).length,1);
  a.match(group.commonRules,/100株・1注文50万円/);
@@ -80,17 +98,39 @@ test('saved dashboard references merge candidate and other cards without droppin
  group.dataset={baseShares:'100',orderCapYen:'340000'};
  normalize(fragment);
  a.match(group.commonRules,/100株・1注文34万円まで（始値3,400円以下）/);
+ checkPlanned('100株');
  a.doesNotMatch(group.commonRules,/50万円/);
  delete group.dataset.baseShares;
  a.throws(()=>normalize(fragment),/entry_rule_invalid/);
  group.dataset={baseShares:'200',orderCapYen:'680000',monthlySizing:'true'};
  normalize(fragment);
  a.match(group.commonRules,/次の取引日の新規買付<strong>200株・1注文68万円まで<\/strong><span>（始値3,400円以下）<\/span>/);
+ a.equal(candidate.note.children[0].textContent,'開始予定');
+ checkPlanned('200株');
+ candidate.note.dataset.entryPlan='DAILY_CAP_STANDBY';
+ normalize(fragment);
+ a.match(candidate.note.children[0].textContent,/補欠候補/);
+ checkPlanned('200株','補欠採用時の株数');
+ for(const status of ['CAPACITY','CASH_INSUFFICIENT','DUPLICATE_HELD','PRICE_CAP','VERIFIED_RESTRICTED']){
+  candidate.note.dataset.entryPlan=status;
+  normalize(fragment);
+  a.match(candidate.note.children[0].textContent,/見送り予定/);
+  a.equal(candidate.note.children.length,1);
+  a.equal(stats.shares,undefined);
+ }
+ candidate.note.dataset.entryPlan='UNCONFIRMED';
+ normalize(fragment);
+ checkPlanned('未定');
+ candidate.note.dataset.entryPlan='PLANNED_CONDITIONAL';
  a.match(group.commonRules,/前月末の総資産100万円ごとに100株（最低100株）/);
  a.doesNotMatch(group.commonRules,/100株・1注文34万円/);
  group.dataset={monthlySizing:'true'};
  normalize(fragment);
  a.match(group.commonRules,/株数・注文上限は未確定/);
+ checkPlanned('未定');
+ delete candidate.stats;
+ normalize(fragment);
+ a.equal(candidate.note.children.length,1);
  a.doesNotMatch(group.commonRules,/100株・1注文/);
  group.dataset={monthlySizing:'false'};
  a.throws(()=>normalize(fragment),/entry_rule_invalid/);

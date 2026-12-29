@@ -384,10 +384,10 @@ function browser(options = {}) {
     AbortController,
     addEventListener(name,handler) { windowEvents[name]=handler; },
     CloudSettingsDialog:settingsDialog,
-    NewAReferenceAnalytics:{ mount(root, loadDaily, mask) {
+    NewAReferenceAnalytics:{ mount(root, loadDaily, mask, showFilter) {
       referenceMounts.push(root);
       dailyLoads.push(loadDaily);
-      options.analyticsFilter?.(mask);
+      options.analyticsFilter?.(mask, showFilter);
     } },
     structuredClone,
     performance: options.clock,
@@ -432,7 +432,10 @@ function browser(options = {}) {
   };
   vm.createContext(context);
   if (options.page === 'settings' || options.sharedSettings) vm.runInContext(settings, context);
-  vm.runInContext(loader, context);
+  // Exercise the deferred account controls separately from the released loader.
+  const script = options.deferredControls
+    ? loader.replace('const eventControlsEnabled = false;', 'const eventControlsEnabled = true;') : loader;
+  vm.runInContext(script, context);
   return {
     document, requests, nodes, freeHistoryRegion, referenceRoot, referenceMounts, dailyLoads,
     historyFilters, historyResults, historyNotice, historyRegion, historyButton, historyState,
@@ -818,7 +821,7 @@ function eventStates(view) {
 async function eventPage(options = {}) {
   const rendered = Promise.withResolvers();
   const view = browser({
-    read:eventResponse, ...options,
+    read:eventResponse, deferredControls:true, ...options,
     capture(values) { options.capture?.(values); rendered.resolve(); },
   });
   // A single turn does not await the per-session digest used to scope sessionStorage.
@@ -866,6 +869,39 @@ function accountServer() {
 function choiceRetry(view) {
   return view.nodes['member-preset'].children.find(child => child.className === 'member-selection-retry')?.lastElementChild;
 }
+
+test('date-only release retains operating levels but does not read or write event choices on either screen', async () => {
+  for (const tier of ['premium','free']) {
+    const writes = new Map(), reads = [], masks = [], levels = [];
+    const storage = {
+      getItem(key) {
+        reads.push(key);
+        return key.endsWith(':exclude-events-v1') ? '3' : writes.get(key) ?? null;
+      },
+      setItem(key,value) { writes.set(key,value); },
+    };
+    const common = { deferredControls:false, account:true, tier, storage, historyOffscreen:true,
+      capture:values => levels.push(values.selected), analyticsFilter:(mask, visible) => masks.push([mask,visible]) };
+    const home = await eventPage(common);
+    await home.nodes['member-preset'].events.change({ target:{ value:'medium' } });
+    home.navigateAway();
+    const analytics = await eventPage({ ...common, page:'analytics' });
+    await analytics.nodes['member-preset'].events.change({ target:{ value:'defensive' } });
+    home.restore();
+    await flush();
+    assert.deepEqual(levels, ['return_priority','medium','medium','defensive','defensive']);
+    assert.deepEqual(masks, [[0,false],[0,false]]);
+    assert.equal(writes.size, 1);
+    assert.ok([...reads, ...writes.keys()].every(key => !key.endsWith(':exclude-events-v1')));
+    for (const view of [home, analytics]) {
+      assert.deepEqual(eventStates(view), []);
+      assert.equal(choiceRetry(view), undefined);
+      assert.ok(!view.requests.some(({init}) => init.method === 'PUT' || init.headers?.[selectionHeader] || init.headers?.['x-cloud-member-push']));
+      const market = view.requests.filter(call => ['history.json','reference.json'].includes(call.name));
+      assert.ok(market.length > 0 && market.every(call => call.init.headers[eventHeader] === '0'));
+    }
+  }
+});
 
 test('account choices restore across tabs, devices, new logins and role changes without consulting browser storage', async () => {
   const server = accountServer();
@@ -1019,7 +1055,7 @@ test('changing the authenticated account during a conflicting PUT drops the old 
 });
 
 test('view-only campaign and old Worker never receive account selection writes, malformed new responses fail closed', async () => {
-  const guest = campaignTab(betaStart + 100, { guest:true, account:true, read:eventResponse });
+  const guest = campaignTab(betaStart + 100, { deferredControls:true, guest:true, account:true, read:eventResponse });
   await flush();
   await eventSwitches(guest)[0].events.click();
   assert.equal(guest.requests.some(call => call.name === 'preferences'), false);
@@ -1035,7 +1071,7 @@ test('view-only campaign and old Worker never receive account selection writes, 
     { ...legacy, selection:{ ...standardChoice, unknown:true } }, { ...legacy, preferences:{} },
     { revision:0, save_binding:'wrong', selection:standardChoice }, { ...choiceDisplay }]) {
     server.readOverride = () => Response.json(invalid);
-    const tab = browser({ account:true, read:server.read });
+    const tab = browser({ deferredControls:true, account:true, read:server.read });
     await flush();
     assert.deepEqual(tab.requests.map(r => r.name), ['session','preferences']);
     assert.equal(tab.nodes['member-content'].innerHTML, '');
@@ -1217,6 +1253,14 @@ test('active event filters identify their win rates without changing server valu
       querySelectorAll:selector => selector.includes('analytics-overview') && selector.includes('analytics-latest-year') ? panels : [],
     }, null, mask);
     assert.equal(summary.badge.textContent, label);
+    if (!mask) {
+      delete summary.badge;
+      context.NewAReferenceAnalytics.mount({
+        querySelector:selector => selector === '#cloud-applied-summary' ? applied : null,
+        querySelectorAll:selector => selector.includes('analytics-overview') && selector.includes('analytics-latest-year') ? panels : [],
+      }, null, 0, false);
+      assert.equal(summary.badge, undefined);
+    }
     for (const panel of panels) {
       assert.ok(panel.classes.has('member-event-analytics'));
       assert.deepEqual(panel.nodes.map(node => node.textContent), panel.names);
@@ -1229,9 +1273,22 @@ test('active event filters identify their win rates without changing server valu
   }
 });
 
-test('event schedules stay above details for both next-entry candidates and open positions', async () => {
+test('candidate heights align by row and collapse in the single-column layout, with or without dated events', () => {
+  const frame = fs.readFileSync(path.join(assets, '../frame.html'), 'utf8');
+  assert.match(frame, /\.cloud-stock-grid\[data-reference-cards\]\{grid-auto-rows:auto;align-items:stretch\}/);
+  assert.match(frame, /@media\(max-width:820px\)\{\.cloud-stock-grid\[data-reference-cards\]>article\{grid-template-rows:auto\}\}/);
+  assert.doesNotMatch(frame, /\.cloud-stock-grid\[data-reference-cards\]\{grid-auto-rows:1fr/);
+});
+
+test('event schedules stay above details if the last row has no empty cell', async () => {
+  const labels = texts => texts.map(textContent => ({ textContent, removed:false, remove() { this.removed = true; } }));
+  const pending = labels(['決算日未確認','日程未確認']);
+  const earnings = labels(['決算発表　1/6（水）　終了日・時刻未定','決算発表　1/5（火） 15:30','決算発表　1/6（水） 08:45']);
+  const rights = ['配当対象外','優待対象外','配当・優待対象外','保有中・配当対象','保有中・優待','保有中・配当・優待']
+    .map(textContent => ({ textContent, hidden:false, remove() { this.hidden = true; } }));
   const rows = ['candidate','holding'].map(kind => {
     const detail = element('div');
+    detail.querySelector = () => null;
     const schedules = ['権利落ち日','決算'].map(name => ({ kind, name }));
     const row = element(kind);
     row.append(detail);
@@ -1244,14 +1301,69 @@ test('event schedules stay above details for both next-entry candidates and open
   list.before = detail => { list.wrapper = detail; };
   const rule = { querySelector:selector => selector === ':scope > ul' ? list
     : selector === ':scope > .cloud-entry-next-order' ? element('p') : null };
-  const tab = await eventPage({ historyOffscreen:true, referenceMatches(selector) {
+  const tab = await eventPage({ deferredControls:false, historyOffscreen:true, referenceMatches(selector) {
+    if (selector === '.member-schedule-rights > span') return rights;
+    if (selector === '.member-schedule-pending') return pending;
+    if (selector === '.member-schedule-earnings') return earnings;
     if (selector === '[data-common-entry-rules]') return [rule];
     if (selector.includes('ENTRY_CANDIDATE') && selector.includes('new-a-model-holdings')) return rows.map(item => item.row);
     return [];
   } });
-  assert.deepEqual(eventStates(tab), ['false','false']);
+  assert.deepEqual(eventStates(tab), []);
+  assert.deepEqual(rights.map(label => label.hidden), [true,true,true,false,false,false]);
+  assert.ok(pending.every(label => label.removed));
+  assert.deepEqual(earnings.map(label => label.removed), [true,false,false]);
   for (const { row, detail, schedules } of rows) assert.deepEqual(row.children, [...schedules, detail]);
   assert.equal(list.wrapper.children[0].textContent, '判定条件を見る');
+});
+
+test('both card layouts put chronological dates beside planned shares or the scheduled exit', async () => {
+  function rights(order, caption) {
+    const lead = { textContent:order === 'ex' ? caption : '権利付最終日　12/28（月）' };
+    const small = { textContent:order === 'ex' ? '権利付最終日　12/28（月）' : '権利落ち日　12/29（火）' };
+    return { children:[lead,small], classList:{contains:key=>key==='member-schedule-rights'},
+      querySelector:q=>q===':scope > small'?small:q===':scope > b'?lead:null,
+      insertBefore(item,target) {
+        assert.equal(item,small);
+        assert.equal(target,lead);
+        this.children=[small,lead];
+      } };
+  }
+  const dateLabels = ['権利落ち日　12/29（火）','決算発表　1/5（火） 15:30'].map(textContent => Object.assign(element('b'),{textContent}));
+  const dates = [rights('ex','権利落ち日　12/29（火）'),rights('ex','開始日は権利落ち　12/29（火）'),rights('last')];
+  const earnings = {classList:{contains:key=>key==='member-schedule-earnings'}};
+  function card(localName,empty,schedules) {
+    const stats = [];
+    const field = localName === 'td' ? '[data-stock-field="planned"]' : '[data-planned-shares]';
+    const anchor = {after:node=>stats.push(node)};
+    const detail={querySelector:q=>q.endsWith(field+':nth-child(odd):last-child')&&empty?anchor:null};
+    return {localName, stats, children:[detail],
+      querySelector:q=>q===':scope > .cloud-stock-detail'?detail:null,
+      querySelectorAll:q=>q==='.member-schedule'?schedules:[],
+      insertBefore(b,t){assert.equal(t,detail);this.children.splice(this.children.length-1,0,b);}};
+  }
+  const rows = [card('td',true,[dates[0]]),card('article',true,[dates[1]]),card('td',false,[dates[2]]),
+    card('td',true,[earnings,dates[0]]),card('td',true,[dates[0],dates[2]]),card('td',true,[earnings])];
+  await eventPage({deferredControls:false,historyOffscreen:true,referenceMatches(q) {
+    if (q==='.member-schedule-rights') return dates;
+    if (q==='.member-schedule > b, .member-schedule > small') return dateLabels;
+    if (q.includes('ENTRY_CANDIDATE') && q.includes('new-a-model-holdings')) return rows;
+    return [];
+  }});
+  for (const badge of dates) {
+    assert.equal(badge.children[0].textContent,'権利付け日　12/28（月）');
+    assert.equal(badge.children[1].textContent,'権利落ち日　12/29（火）');
+  }
+  assert.deepEqual(dateLabels.map(d=>d.children[1].textContent),['12/29（火）','1/5（火）']);
+  assert.equal(dateLabels[1].children[2],' 15:30');
+  assert.deepEqual(rows.map(r=>r.stats.length),[1,1,0,1,1,1]);
+  assert.equal(rows[2].children[0],dates[2]);
+  assert.equal(rows[1].stats[0].className,'member-calendar-slot');
+  assert.equal(rows[1].stats[0].children[1].children[0],dates[1]);
+  assert.equal(rows[3].stats[0].children[1].children[1],dates[0]);
+  const css = fs.readFileSync(path.join(assets,'../frame.html'),'utf8');
+  assert.match(css,/\.member-schedule-date\{[^}]*white-space:nowrap/);
+  assert.match(css,/\.scenario-stats>\.member-calendar-slot\{grid-column:2;/);
 });
 
 test('the market transport pins event headers independently of the current DOM or preferences', async () => {

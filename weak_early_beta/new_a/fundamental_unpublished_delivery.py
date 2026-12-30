@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sys
 from uuid import uuid4
 
 from .files import atomic_write, file_sha, private_root, read
@@ -50,7 +51,7 @@ def delivery_context(repo, runtime, lease_file, lease_sha256, arbitration_sha256
           and run["source_sha256"] == ctx["snapshot"]["source_sha256"],
           "another detection superseded unpublished delivery")
     verified_research(repo, root, work, lease, lease_sha256, ctx)
-    return {"repo": repo, "runtime": runtime, "root": root, "lease": lease,
+    return {"repo": repo, "runtime": runtime, "root": root, "lease": lease, "lease_sha256": lease_sha256,
             "ctx": ctx, "config": config, "arbitration_sha256": arbitration_sha256}
 
 
@@ -278,11 +279,20 @@ def continue_delivery(value, owner, member, *, notify=None, publish_owner=None, 
         atomic_write(attempt / "result.json", result)
         # This is a new genuine continuation record, not a rewritten daily archive.
         atomic_write(latest, result)
-        return result
     except BaseException:
         result.update(ok=False, status="RECONCILE_RETAINED_STAGES", completedAt=now().isoformat())
         atomic_write(attempt / "result.json", result)
         raise
+
+    # The completed publication and Discord reconciliation are final. A push
+    # failure (including an interrupted journal write) must never rewind them.
+    try:
+        from .member_push_recovery import after_continuation
+        after_continuation(value, owner, member, attempt, result,
+                           still_owned=still_owned, current_terminal=current_terminal)
+    except Exception:
+        print("Cloud member notification receipt unavailable; reconcile without resending", file=sys.stderr)
+    return result
 
 
 def main():

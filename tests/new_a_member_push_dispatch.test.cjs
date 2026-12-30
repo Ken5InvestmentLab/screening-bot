@@ -443,7 +443,7 @@ test('a changed settings revision or selection during the role check is not sent
   }
 });
 
-test('gate, capability, publication and new-day changes during qualification also halt remaining devices', async t => {
+test('gate, capability and publication changes during qualification halt remaining devices even after midnight', async t => {
   for (const change of [
     f => f.db.exec("UPDATE new_a_push_gate SET phase='off'"),
     f => f.db.exec('UPDATE new_a_push_test SET clicked_at_ms=NULL'),
@@ -454,10 +454,9 @@ test('gate, capability, publication and new-day changes during qualification als
     f => f.owner.exec('UPDATE new_a_active_pointer SET revision=revision+1'),
     f => f.member.exec("DELETE FROM private_projection_part WHERE identity LIKE '%filter=3'"),
     f => { f.state.now += 120000; },
-    f => { f.state.now = Date.parse('2026-12-31T00:00:00+09:00'); },
   ]) {
     const f = await fixture(t);
-    f.state.now = Date.parse('2026-12-30T23:59:59+09:00');
+    f.state.now = Date.parse('2026-12-31T00:01:00+09:00');
     const first = await f.device(1);
     f.issue([first, await f.device(2)]);
     const paid = f.state.onRole;
@@ -469,12 +468,97 @@ test('gate, capability, publication and new-day changes during qualification als
   }
 });
 
-test('creation before market close and a fresh token on the wrong JST date both fail closed', async t => {
-  for (const date of ['2026-12-30T15:29:59+09:00', '2026-12-31T00:00:00+09:00']) {
+test('the source session must have closed before issue, with 15:30 JST itself allowed', async t => {
+  const close = Date.parse('2026-12-30T15:30:00+09:00');
+  const f = await fixture(t, close);
+  f.issue([f.admin], token, close - 1);
+  assert.equal((await f.run()).status, 409);
+  assert.deepEqual(f.receipts(), []);
+  assert.deepEqual(f.state.roles, []);
+  f.issue([f.admin], nextToken, close);
+  assert.deepEqual(await f.run(nextToken), { status: 200, body: { ...zero, accepted: 1 } });
+  assert.equal(f.state.posts.length, 1);
+});
+
+test('a fresh batch for the latest publication keeps its source and trading dates across JST midnights', async t => {
+  for (const date of ['2026-12-31T00:00:01+09:00', '2027-01-01T12:00:00+09:00',
+    '2027-01-04T09:00:00+09:00', '2027-01-04T15:30:00+09:00', '2027-01-04T23:59:59.999+09:00']) {
+    const f = await fixture(t);
+    f.state.now = Date.parse(date);
+    const device = await f.device(1, { ...none, rights: true });
+    f.plan.plans['return_priority:0'].rights = 1;
+    f.issue([device]);
+    assert.deepEqual(await f.run(), { status: 200, body: { ...zero, accepted: 1 } }, date);
+    assert.equal(f.state.messages[0].tag, 'cloud-daily-2027-01-04');
+    assert.equal(f.state.messages[0].body, '1/4（月）\n権利付最終日 1件（権利落ち 1/5）');
+    assert.deepEqual(f.receipts().map(r => [r.as_of, r.status]), [['2026-12-30', 'accepted']]);
+    assert.equal((await f.run()).status, 409);
+    assert.equal(f.state.posts.length, 1);
+  }
+});
+
+test('a fresh token cannot send plans past the end of the displayed trading day in Japan', async t => {
+  for (const date of ['2027-01-05T00:00:00+09:00', '2027-01-06T16:00:00+09:00']) {
     const f = await fixture(t);
     f.state.now = Date.parse(date);
     f.issue([f.admin]);
+    assert.equal((await f.run()).status, 409, date);
+    assert.equal(f.used(token), f.state.now);
+    assert.deepEqual(f.receipts(), []);
+    assert.deepEqual(f.state.roles, []);
+    assert.deepEqual(f.state.posts, []);
+  }
+});
+
+test('crossing the displayed date cutoff during qualification stops the reserved and subsequent devices', async t => {
+  const cutoff = Date.parse('2027-01-05T00:00:00+09:00');
+  for (const duringRole of [true, false]) {
+    const f = await fixture(t);
+    const first = await f.device(1);
+    f.state.now = cutoff - 1;
+    f.issue([first, await f.device(2)]);
+    const paid = f.state.onRole;
+    f.state.onRole = id => {
+      if (duringRole) f.state.now = cutoff;
+      else f.state.afterDeviceRead = () => { f.state.now = cutoff; };
+      return paid(id);
+    };
     assert.equal((await f.run()).status, 409);
+    assert.equal(f.state.now, cutoff);
+    assert.deepEqual(f.receipts().map(r => [r.as_of, r.status]), [['2026-12-30', 'suppressed']]);
+    assert.deepEqual(f.state.roles, [first.subject]);
+    assert.deepEqual(f.state.posts, []);
+  }
+});
+
+test('crossing midnight during qualification permits each device once and preserves the original source key', async t => {
+  const f = await fixture(t);
+  const devices = [await f.device(1), await f.device(2)];
+  f.state.now = Date.parse('2026-12-30T23:59:59+09:00');
+  f.issue(devices);
+  const paid = f.state.onRole;
+  f.state.onRole = id => { f.state.now = Date.parse('2026-12-31T00:00:00+09:00'); return paid(id); };
+  assert.deepEqual(await f.run(), { status: 200, body: { ...zero, accepted: 2 } });
+  f.issue(devices, nextToken);
+  assert.equal((await f.run(nextToken)).status, 409);
+  assert.deepEqual(f.state.roles, devices.map(d => d.subject));
+  assert.deepEqual(f.state.posts.map(p => p.url), devices.map(d => d.url));
+  assert.deepEqual(f.receipts().map(r => r.as_of), ['2026-12-30', '2026-12-30']);
+});
+
+test('midnight neither extends the three-minute capability nor permits an older publication', async t => {
+  for (const changed of ['expired', 'owner', 'member', 'target']) {
+    const f = await fixture(t);
+    f.state.now = Date.parse('2026-12-31T00:01:00+09:00');
+    if (changed === 'owner') f.owner.exec('UPDATE new_a_active_pointer SET revision=revision+1');
+    if (changed === 'member') f.member.exec('DELETE FROM private_projection_ready');
+    if (changed === 'target') f.plan.for_date = '2027-01-05';
+    f.issue([f.admin], token, f.state.now - (changed === 'expired' ? 180000 : 50));
+    if (changed === 'expired') f.db.exec('UPDATE new_a_push_batches SET expires_at_ms=created_at_ms+180000');
+    assert.equal((await f.run()).status, 409, changed);
+    assert.equal(f.used(token), f.state.now);
+    assert.deepEqual(f.receipts(), []);
+    assert.deepEqual(f.state.roles, []);
     assert.deepEqual(f.state.posts, []);
   }
 });
@@ -501,6 +585,7 @@ test('simultaneous replays and overlapping devices never send twice, even with a
     assert.equal(f.state.posts.length, 1);
   } finally { transportRelease.resolve(); }
   assert.equal((await pending).body.accepted, 1);
+  f.state.now = Date.parse('2026-12-31T00:01:00+09:00');
   const another = sha('do not partially process duplicate lists');
   f.issue([other, device], another);
   assert.equal((await f.run(another)).status, 409);
@@ -508,7 +593,7 @@ test('simultaneous replays and overlapping devices never send twice, even with a
   assert.deepEqual(f.receipts().map(r => r.status), ['accepted']);
 });
 
-test('unknown provider outcome or missing receipt write stops this and future same-day batches', async t => {
+test('unknown provider outcome or missing receipt write blocks later batches for the source date across midnight', async t => {
   for (const receiptFailure of [false, true]) {
     const f = await fixture(t);
     f.issue([await f.device(1), await f.device(2)]);
@@ -520,6 +605,7 @@ test('unknown provider outcome or missing receipt write stops this and future sa
       assert.deepEqual(await f.run(), { status: 200, body: { ...zero, unknown: 1 } });
     }
     assert.deepEqual(f.receipts().map(r => r.status), [receiptFailure ? 'reserved' : 'unknown']);
+    f.state.now = Date.parse('2026-12-31T00:01:00+09:00');
     f.issue([await f.device(3)], nextToken);
     assert.equal((await f.run(nextToken)).status, 409);
     assert.equal(f.state.posts.length, 1);
@@ -545,14 +631,15 @@ test('explicit provider outcomes revoke only still-matching expired device revis
   ]);
 });
 
-test('the real Worker route accepts the cookie-free publishing host only and returns aggregate counts', async t => {
-  const f = await fixture(t);
+test('the real Worker route accepts only the publishing host across midnight and returns aggregate counts', async t => {
+  const f = await fixture(t, Date.parse('2026-12-29T23:59:59+09:00'));
   const worker = load('index').default;
   const active = load('operational-build.generated').operationalBuild;
   f.env.CLOUD_VERSION_METADATA.tag = active.source_commit;
   f.member.prepare('UPDATE new_a_member_release_policy SET source_commit=?').run(active.source_commit);
   const target = await f.device(1);
   f.issue([target]);
+  f.state.now = Date.parse('2026-12-30T00:00:01+09:00');
   f.db.prepare('UPDATE new_a_push_batches SET source_commit=?').run(active.source_commit);
   const invoke = headers => context.run(f.state, () => worker.fetch(new Request(endpoint, {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
@@ -566,6 +653,8 @@ test('the real Worker route accepts the cookie-free publishing host only and ret
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ...zero, accepted: 1 });
   assert.deepEqual(f.state.posts, [{ url: target.url, encrypted: true }]);
+  assert.equal(f.receipts()[0].as_of, '2026-12-29');
+  assert.equal(f.state.messages[0].tag, 'cloud-daily-2026-12-30');
 });
 
 test('a revoked pilot preserves proof, while a device predating the proof is never eligible', async t => {
@@ -688,23 +777,26 @@ test('a saved free device has no grandfathered access outside beta. Other Premiu
   }
 });
 
-test('beta expiry during fresh authorization or the final primary read suppresses the reserved device and cannot replay', async t => {
+test('beta expiry during qualification suppresses the free device while Premium can proceed after midnight', async t => {
   for (const duringRole of [true, false]) {
     const f = await fixture(t, campaignEnd - 1000);
     const device = await f.device(1);
-    f.issue([device]);
+    const premium = await f.device(2);
+    f.issue([device, premium]);
+    const paid = f.state.onRole;
     f.state.onRole = id => {
+      if (id === premium.subject) return paid(id);
       if (duringRole) f.state.now = campaignEnd;
       else f.state.afterDeviceRead = () => { f.state.now = campaignEnd; };
       return freeMember(id);
     };
     const result = await f.run();
     assert.equal(f.state.now, campaignEnd);
-    assert.equal(result.status, duringRole ? 200 : 409);
-    assert.deepEqual(f.receipts().map(r => r.status), ['suppressed']);
+    assert.deepEqual(result, { status: 200, body: { ...zero, suppressed: 1, accepted: 1 } });
+    assert.deepEqual(f.receipts().map(r => r.status), ['suppressed', 'accepted']);
     assert.equal((await f.run()).status, 409);
-    assert.deepEqual(f.state.roles, [device.subject]);
-    assert.deepEqual(f.state.posts, []);
+    assert.deepEqual(f.state.roles, [device.subject, premium.subject]);
+    assert.deepEqual(f.state.posts.map(p => p.url), [premium.url]);
   }
 });
 

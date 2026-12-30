@@ -44,7 +44,7 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
  // No external process is ever created. Optional real receipt is injected by tests below as metadata only.
  const context={fs,path,isDeepStrictEqual,assertNoFundamentalOwner,console:{log(){},error(){}},process:{pid:1234,platform:'linux',env:{},exitCode:0},Date,JSON,randomUUID:crypto.randomUUID,createHash:crypto.createHash,
   loadDailyConfig:()=>config,readJson:p=>JSON.parse(fs.readFileSync(p,'utf8')),writeJson:write,atomicJson:write,appendEvent:(p,v)=>{fs.mkdirSync(path.dirname(p),{recursive:true});fs.appendFileSync(p,JSON.stringify(v)+'\n');},
-  loadDotEnv:()=>{},jstDate:()=>today,newATaskPlan:taskRoute.newATaskPlan,parseGitStatus:s=>s.trim()?['dirty']:[],
+  loadDotEnv:()=>{},jstDate:()=>today,jstDay,newATaskPlan:taskRoute.newATaskPlan,parseGitStatus:s=>s.trim()?['dirty']:[],
   probeFundamentalModel:async()=>{assert(detected>0);calls.push({args:['fundamental-model-preflight']});if(!modelOK)throw Error('model unavailable');},
   runNewAFundamentalStage:async({expectedCount})=>{
    assert.equal(expectedCount,detected);calls.push({args:['new-a-fundamental']});
@@ -53,7 +53,7 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
    return {ok:true,status:detected?'COMPLETE':'NO_NEW_SIGNALS',imported:detected,posted:0};
   },drainFundamentalQueue:()=>{throw Error('FUNDAMENTAL_QUEUE_MUST_NOT_RUN');},assertHtmlImports:()=>{throw Error('FUNDAMENTAL_STATE_MUST_NOT_READ');},
   commitGeneratedChanges:()=>{throw Error('GENERATED_GIT_COMMIT_FORBIDDEN');},checkpointJpxRefresh:()=>{throw Error('OLD_TRACKED_JPX_COMMIT_FORBIDDEN');},
-  networkFailureDetail:()=>null,waitForNetworkCapacity:async()=>({ok:true,synthetic:true}),waitInShortChunks:async()=>{},verifiedDetectionCache:async()=>({sha256:metadata.source_sha256}),
+  networkFailureDetail:()=>null,waitForNetworkCapacity:async()=>({ok:true,synthetic:true}),waitInShortChunks:async()=>{},verifiedDetectionCache:async()=>({date:today,sha256:metadata.source_sha256}),
   capturePreProviderCacheFailure:(runtime,result,sha)=>capturePreProviderCacheFailure(runtime,JSON.parse(JSON.stringify(result)),sha),
   repeatedPreProviderCacheFailure, verifyPreProviderCacheRecovery,
   npmInvocation:()=>({exe:'FAKE_NPM_NO_EXEC',args:['run','check']}),requireRemoteHead:async()=>head,
@@ -310,7 +310,7 @@ async function preparePreProviderRecovery(options = {}) {
   const receipt = path.join(f.runtime, `recovery-input-${key}.json`);
   write(receipt, prior);
   const claim = path.join(f.runtime, `recovery-${key}.json`);
-  write(claim, { invocation: '2026-11-19T09-00-00-000Z-00000000-0000-4000-8000-000000000019',
+  write(claim, { invocation: new Date().toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomUUID(),
     priorStartedAt: prior.startedAt, preProviderSourceSha256: 'c'.repeat(64) });
   return { f, prior, async resume() {
     const before = f.calls.length;
@@ -426,7 +426,7 @@ test('Member push failure or missing counts cannot fail or replay the successful
  }
 });
 
-test('Publication replay, failed publication and detection retry cannot issue member push',async()=>{
+test('Publication replay, failed publication and incomplete analysis cannot issue member push',async()=>{
  for(const options of [{memberReceiptChange:receipt=>{pushReady(receipt);receipt.same_generation_replay=true;}},
                        {memberFailure:true},{memberDrift:true},{fundamentalWaiting:true}]){
   const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,memberReceiptChange:pushReady,...options});
@@ -434,11 +434,107 @@ test('Publication replay, failed publication and detection retry cannot issue me
   assert.equal(pushCalls(f.calls).length,0);
   assert(!fs.existsSync(dispatchPath(f.runtime,result)));
  }
- const {resume}=await preparePreProviderRecovery({memberEnabled:true,memberReceiptChange:pushReady});
+});
+
+const verifiedPush = async () => ({code:0,stdout:JSON.stringify({
+ status:'verified',counts:{accepted:1,suppressed:0,rejected:0,expired:0,unknown:0},
+})});
+
+test('An uninterrupted ordinary publication can cross both JST and UTC midnight',async()=>{
+ let now = '2026-12-30T08:00:00.000Z';
+ const f = runnerFixture({dateOverride:'2026-12-30',approvedWorker:ordinaryFixture(),memberEnabled:true,
+  memberPushHost:verifiedPush,
+  memberReceiptChange:receipt => { pushReady(receipt); now = '2026-12-31T01:00:00.000Z'; },
+ });
+ f.context.Date = class extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+ };
+ f.context.jstDate = () => jstDay(new Date(now));
+ const result = await f.run();
+ assert.equal(result.ok,true);
+ assert.equal(result.completedAt,now);
+ assert.equal(result.date,'2026-12-30');
+ assert.equal(pushCalls(f.calls).length,1);
+ const dispatch=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8'));
+ assert.equal(dispatch.date,result.date);
+ assert.equal(dispatch.status,'verified');
+});
+
+test('A verified pre-provider retry hands off its first publication once',async()=>{
+ const {f,resume}=await preparePreProviderRecovery({memberEnabled:true,memberReceiptChange:pushReady,memberPushHost:verifiedPush});
  const {resumed,calls}=await resume();
  assert.equal(resumed.ok,true);
  assert.equal(resumed.memberPublication.published,true);
- assert.equal(pushCalls(calls).length,0);
+ assert.equal(pushCalls(calls).length,1);
+ assert.equal(JSON.parse(fs.readFileSync(dispatchPath(f.runtime,resumed),'utf8')).status,'verified');
+ assert.deepEqual(await f.run(),resumed);
+ assert.equal(pushCalls(f.calls).length,1);
+});
+
+async function cachedDetectionResume(change = () => {}) {
+ let now = '2026-12-30T08:00:00.000Z';
+ const f = runnerFixture({dateOverride:'2026-12-30',approvedWorker:ordinaryFixture(),memberEnabled:true,
+  noticeConfigured:true,pending:1,memberPushHost:verifiedPush,
+  detectFailure:args => args.includes('--refresh-live') ? Error('synthetic detection failure') : null,
+  memberReceiptChange:receipt => { pushReady(receipt); now = '2026-12-30T17:00:00.000Z'; },
+ });
+ f.context.Date = class extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+ };
+ f.context.jstDate = () => jstDay(new Date(now));
+ const prior = await f.run();
+ assert.equal(prior.stage,'detection');
+ const key = prior.startedAt.replace(/[^0-9TZ-]/g,'');
+ const receipt = path.join(f.runtime,'recovery-input-' + key + '.json');
+ const claim = path.join(f.runtime,'recovery-' + key + '.json');
+ const original = path.dirname(dispatchPath(f.runtime,prior));
+ const reservation = {priorStartedAt:prior.startedAt,invocation:'2026-12-30T13-00-00-000Z-' + crypto.randomUUID()};
+ write(claim,reservation);
+ write(receipt,prior);
+ change({f,prior,receipt,claim,original,reservation});
+ now = '2026-12-30T14:59:00.000Z';
+ await f.context.runnerMain(path.join(f.repo,'synthetic-daily-config.json'),{resumeReceipt:receipt});
+ const result = JSON.parse(fs.readFileSync(path.join(f.runtime,'daily-latest.json'),'utf8'));
+ assert.equal(result.ok,true);
+ assert.equal(result.startedAt,'2026-12-30T14:59:00.000Z');
+ assert.equal(result.completedAt,'2026-12-30T17:00:00.000Z');
+ assert.equal(result.date,'2026-12-30');
+ assert.equal(result.originalRunId,prior.startedAt);
+ return {f,result};
+}
+
+test('A verified detection recovery finishing after midnight dispatches once for its original session',async()=>{
+ const {f,result}=await cachedDetectionResume();
+ assert.equal(pushCalls(f.calls).length,1);
+ assert(!fs.existsSync(stagingPath(f.runtime,result)));
+ const dispatch=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8'));
+ assert.equal(dispatch.status,'verified');
+ assert.equal(dispatch.date,result.date);
+ assert.equal(dispatch.resultSha256,hash(fs.readFileSync(path.join(f.runtime,'daily-latest.json'))));
+ assert.equal(result.notificationReconciliation.pending_discord_messages,0);
+ assert.equal(f.calls.filter(c=>c.args.includes('notify')&&!c.args.includes('--dry-run')).length,1);
+});
+
+test('Incomplete, mismatched or already attempted origins cannot start a member dispatch',async()=>{
+ for (const change of [
+  ({claim}) => fs.unlinkSync(claim),
+  ({claim,reservation}) => write(claim,{...reservation,priorStartedAt:'2026-12-30T08:00:00.001Z'}),
+  ({claim,reservation}) => write(claim,{...reservation,invocation:'2026-12-30T15-00-00-000Z-' + crypto.randomUUID()}),
+  ({original,prior}) => write(path.join(original,'result.json'),{...prior,pid:33}),
+  ({original}) => write(path.join(original,'invoked.json'),{}),
+  ({original}) => write(path.join(original,'member-push-claimed.json'),{}),
+  ({original}) => write(path.join(original,'notify-preview.process.json'),{}),
+  ...[{notificationPreview:{}},{skippedAlreadyPublished:true},{memberPublication:{}},{systemLogEvents:['detected']},
+      {privateSourceCacheRetained:false},{new_a:{strategy:'A_BASE',entry:'new-a-verified-daily-v1',owner_publication_verified:true}}]
+   .map(extra => ({f,prior,receipt,original}) => {
+    const changed = {...prior,...extra};
+    for(const filename of [receipt,path.join(original,'result.json'),path.join(f.runtime,'daily-latest.json')]) write(filename,changed);
+   }),
+ ]) {
+  const {f,result}=await cachedDetectionResume(change);
+  assert.equal(pushCalls(f.calls).length,0);
+  assert(!fs.existsSync(dispatchPath(f.runtime,result)));
+ }
 });
 
 test('Ordinary terminal publication stages owner notices once, even with zero new detections',async()=>{

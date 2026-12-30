@@ -12,7 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { cleanEnvironment, codexInvocation, FUNDAMENTAL_MODEL, FUNDAMENTAL_REASONING_EFFORT } from './weak-early-beta-fundamental-runner.mjs';
 import { checkpointJpxRefresh } from './weak-early-beta-jpx-checkout.mjs';
 import { networkFailureDetail, waitForNetworkCapacity } from './weak-early-beta-network-guard.mjs';
-import { atomicJson, appendEvent, recoveryPlan, verifiedDetectionCache } from './weak-early-beta-run-journal.mjs';
+import { atomicJson, appendEvent, jstDay, recoveryPlan, verifiedDetectionCache } from './weak-early-beta-run-journal.mjs';
 import { verifyPreflightReconciliation, consumePreflightReconciliation } from './preflight-reconciliation.mjs';
 import { capturePreProviderCacheFailure, repeatedPreProviderCacheFailure, verifyPreProviderCacheRecovery } from './new-a-pre-provider-cache-recovery.mjs';
 import taskRoute from './new-a-task-route.cjs';
@@ -424,6 +424,62 @@ function assertNotificationReceipt(receipt, date, dryRun) {
   }
 }
 
+// A detection retry may be the first publication. Its task-entry reservation,
+// frozen input and original run must all identify an unattempted notification.
+function verifiedMemberPushResume(runtime, prior, result, resumeReceipt) {
+  const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+  if (!validTime(prior.startedAt) || !validTime(prior.completedAt) ||
+      prior.startedAt !== result.originalRunId || prior.startedAt >= result.startedAt ||
+      prior.startedAt > prior.completedAt || prior.completedAt > result.startedAt ||
+      jstDay(new Date(prior.startedAt)) !== result.date || jstDay(new Date(result.startedAt)) !== result.date ||
+      prior.identity !== result.identity || prior.date !== result.date || prior.ok !== false ||
+      prior.businessDay !== true || prior.stage !== 'detection' || prior.privateSourceCacheRetained !== true ||
+      prior.new_a?.strategy !== 'A_BASE' || prior.new_a.entry !== 'new-a-verified-daily-v1' ||
+      prior.new_a.owner_publication_verified !== false || Object.keys(prior.new_a).length !== 3 ||
+      !Array.isArray(prior.fundamentals) || prior.fundamentals.length ||
+      prior.fundamental?.posted !== 0 || prior.fundamental.imported !== 0 ||
+      !['NOT_REQUESTED', 'HELD'].includes(prior.fundamental.status) ||
+      !Number.isSafeInteger(prior.pid) || prior.pid <= 0) return false;
+  const allowed = new Set(['identity', 'startedAt', 'pid', 'ok', 'date', 'stage', 'progressAt', 'businessDay',
+    'networkPreflight', 'startCommit', 'fundamentals', 'fundamental', 'previousSuccessfulDeployment',
+    'approvedWorkerPreflight', 'systemLogEvents', 'systemLogErrors', 'new_a', 'acquisitionEvidence',
+    'preProviderCacheFailure', 'error', 'failureType', 'privateSourceCacheRetained', 'completedAt']);
+  if (Object.keys(prior).some(key => !allowed.has(key)) ||
+      ['systemLogEvents', 'systemLogErrors'].some(key => Object.hasOwn(prior, key) &&
+        (!Array.isArray(prior[key]) || prior[key].some(event => !['started', 'error'].includes(event))))) return false;
+
+  const key = prior.startedAt.replace(/[^0-9TZ-]/g, '');
+  const input = path.join(runtime, 'recovery-input-' + key + '.json');
+  const original = path.join(runtime, 'daily-' + prior.startedAt.replace(/[:.]/g, '-'));
+  const readEvidence = (file, limit = 4 * 1024 * 1024) => {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > limit || fs.realpathSync(file) !== file) throw new Error('Invalid recovery evidence');
+    return readJson(file);
+  };
+  if (path.resolve(resumeReceipt) !== input || !isDeepStrictEqual(readEvidence(input), prior) ||
+      !isDeepStrictEqual(readEvidence(path.join(original, 'result.json')), prior) ||
+      fs.readdirSync(original).some(name => /^(?:new-a-(?:member-)?publish|notify|member-push|owner-notice)/i.test(name))) {
+    return false;
+  }
+  const invoked = readEvidence(path.join(original, 'invoked.json'), 4096);
+  if (invoked.identity !== 'CLOUD_RUNNER_INVOKED_V1' || invoked.startedAt !== prior.startedAt ||
+      invoked.date !== prior.date || invoked.pid !== prior.pid || invoked.ok !== false ||
+      Object.keys(invoked).length !== 5) return false;
+  const claim = readEvidence(path.join(runtime, 'recovery-' + key + '.json'), 4096);
+  const id = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.exec(claim.invocation);
+  const claimed = id && id[1] + ':' + id[2] + ':' + id[3] + '.' + id[4] + 'Z';
+  if (typeof claim.invocation !== 'string' || !validTime(claimed) || claimed < prior.completedAt ||
+      claimed > result.startedAt || claim.priorStartedAt !== prior.startedAt) return false;
+  if (Object.hasOwn(prior, 'preProviderCacheFailure')) {
+    return Object.keys(claim).length === 3 && /^[a-f0-9]{64}$/.test(claim.preProviderSourceSha256) &&
+      claim.preProviderSourceSha256 === prior.preProviderCacheFailure.sourceSha256 &&
+      isDeepStrictEqual(result.preProviderRecovery, prior.preProviderCacheFailure);
+  }
+  return Object.keys(claim).length === 2 && result.recoveryCache?.date === result.date &&
+    /^[a-f0-9]{64}$/.test(result.recoveryCache.sha256);
+}
+
 async function reconcileNotifications({ date, preview, send, onProgress = () => {} }) {
   const before = await preview('preview');
   assertNotificationReceipt(before, date, true);
@@ -566,6 +622,7 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
   const lock = path.join(runtime, 'daily.lock');
   let ownsLock = false;
   let preservePriorCompletion = false;
+  let resumeLatestMatched = false;
   let reconciliationAccepted = false;
   let approvedWorkerReadbackFailed = false;
   const preProviderRequested = prior && Object.hasOwn(prior, 'preProviderCacheFailure');
@@ -664,6 +721,7 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
     if (reconciliationFile) preservePriorCompletion = true;
     if (!delayedPlan && fs.existsSync(resultPath)) {
       const saved = readJson(resultPath); let plan = newATaskPlan("cloud-2", today, saved, recoveryPlan);
+      resumeLatestMatched = Boolean(prior && isDeepStrictEqual(saved, prior));
       if (reconciliationFile) {
         if (plan.action !== 'reconcile') throw new Error('Only unresolved preflight may use reconciliation');
         const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
@@ -1074,13 +1132,14 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
       console.error('Cloud owner notification staging receipt unavailable; reconcile the run before retrying');
     }
     // Member push is separate from Discord and the owner-only notice queue.
-    // Only the initial completed daily run can hand off its confirmed generation.
+    // Keep the start-day identity even if the first publication completes after midnight.
     try {
       const member = result.memberPublication;
       if (result.ok === true && result.latestSession === today && today === executionDate &&
           result.new_a?.owner_publication_verified === true && result.deployment?.reusedApprovedCodeOnly === true &&
           member?.active_readback_verified === true && member.same_generation_replay === false &&
-          !preservePriorCompletion && !prior && !continuation && !delayedPlan && !reconciliationFile && stillOwnsLock()) {
+          !preservePriorCompletion && !continuation && !delayedPlan && !reconciliationFile && stillOwnsLock() &&
+          (!resumeReceipt || (resumeLatestMatched && verifiedMemberPushResume(runtime, prior, result, resumeReceipt)))) {
         const filename = path.join(runDir, 'member-push-dispatch.json');
         const terminalHash = () => createHash('sha256').update(fs.readFileSync(terminalPath)).digest('hex');
         const ready = typeof member.notice_plan_sha256 === 'string' && /^[a-f0-9]{64}$/.test(member.notice_plan_sha256);

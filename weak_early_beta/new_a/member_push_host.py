@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing
+from datetime import datetime, time
 import hashlib
 import http.client
 import re
@@ -12,6 +13,7 @@ from ..bank_calendar import add_bank_business_days, is_bank_business_day
 from .files import atomic_write, encode, file_sha, private_root, read
 from .member_publication import _verified_release, current_owner_input, ready_identity
 from .member_publisher import _identity, _json, _read, read_member_marker
+from .member_push_origin import verify_resume
 from .operational_admission import observe_normal_response
 from .owner_notice_producer import _terminal_result
 from .planned_notice_delivery import JST, _clock, _day, _hash, _instant, _require
@@ -130,10 +132,13 @@ def _one(db, statement, values):
 
 
 def _timestamp(clock, day):
-    local = _instant(clock()).astimezone(JST)
-    _require(local.date().isoformat() == day and (local.hour, local.minute) >= (15, 30),
-             "not the current post-close publication")
-    return int(local.timestamp() * 1000)
+    # The plan remains current through its verified next trading date in JST.
+    # The original session still determines the close and deduplication key.
+    now = _instant(clock())
+    session = _day(day)
+    _require(now >= datetime.combine(session, time(15, 30), JST), "publication predates market close")
+    _require(now.astimezone(JST).date() <= add_bank_business_days(session, 1), "notice plan date has passed")
+    return int(now.timestamp() * 1000)
 
 
 def _check_projection(member, document):
@@ -198,29 +203,18 @@ def _run_batches(state, document, *, member, clock, post, current):
     return {"status": "verified", "counts": totals}
 
 
-def _load_handoff(repo, path):
-    root = private_root(repo)
-    day = _terminal_result(repo, path, _clock()).isoformat()
-    _timestamp(_clock, day)
-    terminal = read(path)
-    runtime = path.parent.parent
-    receipt = terminal["memberPublication"]
-    deployment = terminal["deployment"]
-    owner = terminal["new_a"]
+def _load_plan(root, receipt, deployment):
+    """Require the exact plan retained on first activation of this member generation."""
     source = receipt["source"]
     _identity(source)
     _require(receipt["schema"] == "NEW_A_MEMBER_PUBLICATION_V1"
              and receipt["published"] is True and receipt["active_readback_verified"] is True
              and receipt["same_generation_replay"] is False and _hash(receipt["notice_plan_sha256"])
-             and _hash(receipt["projection_sha256"]) and source["as_of"] == day
-             and owner["strategy"] == "A_BASE" and owner["entry"] == "new-a-verified-daily-v1"
-             and owner["dataset_id"] == source["dataset_id"] and owner["source_version"] == source["source_version"]
+             and _hash(receipt["projection_sha256"])
              and deployment["worker"] == "tentei-kyokuchi-cloud"
              and deployment["versionId"] == receipt["worker_version_id"]
              and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", deployment["versionId"])
-             and re.fullmatch(r"[0-9a-f]{40}", deployment["headSha"])
-             and not {"originalRunId", "preflightReconciliation", "skippedAlreadyCompleted",
-                      "skippedAlreadyPublished", "delayedClaim", "nativeAdmissionContinuation"} & terminal.keys(),
+             and re.fullmatch(r"[0-9a-f]{40}", deployment["headSha"]),
              "fresh ordinary member publication required")
     raw, text = _read(root / _PLAN, 16384)
     document = _json(text)
@@ -230,11 +224,32 @@ def _load_handoff(repo, path):
              and document["projection_sha256"] == receipt["projection_sha256"],
              "notice plan differs from verified publication")
     _validate_plan(document["plan"], source)
+    return document
+
+
+def _load_handoff(repo, path):
+    root = private_root(repo)
+    day = _terminal_result(repo, path, _clock()).isoformat()
+    _timestamp(_clock, day)
+    terminal = read(path)
+    runtime = path.parent.parent
+    receipt = terminal["memberPublication"]
+    owner = terminal["new_a"]
+    source = receipt["source"]
+    _require(source["as_of"] == day
+             and owner["strategy"] == "A_BASE" and owner["entry"] == "new-a-verified-daily-v1"
+             and owner["dataset_id"] == source["dataset_id"] and owner["source_version"] == source["source_version"]
+             and not {"preflightReconciliation", "skippedAlreadyCompleted",
+                      "skippedAlreadyPublished", "delayedClaim", "nativeAdmissionContinuation"} & terminal.keys(),
+             "fresh ordinary member publication required")
+    verify_resume(runtime, terminal)
+    document = _load_plan(root, receipt, terminal["deployment"])
     handoff_path = path.parent / "member-push-dispatch.json"
     handoff = {"identity": "CLOUD_MEMBER_PUSH_DISPATCH_V1", "date": day,
                "startedAt": terminal["startedAt"], "resultSha256": file_sha(path), "status": "pending"}
 
     def current():
+        verify_resume(runtime, terminal)
         _require(read(handoff_path) == handoff and read(root / "latest-member-publication.json") == receipt
                  and (runtime / "daily.lock").read_text(encoding="utf-8") == terminal["startedAt"]
                  and file_sha(path) == file_sha(runtime / "daily-latest.json") == handoff["resultSha256"]
@@ -251,13 +266,20 @@ def after_publication(repo, path):
     repo = Path(repo).resolve(strict=True)
     _require(repo == Path(__file__).resolve().parents[2], "canonical daily checkout required")
     document, snapshot, current = _load_handoff(repo, path)
+    return _deliver(repo, path.parent.parent, document, snapshot, current)
+
+
+def _deliver(repo, runtime, document, snapshot, current):
+    """Check both live generations under the caller's one-shot publication claim."""
+    _require(repo == Path(__file__).resolve().parents[2] and runtime.is_absolute()
+             and runtime.is_relative_to(repo) and _hash(snapshot), "canonical daily checkout required")
     root = private_root(repo)
     config = repo / ".cache/weak_early_beta/daily-runner.config.json"
     settings = read(config)
     node = Path(settings["nodePath"])
     worker = read(repo / "weak-early-beta-gate/wrangler.jsonc")
     _require(config.resolve() == config and Path(settings["repoPath"]).resolve() == repo
-             and Path(settings["runtimeDir"]).resolve() == path.parent.parent
+             and Path(settings["runtimeDir"]).resolve() == runtime
              and node.is_absolute() and node.is_file() and worker["name"] == "tentei-kyokuchi-cloud"
              and worker["vars"]["CLOUD_MEMBER_VIEW_ENABLED"] == "true"
              and worker["vars"]["CLOUD_PUSH_MEMBERSHIP_POLICY"] == "whop_managed_discord_role",

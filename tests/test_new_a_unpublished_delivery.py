@@ -1,5 +1,6 @@
 """Real local claims/receipts with isolated publication and transport boundaries."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -7,7 +8,7 @@ import unittest
 
 from tests import test_new_a_fundamentals as fixtures
 from weak_early_beta.new_a import cloud_worker_release_readback, fundamental_unpublished_delivery as delivery
-from weak_early_beta.new_a import member_publication, member_rollout
+from weak_early_beta.new_a import member_publication, member_push_recovery, member_rollout
 from weak_early_beta.new_a.files import atomic_write, file_sha, read
 from weak_early_beta.new_a.fundamental_unpublished_delivery import continue_delivery, verified_research, SCHEMA
 
@@ -75,8 +76,10 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                                      publish_owner=self.owner, publish_member=self.member)
 
     def test_incomplete_receipt_never_calls_publication_or_transport(self):
-        with self.assertRaisesRegex(ValueError, "all retained fundamentals"):
-            self.deliver()
+        with patch.object(member_push_recovery, "after_continuation") as push:
+            with self.assertRaisesRegex(ValueError, "all retained fundamentals"):
+                self.deliver()
+            push.assert_not_called()
         self.assertEqual(self.calls, [])
 
         self.assertEqual(self.origin.read_bytes(), self.original)
@@ -171,10 +174,35 @@ class UnpublishedDeliveryTests(unittest.TestCase):
     def test_unknown_attempted_blocks_post_and_keeps_original_terminal(self):
         self.complete()
         self.unknown = True
-        with self.assertRaisesRegex(ValueError, "unknown ATTEMPTED"):
-            self.deliver()
+        with patch.object(member_push_recovery, "after_continuation") as push:
+            with self.assertRaisesRegex(ValueError, "unknown ATTEMPTED"):
+                self.deliver()
+            push.assert_not_called()
         self.assertEqual(self.calls, ["owner", "member", "GET-reconcile"])
         self.assertEqual((self.f.runtime / "daily-latest.json").read_bytes(), self.original)
+
+    def test_push_is_after_both_terminal_writes_and_failure_never_reopens_the_day(self):
+        self.complete()
+        stderr, saved = StringIO(), []
+
+        def interrupted(value, owner, member, attempt, result, *, current_terminal, still_owned):
+            self.calls.append("push")
+            still_owned()
+            saved.append((attempt / "result.json", current_terminal(), file_sha(attempt / "result.json"),
+                          file_sha(current_terminal()), read(current_terminal())))
+            raise OSError("private transport error")
+
+        with patch.object(member_push_recovery, "after_continuation", side_effect=interrupted) as push, redirect_stderr(stderr):
+            result = self.deliver()
+        push.assert_called_once()
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview", "push"])
+        self.assertEqual((result["status"], result["ok"]), ("COMPLETE", True))
+        path, latest, pin, latest_pin, saved_result = saved[0]
+        self.assertEqual(latest, self.f.runtime / "daily-latest.json")
+        self.assertEqual(saved_result, result)
+        self.assertEqual({file_sha(path), file_sha(latest), latest_pin}, {pin})
+        self.assertEqual(self.origin.read_bytes(), self.original)
+        self.assertNotIn("private transport error", stderr.getvalue())
 
     def test_already_sent_reconciliation_does_not_send_again(self):
         self.complete()

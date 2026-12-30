@@ -36,6 +36,11 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                       "lease": {"work": str(work), "source_commit": "e" * 40, "origin_file": str(self.origin),
                                 "origin_sha256": file_sha(self.origin), "claim_sha256": file_sha(self.claim_path),
                                 "snapshot_sha256": file_sha(f.target / "snapshot.json")}}
+        lease_file = work / "admitted-unpublished-lease.json"
+        atomic_write(lease_file, self.value["lease"])
+        self.value["lease_sha256"] = file_sha(lease_file)
+        self.web_status = "complete"
+        self.web_action = None
         self.calls = []
         self.ready = {"status": "READY", "as_of": f.day, "dataset_id": "a-fixture", "source_version": "c" * 64, "revision": 8}
         self.transport_pending = True
@@ -67,13 +72,26 @@ class UnpublishedDeliveryTests(unittest.TestCase):
         return {"date": self.f.day, "pending_discord_messages": int(self.transport_pending),
                 "external_sends": int(not dry_run and not reconcile_only)}
 
+    def prepare_push(self, *args, **kwargs):
+        test = self
+        class Prepared:
+            def reconcile(self):
+                return {"status": test.web_status, "common_ready": True, "receipt": {}}
+            def send(self):
+                test.calls.append("WEB")
+                if test.web_action:
+                    test.web_action()
+                test.web_status = "complete"
+                return {"status": "complete", "common_ready": True, "receipt": {}}
+        return Prepared()
+
     def deliver(self):
         with patch("weak_early_beta.new_a.fundamental_unpublished_delivery.guard"), patch(
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_primaries", return_value=self.ready), patch(
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", return_value="e" * 64), patch(
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", return_value=True):
             return continue_delivery(self.value, object(), object(), notify=self.notify,
-                                     publish_owner=self.owner, publish_member=self.member)
+                                     publish_owner=self.owner, publish_member=self.member, prepare_push=self.prepare_push)
 
     def test_incomplete_receipt_never_calls_publication_or_transport(self):
         with patch.object(member_push_recovery, "after_continuation") as push:
@@ -151,7 +169,7 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                            side_effect=PermissionError("refused")) as status):
             with self.assertRaises(PermissionError):
                 continue_delivery(self.value, object(), object(), notify=self.notify,
-                                  publish_owner=self.owner, publish_member=self.member)
+                                  publish_owner=self.owner, publish_member=self.member, prepare_push=self.prepare_push)
         status.assert_called_once_with(self.f.repo, release, unpublished_recovery=True)
         self.assertEqual(self.calls, [])
         self.assertEqual(self.origin.read_bytes(), self.original)
@@ -163,7 +181,7 @@ class UnpublishedDeliveryTests(unittest.TestCase):
     def test_complete_continuation_orders_normal_stages_and_preserves_original_failure(self):
         self.complete()
         result = self.deliver()
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview"])
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "GET-reconcile", "preview", "POST", "preview"])
         self.assertTrue(result["ok"])
         self.assertEqual(result["identity"], SCHEMA)
         self.assertFalse(result["detectionExecuted"])
@@ -175,40 +193,46 @@ class UnpublishedDeliveryTests(unittest.TestCase):
         self.complete()
         self.unknown = True
         with patch.object(member_push_recovery, "after_continuation") as push:
-            with self.assertRaisesRegex(ValueError, "unknown ATTEMPTED"):
+            with self.assertRaisesRegex(ValueError, "parallel notification outcomes"):
                 self.deliver()
             push.assert_not_called()
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile"])
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "GET-reconcile"])
         self.assertEqual((self.f.runtime / "daily-latest.json").read_bytes(), self.original)
 
-    def test_push_is_after_both_terminal_writes_and_failure_never_reopens_the_day(self):
+    def test_partial_delivery_keeps_first_boundary_and_never_republishes_or_resends(self):
         self.complete()
-        stderr, saved = StringIO(), []
-
-        def interrupted(value, owner, member, attempt, result, *, current_terminal, still_owned):
-            self.calls.append("push")
-            still_owned()
-            saved.append((attempt / "result.json", current_terminal(), file_sha(attempt / "result.json"),
-                          file_sha(current_terminal()), read(current_terminal())))
+        self.web_status = "pending"
+        def interrupted():
+            self.web_status = "unknown"
             raise OSError("private transport error")
-
-        with patch.object(member_push_recovery, "after_continuation", side_effect=interrupted) as push, redirect_stderr(stderr):
-            result = self.deliver()
-        push.assert_called_once()
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview", "push"])
-        self.assertEqual((result["status"], result["ok"]), ("COMPLETE", True))
-        path, latest, pin, latest_pin, saved_result = saved[0]
-        self.assertEqual(latest, self.f.runtime / "daily-latest.json")
-        self.assertEqual(saved_result, result)
-        self.assertEqual({file_sha(path), file_sha(latest), latest_pin}, {pin})
+        self.web_action = interrupted
+        with self.assertRaisesRegex(ValueError, "parallel notification outcomes"):
+            self.deliver()
+        self.assertEqual(self.calls.count("POST"), 1)
+        self.assertEqual(self.calls.count("WEB"), 1)
+        self.assertFalse(self.transport_pending)
+        self.assertEqual((self.f.runtime / "daily-latest.json").read_bytes(), self.original)
+        boundaries = list(Path(self.value["lease"]["work"]).glob("delivery/*/notification-boundary.json"))
+        self.assertEqual(len(boundaries), 1)
+        raw = boundaries[0].read_bytes()
+        # A separate transport readback confirms the interrupted Web outcome.
+        self.web_status = "complete"
+        self.web_action = None
+        result = self.deliver()
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.calls.count("owner"), 1)
+        self.assertEqual(self.calls.count("member"), 1)
+        self.assertEqual(self.calls.count("POST"), 1)
+        self.assertEqual(self.calls.count("WEB"), 1)
+        self.assertEqual(boundaries[0].read_bytes(), raw)
         self.assertEqual(self.origin.read_bytes(), self.original)
-        self.assertNotIn("private transport error", stderr.getvalue())
+        self.assertNotIn("private transport error", json.dumps(result))
 
     def test_already_sent_reconciliation_does_not_send_again(self):
         self.complete()
         self.transport_pending = False
         result = self.deliver()
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "preview"])
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "GET-reconcile", "preview"])
         self.assertEqual(result["notificationsSent"], 0)
 
     def test_member_failure_prevents_any_notification_and_allows_exact_stage_retry(self):
@@ -228,7 +252,7 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", side_effect=ValueError("live Worker changed")):
             with self.assertRaisesRegex(ValueError, "live Worker changed"):
                 continue_delivery(self.value, object(), object(), notify=self.notify,
-                                  publish_owner=self.owner, publish_member=self.member)
+                                  publish_owner=self.owner, publish_member=self.member, prepare_push=self.prepare_push)
         self.assertEqual(self.calls, [])
         atomic_write(self.f.runtime / "daily-latest.json", {"date": "2026-11-19", "other": True})
         with self.assertRaisesRegex(ValueError, "another daily terminal"):
@@ -242,8 +266,8 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", return_value="e" * 64), patch(
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", return_value=False):
             result = continue_delivery(self.value, object(), object(), notify=self.notify,
-                                       publish_owner=self.owner, publish_member=self.member)
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview"])
+                                       publish_owner=self.owner, publish_member=self.member, prepare_push=self.prepare_push)
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "GET-reconcile", "preview", "POST", "preview"])
         self.assertEqual(result["status"], "COMPLETE")
         self.assertTrue(result["ok"])
         self.assertTrue(result["productionPublished"])
@@ -289,8 +313,8 @@ class UnpublishedDeliveryTests(unittest.TestCase):
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.verify_live_worker", return_value="e" * 64), patch(
                 "weak_early_beta.new_a.fundamental_unpublished_delivery.notification_date_current", side_effect=[True, False]):
             result = continue_delivery(self.value, object(), object(), notify=self.notify,
-                                       publish_owner=self.owner, publish_member=self.member)
-        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "POST", "preview"])
+                                       publish_owner=self.owner, publish_member=self.member, prepare_push=self.prepare_push)
+        self.assertEqual(self.calls, ["owner", "member", "GET-reconcile", "preview", "GET-reconcile", "preview", "POST", "preview"])
         self.assertEqual(result["status"], "COMPLETE")
         self.assertTrue(result["ok"])
 

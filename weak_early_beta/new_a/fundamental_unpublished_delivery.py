@@ -173,56 +173,85 @@ def notification_date_current(day):
     return now().astimezone(JST).date().isoformat() == day
 
 
-def continue_delivery(value, owner, member, *, notify=None, publish_owner=None, publish_member=None):
-    """All side effects stay inside the existing ordinary implementations."""
+BOUNDARY = "NEW_A_UNPUBLISHED_NOTICE_BOUNDARY_V1"
+
+
+class _PreparedDiscord:
+    def __init__(self, notify, current):
+        self.notify, self.current = notify, current
+
+    def reconcile(self):
+        self.current()
+        self.notify(dry_run=False, reconcile_only=True)
+        final = self.notify(dry_run=True)
+        pending = final.get("pending_discord_messages")
+        check(final.get("status") != "WAITING_FOR_FUNDAMENTALS" and type(pending) is int
+              and 0 <= pending <= 1, "normal Discord reconciliation is unresolved")
+        return {"status": "pending" if pending else "complete", "common_ready": True,
+                "receipt": {"notificationReconciliation": final}}
+
+    def send(self):
+        self.current()
+        sent = self.notify(dry_run=False)
+        final = self.notify(dry_run=True)
+        check(final.get("status") != "WAITING_FOR_FUNDAMENTALS"
+              and final.get("pending_discord_messages") == 0,
+              "normal Discord notification remains unresolved")
+        return {"status": "complete", "common_ready": True, "receipt": {
+            "notifications": sent, "notificationReconciliation": final}}
+
+
+def continue_delivery(value, owner, member, *, notify=None, publish_owner=None, publish_member=None,
+                      prepare_push=None):
+    """Publish once, retain the real send boundary, and release both transports."""
     from .cli import publish
     from .member_publication import publish_current_member_view
     from .notifications import notify_day
+    from .delivery_notifications import deliver_parallel, _save
+    from .operational_admission import now
     publish_owner = publish_owner or (lambda *, expected_revision: publish(
         value["root"], owner, owner_verified=True, expected_revision=expected_revision))
     publish_member = publish_member or (lambda: publish_current_member_view(
         value["repo"], owner, member, node=value["config"]["nodePath"]))
     notify = notify or (lambda **options: notify_day(value["root"], date=value["ctx"]["day"],
         report_url=os.environ.get("WEAK_EARLY_BETA_REPORT_URL", ""),
-        **({'allow_late':True} if not options.get('reconcile_only') else {}), **options))
-    root, ctx = value["root"], value["ctx"]
+        **({'allow_late': True} if not options.get('reconcile_only') else {}), **options))
+    if prepare_push is None:
+        from .member_push_boundary import prepare_member_push
+        prepare_push = prepare_member_push
+    root, ctx, lease = value["root"], value["ctx"], value["lease"]
+    lease_path = Path(lease["work"]) / "admitted-unpublished-lease.json"
+    lease_sha = value["lease_sha256"]
+    check(file_sha(lease_path) == lease_sha, "original notification admission changed")
+    delivery_dir = Path(lease["work"]) / "delivery"
+    existing = list(delivery_dir.glob("*/notification-boundary.json"))
+    check(len(existing) <= 1, "ambiguous original notification boundaries")
     result = {"identity": SCHEMA, "date": ctx["day"], "ok": False, "detectionExecuted": False,
-              "origin_file": value["lease"]["origin_file"], "origin_sha256": value["lease"]["origin_sha256"],
-              "claim_sha256": value["lease"]["claim_sha256"], "source_commit": value["lease"]["source_commit"],
-              "originalDailyStartedAt": read(value["lease"]["origin_file"])["startedAt"],
+              "origin_file": lease["origin_file"], "origin_sha256": lease["origin_sha256"],
+              "claim_sha256": lease["claim_sha256"], "source_commit": lease["source_commit"],
+              "originalDailyStartedAt": read(lease["origin_file"])["startedAt"],
               "new_a": {"strategy": "A_BASE", "entry": "new-a-verified-daily-v1",
                         "owner_publication_verified": False, "snapshot_sha256": ctx["snapshot"]["payload_sha256"]},
-              "notificationsSent": 0, "productionPublished": False}
-    attempt = Path(value["lease"]["work"]) / "delivery" / uuid4().hex
-    attempt.mkdir(parents=True)
-    from .operational_admission import now
-    result["startedAt"] = now().isoformat()
+              "notificationsSent": 0, "productionPublished": False, "notificationsComplete": False,
+              "startedAt": now().isoformat()}
+    attempt = existing[0].parent if existing else delivery_dir / uuid4().hex
+    attempt.mkdir(parents=True, exist_ok=True)
 
     def still_owned():
-        guard(value["repo"], value["runtime"], value["lease"], value["arbitration_sha256"])
-        check(file_sha(ctx["claim_path"]) == value["lease"]["claim_sha256"]
-              and file_sha(ctx["snapshot_file"]) == value["lease"]["snapshot_sha256"],
+        guard(value["repo"], value["runtime"], lease, value["arbitration_sha256"])
+        check(file_sha(ctx["claim_path"]) == lease["claim_sha256"]
+              and file_sha(ctx["snapshot_file"]) == lease["snapshot_sha256"]
+              and file_sha(lease_path) == lease_sha,
               "unpublished originals changed during continuation")
 
     def current_terminal():
         latest = value["runtime"] / "daily-latest.json"
         prior = read(latest)
         check(prior.get("date") == ctx["day"] and
-              (file_sha(latest) == value["lease"]["origin_sha256"] or
-               prior.get("identity") == SCHEMA and prior.get("origin_sha256") == value["lease"]["origin_sha256"]),
+              (file_sha(latest) == lease["origin_sha256"] or
+               prior.get("identity") == SCHEMA and prior.get("origin_sha256") == lease["origin_sha256"]),
               "another daily terminal superseded the continued day")
         return latest
-
-    def defer_notification():
-        result.update(status="PUBLICATION_COMPLETE_NOTIFICATION_DATE_HELD", analysisComplete=True,
-                      notificationDeferred=True, completedAt=now().isoformat())
-        result["notificationReconciliation"] = result["priorNotificationReconciliation"]
-        still_owned()
-        verify_primaries(value, owner, member, require_current=True)
-        latest = current_terminal()
-        atomic_write(attempt / "result.json", result)
-        atomic_write(latest, result)
-        return result
 
     try:
         still_owned()
@@ -230,69 +259,122 @@ def continue_delivery(value, owner, member, *, notify=None, publish_owner=None, 
         check(readiness["ready"] is True and readiness["required"] == ctx["claim"]["claimedCount"]
               and readiness["verified"] == readiness["required"], "all retained fundamentals must finish before publication")
         current_terminal()
-        prior_ready = verify_primaries(value, owner, member)
-        result["workerBeforePublication"] = verify_live_worker(value, owner)
-        result["ownerPublication"] = publish_owner(expected_revision=prior_ready["revision"])
-        publication = result["ownerPublication"]
-        check(publication.get("published") is publication.get("active_readback_verified") is True
-              and publication.get("existing_owner_gate_verified") is True
-              and publication.get("as_of") == ctx["day"]
-              and publication.get("snapshot_sha256") == ctx["snapshot"]["payload_sha256"],
-              "normal unpublished owner publication did not confirm")
-        still_owned()
-        result["workerAfterOwner"] = verify_live_worker(value, owner)
-        check(publication_readiness(root, read(root / "latest-run.json"))["ready"],
-              "published presentation differs from verified analysis")
-        result["memberPublication"] = publish_member()
-        member_receipt = result["memberPublication"]
-        check(member_receipt.get("published") is member_receipt.get("active_readback_verified") is True,
-              "normal unpublished member publication did not confirm")
-        ready = verify_primaries(value, owner, member, require_current=True)
-        check(member_receipt.get("source") == ready, "unpublished member generation differs")
-        result["productionPublished"] = True
-        result["new_a"].update(owner_publication_verified=True, source_version=publication["source_version"],
-                               dataset_id=publication["dataset_id"])
-        still_owned()
-        result["workerBeforeNotification"] = verify_live_worker(value, owner)
-        # Unknown ATTEMPTED outcomes get the existing GET reconciliation first.
-        # No catch retries a POST; the normal outbox owns all deduplication.
-        result["priorNotificationReconciliation"] = notify(dry_run=False, reconcile_only=True)
-        preview = notify(dry_run=True)
-        check(preview.get("status") != "WAITING_FOR_FUNDAMENTALS"
-              and type(preview.get("pending_discord_messages")) is int
-              and 0 <= preview["pending_discord_messages"] <= 1, "normal unpublished preview is unresolved")
-        result["notificationPreview"] = preview
-        if preview["pending_discord_messages"]:
-            still_owned()
+        boundary_path = attempt / "notification-boundary.json"
+        if existing:
+            boundary = owned(boundary_path)
+            check(boundary.get("identity") == BOUNDARY and boundary.get("status") == "READY_TO_NOTIFY"
+                  and boundary.get("date") == ctx["day"] and boundary.get("source_commit") == lease["source_commit"]
+                  and boundary.get("origin_sha256") == lease["origin_sha256"]
+                  and boundary.get("claim_sha256") == lease["claim_sha256"]
+                  and boundary.get("lease_sha256") == lease_sha and boundary.get("lease_file") == str(lease_path)
+                  and boundary.get("productionPublished") is True
+                  and boundary.get("new_a", {}).get("owner_publication_verified") is True,
+                  "saved original notification boundary differs")
+            result = {key: val for key, val in boundary.items()
+                      if key not in {"boundaryAt", "lease_file", "lease_sha256", "continuationIdentity"}}
+            result.update(identity=SCHEMA, ok=False)
+            result.pop("status", None)
+            # Retain the initial member receipt and notice plan. Never republish
+            # an already active generation and lose its initial plan binding.
             verify_primaries(value, owner, member, require_current=True)
             verify_live_worker(value, owner)
-            result["notifications"] = notify(dry_run=False)
+        else:
+            prior_ready = verify_primaries(value, owner, member)
+            result["workerBeforePublication"] = verify_live_worker(value, owner)
+            result["ownerPublication"] = publish_owner(expected_revision=prior_ready["revision"])
+            publication = result["ownerPublication"]
+            check(publication.get("published") is publication.get("active_readback_verified") is True
+                  and publication.get("existing_owner_gate_verified") is True
+                  and publication.get("as_of") == ctx["day"]
+                  and publication.get("snapshot_sha256") == ctx["snapshot"]["payload_sha256"],
+                  "normal unpublished owner publication did not confirm")
+            still_owned()
+            result["workerAfterOwner"] = verify_live_worker(value, owner)
+            check(publication_readiness(root, read(root / "latest-run.json"))["ready"],
+                  "published presentation differs from verified analysis")
+            result["memberPublication"] = publish_member()
+            receipt = result["memberPublication"]
+            check(receipt.get("published") is receipt.get("active_readback_verified") is True,
+                  "normal unpublished member generation did not confirm")
+            ready = verify_primaries(value, owner, member, require_current=True)
+            check(receipt.get("source") == ready, "unpublished member generation differs")
+            result["productionPublished"] = True
+            result["new_a"].update(owner_publication_verified=True, source_version=publication["source_version"],
+                                  dataset_id=publication["dataset_id"])
+            still_owned()
+            result["workerBeforeNotification"] = verify_live_worker(value, owner)
+            # Only a normal GET reconciliation may resolve an old ATTEMPTED.
+            try:
+                result["priorNotificationReconciliation"] = notify(dry_run=False, reconcile_only=True)
+                preview = notify(dry_run=True)
+            except Exception:
+                # Preserve the failure as such. Web independently proves the
+                # common publication boundary; no synthetic preview is made.
+                result["notificationPreparationError"] = {
+                    "channel": "discord", "status": "unknown",
+                    "reason": "notification reconciliation requires inspection"}
+            else:
+                check(preview.get("status") != "WAITING_FOR_FUNDAMENTALS"
+                      and type(preview.get("pending_discord_messages")) is int
+                      and 0 <= preview["pending_discord_messages"] <= 1,
+                      "NOTICE_COMMON_BOUNDARY_INVALID")
+                result["notificationPreview"] = preview
+            boundary = {**result, "identity": BOUNDARY, "continuationIdentity": SCHEMA,
+                        "status": "READY_TO_NOTIFY", "boundaryAt": now().isoformat(),
+                        "lease_file": str(lease_path), "lease_sha256": lease_sha}
+            _save(boundary_path, boundary)
+        boundary_sha = file_sha(boundary_path)
+
+        def current_boundary():
+            still_owned()
+            current_terminal()
+            check(file_sha(boundary_path) == boundary_sha and read(boundary_path) == boundary,
+                  "immutable original notification boundary changed")
+            return boundary_path
+
+        def before_go():
+            # The shared D1 clients are used sequentially here, never from the
+            # two send threads. Each ordinary transport retains fresh role,
+            # source and unsent checks through its own independent clients.
+            current_boundary()
+            ready = verify_primaries(value, owner, member, require_current=True)
+            worker = verify_live_worker(value, owner)
+            check(ready == boundary["memberPublication"]["source"],
+                  "notification generation changed before common start")
+            path = attempt / "common-readbacks" / (uuid4().hex + ".json")
+            _save(path, {"observed_at": now().isoformat(), "source": ready, "worker": worker,
+                         "boundary_sha256": boundary_sha})
+            return {"path": str(path), "sha256": file_sha(path)}
+
+        result["notificationBoundary"] = {"path": str(boundary_path), "sha256": boundary_sha}
+        web = prepare_push(value, owner, member, attempt, boundary,
+                           still_owned=still_owned, current_boundary=current_boundary)
+        discord = _PreparedDiscord(notify, current_boundary)
+        parallel = deliver_parallel(attempt, boundary_path, boundary_sha,
+                                    {"discord": discord, "web_push": web},
+                                    current_boundary=current_boundary, before_go=before_go)
+        result["notificationDispatch"] = parallel
+        result["notificationsComplete"] = parallel["ok"]
+        discord_receipt = parallel["channels"]["discord"]["result"]
+        result["notificationReconciliation"] = discord_receipt.get("notificationReconciliation", {})
+        if "notifications" in discord_receipt:
+            result["notifications"] = discord_receipt["notifications"]
             result["notificationsSent"] = result["notifications"].get("external_sends", 0)
-        final = notify(dry_run=True)
-        check(final.get("status") != "WAITING_FOR_FUNDAMENTALS"
-              and final.get("pending_discord_messages") == 0, "normal unpublished notification remains unresolved")
-        result["notificationReconciliation"] = final
+        result["memberPush"] = parallel["channels"]["web_push"]
+        check(parallel["ok"] is True and result["notificationReconciliation"].get("pending_discord_messages") == 0,
+              "parallel notification outcomes require reconciliation; do not resend unknown")
         still_owned()
         verify_primaries(value, owner, member, require_current=True)
         latest = current_terminal()
         result.update(ok=True, status="COMPLETE", completedAt=now().isoformat())
         atomic_write(attempt / "result.json", result)
-        # This is a new genuine continuation record, not a rewritten daily archive.
+        # Original raw daily archive is immutable; only this real continuation advances.
         atomic_write(latest, result)
+        return result
     except BaseException:
         result.update(ok=False, status="RECONCILE_RETAINED_STAGES", completedAt=now().isoformat())
         atomic_write(attempt / "result.json", result)
         raise
-
-    # The completed publication and Discord reconciliation are final. A push
-    # failure (including an interrupted journal write) must never rewind them.
-    try:
-        from .member_push_recovery import after_continuation
-        after_continuation(value, owner, member, attempt, result,
-                           still_owned=still_owned, current_terminal=current_terminal)
-    except Exception:
-        print("Cloud member notification receipt unavailable; reconcile without resending", file=sys.stderr)
-    return result
 
 
 def main():

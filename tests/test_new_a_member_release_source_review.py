@@ -41,6 +41,39 @@ class MarketCalendarSuccessorTests(unittest.TestCase):
               self.assertRaisesRegex(ValueError, 'not pinned')):
             review._member_successor(Path('.'), review._MARKET_CALENDAR_BASELINE, AFTER)
 
+
+class ContinuitySourceReviewTests(unittest.TestCase):
+    def test_internal_stage_requires_exact_scope_and_excludes_deferred_ui_and_procedure(self):
+        parent=b'parent '+review._CONTINUITY_BASELINE.encode()+b'\n\nfixture'
+        expected=review._INTERNAL_CONTINUITY_PRODUCT_PATHS|review._SUCCESSOR_REVIEW_PATHS
+        self.assertFalse(any(p.startswith(('weak-early-beta-gate/scripts/new-a-ui-source/',
+            'scripts/windows/cloud-premium-references/')) for p in expected))
+        self.assertFalse(review._INTERNAL_CONTINUITY_PRODUCT_PATHS & (review.acceptance.AUTH_FILES|{review.CONFIG}))
+        with (patch.object(review,'git',return_value=parent),patch.object(review,'_successor_paths',return_value=expected),
+              patch.object(review,'_product_digest',return_value=review._INTERNAL_CONTINUITY_PRODUCT_SHA256)):
+            result=review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        self.assertEqual(result['schema'],review.INTERNAL_CONTINUITY_REVIEW_SCHEMA)
+        self.assertTrue(result['internal_only'] and result['frontend_blobs_unchanged'] and result['shared_research_procedure_unchanged'])
+        self.assertEqual(result['independent_detection_repair_component'],'fe8a5843aba2c9414a3c01c3e5d73e0e92656e1c')
+        with (patch.object(review,'git',return_value=parent),patch.object(review,'_successor_paths',return_value=expected),
+              patch.object(review,'_product_digest',return_value='f'*64),self.assertRaisesRegex(ValueError,'reviewed bytes')):
+            review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        for addition in ['index.js','weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+            'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md']:
+            with (self.subTest(addition=addition),patch.object(review,'git',return_value=parent),
+                  patch.object(review,'_successor_paths',return_value=expected|{addition}),self.assertRaisesRegex(ValueError,'source scope')):
+                review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+
+    def test_continuity_never_accepts_unpinned_or_widened_source_scope(self):
+        with patch.object(review,'_CONTINUITY_PRODUCT_SHA256',None),self.assertRaisesRegex(ValueError,'not pinned'):
+            review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        parent=b'parent '+review._CONTINUITY_BASELINE.encode()+b'\n\nfixture'
+        forbidden=review._CONTINUITY_PRODUCT_PATHS|review._SUCCESSOR_REVIEW_PATHS|{'index.js'}
+        with (patch.object(review,'_CONTINUITY_PRODUCT_SHA256','f'*64),patch.object(review,'git',return_value=parent),
+            patch.object(review,'_successor_paths',return_value=forbidden),self.assertRaisesRegex(ValueError,'source scope')):
+            review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        self.assertFalse(review._CONTINUITY_PRODUCT_PATHS & review.acceptance.AUTH_FILES)
+
 NEW_ENTRY = (b"import {memberRouteCandidate} from './new-a-role-integration';\n" + OLD_ENTRY).replace(
     b"if (denied) return denied;",
     b"if (denied) return (await memberRouteCandidate(request, env, denied, operationalBuild)) ?? denied;",
@@ -3724,3 +3757,226 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       review._RESEARCH_AND_OWNER_AUTH_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
                                       additions=review._RESEARCH_AND_OWNER_AUTH_ADDITIONS)
+
+
+class NotificationConcurrentSourceReviewTests(unittest.TestCase):
+    """Exact product/component and historical-scope boundaries, synthetic Git only."""
+    def setUp(self):
+        self.paths=review._NOTICE_PRODUCT_PATHS|review._NOTICE_REVIEW_PATHS
+        self.component_paths=review._NOTICE_PRODUCT_PATHS
+        self.parents={AFTER:[review._NOTICE_BASELINE],review._NOTICE_COMPONENT:[review._NOTICE_BASELINE]}
+        self.edits={}
+        config=json.loads(state_storage_config_pair()[1]);config['d1_databases'][1]=review.LIVE_VIEW_BINDING
+        self.config=json.dumps(config).encode()
+        self.continuity=b'# unchanged prior logic\n'+review._NOTICE_CONTINUITY_BEFORE+b'\n# unchanged following logic\n'
+    def git(self,repo,*args):
+        if args[0]=='merge-base':return review._NOTICE_BASELINE.encode()
+        if args[:3]==('--no-replace-objects','cat-file','commit'):
+            return b'tree '+b'c'*40+b'\n'+b''.join(b'parent '+p.encode()+b'\n' for p in self.parents[args[3]])+b'\nfixture'
+        if args[0]=='show':
+            commit,name=args[1].split(':',1)
+            if (commit,name) in self.edits:return self.edits[commit,name]
+            if name==review.CONFIG:return self.config
+            if name==review._NOTICE_CONTINUITY_PATH:
+                return self.continuity if commit==review._NOTICE_BASELINE else self.continuity.replace(review._NOTICE_CONTINUITY_BEFORE,review._NOTICE_CONTINUITY_AFTER)
+            return name.encode()
+        if args==review.review_delta(review._NOTICE_BASELINE,AFTER):return b'exact full-index notice diff'
+        raise AssertionError(args)
+    def scope(self,repo,old,new,*,allowed_additions=()):
+        self.assertEqual(old,review._NOTICE_BASELINE);self.assertEqual(allowed_additions,review._NOTICE_ADDITIONS)
+        return self.component_paths if new==review._NOTICE_COMPONENT else self.paths
+    def inspect(self,outer=False):
+        with (patch.object(review,'git',side_effect=self.git),patch.object(review,'_successor_paths',side_effect=self.scope),
+              patch.object(review,'_product_digest',return_value=review._NOTICE_PRODUCT_SHA256)):
+            return (review.review_member_release_source if outer else review._member_successor)(Path('.'),review._NOTICE_BASELINE,AFTER)
+    def test_notice_has_separate_seven_paths_and_preserves_historical_four(self):
+        self.assertEqual(review._SUCCESSOR_REVIEW_PATHS,{'weak_early_beta/new_a/member_release_source_review.py',
+            'weak_early_beta/new_a/member_ordinary_acceptance.py','tests/test_new_a_member_release_source_review.py','tests/test_new_a_member_ordinary_acceptance.py'})
+        self.assertEqual(len(review._NOTICE_REVIEW_PATHS),7);self.assertEqual(len(review._NOTICE_PRODUCT_PATHS),18)
+        self.assertEqual(review._NOTICE_BASELINE,'44d40417b608d6b6df6cf4fd8e575bb1de579bba')
+        self.assertEqual(review._NOTICE_COMPONENT,'e75feb99cbd5d1ce3a64bbddf244797c687c2c0d')
+        self.assertEqual(review._NOTICE_PRODUCT_SHA256,'87cb29aa2ab156e0ac7ab6bf447e899428291b962a7d991308fee08d4996cd41')
+        self.assertFalse(review._NOTICE_PRODUCT_PATHS & (review.acceptance.AUTH_FILES|{review.CONFIG}|review._NOTICE_DEFERRED_AND_DECODER_PATHS))
+    def test_exact_notice_result_and_outer_live_config(self):
+        result=self.inspect(outer=True)
+        self.assertEqual(result['schema'],review.NOTICE_REVIEW_SCHEMA)
+        self.assertEqual(result['member_database_id'],review.LIVE_VIEW_BINDING['database_id'])
+        self.assertEqual(result['member_audience'],'tiered');self.assertEqual(result['transition_kind'],'reviewed_worker')
+        self.assertTrue(result['notification_only'] and result['frontend_blobs_unchanged'] and result['shared_research_procedure_unchanged'])
+        self.assertEqual(result['notification_component_source'],review._NOTICE_COMPONENT)
+        self.assertEqual(result['notification_component_paths'],sorted(review._NOTICE_PRODUCT_PATHS))
+        self.assertRegex(result['unchanged_auth_sha256'],r'^[a-f0-9]{64}$')
+        self.assertNotIn('internal_only',result)
+    def test_extra_or_missing_product_review_or_deferred_paths_rejected(self):
+        original=self.paths
+        for path in ['index.js',review.CONFIG,*sorted(review._NOTICE_DEFERRED_AND_DECODER_PATHS)]:
+            self.paths=original|{path}
+            with self.subTest(path=path),self.assertRaisesRegex(ValueError,'scope'):self.inspect()
+        self.paths=original-{next(iter(review._NOTICE_REVIEW_PATHS))}
+        with self.assertRaisesRegex(ValueError,'scope'):self.inspect()
+    def test_candidate_and_component_require_exact_single_parent(self):
+        for commit in (AFTER,review._NOTICE_COMPONENT):
+            for parents in ([],['f'*40],[review._NOTICE_BASELINE,'f'*40]):
+                original=self.parents[commit];self.parents[commit]=parents
+                with self.subTest(commit=commit,parents=parents),self.assertRaisesRegex(ValueError,'single Git parent'):self.inspect()
+                self.parents[commit]=original
+    def test_original_component_inventory_must_be_exact(self):
+        self.component_paths=review._NOTICE_PRODUCT_PATHS|{'SYNTHETIC_EXTRA.py'}
+        with self.assertRaisesRegex(ValueError,'scope'):self.inspect()
+    def test_component_and_candidate_bytes_are_both_pinned(self):
+        for changed in (AFTER,review._NOTICE_COMPONENT):
+            with (patch.object(review,'git',side_effect=self.git),patch.object(review,'_successor_paths',side_effect=self.scope),
+                  patch.object(review,'_product_digest',side_effect=lambda repo,commit,paths:'0'*64 if commit==changed else review._NOTICE_PRODUCT_SHA256),
+                  self.subTest(changed=changed),self.assertRaisesRegex(ValueError,'component bytes')):
+                review._member_successor(Path('.'),review._NOTICE_BASELINE,AFTER)
+        with patch.object(review,'_NOTICE_PRODUCT_SHA256',None),self.assertRaisesRegex(ValueError,'not pinned'):self.inspect()
+    def test_continuity_logic_change_beyond_schema_enum_rejected(self):
+        self.edits[AFTER,review._NOTICE_CONTINUITY_PATH]=self.continuity.replace(review._NOTICE_CONTINUITY_BEFORE,review._NOTICE_CONTINUITY_AFTER)+b'# changed logic\n'
+        with self.assertRaisesRegex(ValueError,'schema enumeration'):self.inspect()
+    def test_existing_auth_config_and_tiered_audience_remain_exact(self):
+        for name,data in [(next(iter(review.acceptance.AUTH_FILES)),b'changed authorization'),(review.CONFIG,self.config+b' '),
+                (review.CONFIG,self.config.replace(b'tiered',b'role_only'))]:
+            self.edits={(AFTER,name):data}
+            with self.subTest(name=name),self.assertRaises(ValueError):self.inspect(outer=True)
+    def test_regular_modes_and_allowed_additions_are_not_weakened(self):
+        for metadata,path in [(b':100644 120000 '+b'a'*40+b' '+b'b'*40+b' M',next(iter(review._NOTICE_PRODUCT_PATHS))),
+                (b':000000 100644 '+b'0'*40+b' '+b'b'*40+b' A','SYNTHETIC_UNAPPROVED.py')]:
+            raw=metadata+b'\0'+path.encode()+b'\0'
+            with patch.object(review,'git',return_value=raw),self.subTest(path=path),self.assertRaisesRegex(ValueError,'mode or inventory'):
+                review._successor_paths(Path('.'),review._NOTICE_BASELINE,AFTER,allowed_additions=review._NOTICE_ADDITIONS)
+
+
+class RestoredNotificationSourceReviewTests(unittest.TestCase):
+    """Synthetic Git metadata only; no real restoration or release authority."""
+    def setUp(self):
+        self.paths=set(review._RESTORED_NOTIFICATION_PATHS)
+        self.component_paths=set(review._RESTORED_NOTIFICATION_COMPONENT_PATHS)
+        self.parents=[review._RESTORED_NOTIFICATION_BASELINE]
+        self.edits={};self.blob_edits={};self.mode_edits={};self.omitted=set()
+        self.core={p:self.blob_oid(p) for p in review._RESTORED_NOTIFICATION_CORE_BLOBS}
+        config=json.loads(state_storage_config_pair()[1]);config['d1_databases'][1]=review.LIVE_VIEW_BINDING
+        self.config=json.dumps(config).encode()
+    def blob_oid(self,path):
+        data=path.encode();return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+    def git(self,repo,*args):
+        if args[0]=='merge-base':return review._RESTORED_NOTIFICATION_BASELINE.encode()
+        if args[:3]==('--no-replace-objects','cat-file','commit'):
+            return b'tree '+b'c'*40+b'\n'+b''.join(b'parent '+p.encode()+b'\n' for p in self.parents)+b'\nfixture'
+        if args[:3]==('--no-replace-objects','ls-tree','-z'):
+            commit=args[3];rows=[]
+            for path in args[5:]:
+                if (commit,path) in self.omitted:continue
+                oid=self.blob_edits.get((commit,path),self.blob_oid(path))
+                mode=self.mode_edits.get((commit,path),'100644')
+                rows.append(f'{mode} blob {oid}\t{path}'.encode()+b'\0')
+            return b''.join(rows)
+        if args[0]=='show':
+            commit,path=args[1].split(':',1)
+            if (commit,path) in self.edits:return self.edits[commit,path]
+            return self.config if path==review.CONFIG else path.encode()
+        if args==review.review_delta(review._RESTORED_NOTIFICATION_BASELINE,AFTER):return b'exact combined full-index diff'
+        raise AssertionError(args)
+    def scope(self,repo,old,new,*,allowed_additions=()):
+        self.assertEqual(old,review._RESTORED_NOTIFICATION_BASELINE)
+        return self.component_paths if new==review._RESTORED_NOTIFICATION_COMPONENT else self.paths
+    def product(self,repo,commit,paths):
+        if paths==review._RESTORED_NOTIFICATION_STABLE_PATHS:return review._RESTORED_NOTIFICATION_STABLE_SHA256
+        self.assertEqual(paths,review._NOTICE_PRODUCT_PATHS)
+        return review._NOTICE_PRODUCT_SHA256
+    def inspect(self,outer=False):
+        with (patch.object(review,'git',side_effect=self.git),patch.object(review,'_successor_paths',side_effect=self.scope),
+              patch.object(review,'_product_digest',side_effect=self.product),
+              patch.object(review,'_RESTORED_NOTIFICATION_CORE_BLOBS',self.core)):
+            return (review.review_member_release_source if outer else review._member_successor)(Path('.'),review._RESTORED_NOTIFICATION_BASELINE,AFTER)
+    def test_exact_result_tiered_live_database_and_no_false_only_flags(self):
+        result=self.inspect(outer=True)
+        self.assertEqual(result['schema'],review.RESTORED_NOTICE_REVIEW_SCHEMA)
+        self.assertEqual(result['accepted_owner_source'],review._RESTORED_NOTIFICATION_BASELINE)
+        self.assertEqual(result['member_database_id'],review.LIVE_VIEW_BINDING['database_id'])
+        self.assertTrue(result['restored_continuity'] and result['restoration_chain_required'])
+        self.assertEqual(result['restoration_chain_schema'],'NEW_A_NORMAL_RESTORATION_CHAIN_V1')
+        self.assertNotIn('restoration_chain_hops',result)
+        self.assertEqual(result['member_audience'],'tiered');self.assertEqual(result['transition_kind'],'reviewed_worker')
+        self.assertEqual(result['notification_component_source'],review._NOTICE_COMPONENT)
+        self.assertEqual(result['internal_continuity_component_source'],review._NOTICE_BASELINE)
+        self.assertNotIn('notification_only',result);self.assertNotIn('internal_only',result)
+    def test_exact_inventory_and_historical_registration_sets(self):
+        self.assertEqual(len(review._RESTORED_NOTIFICATION_PATHS),44)
+        self.assertEqual(len(review._RESTORED_NOTIFICATION_STABLE_PATHS),35)
+        self.assertEqual(len(review._SUCCESSOR_REVIEW_PATHS),4)
+        self.assertEqual(len(review._NOTICE_REVIEW_PATHS),7)
+        self.assertFalse(review._RESTORED_NOTIFICATION_PATHS & (review.acceptance.AUTH_FILES|{review.CONFIG}))
+    def test_unfinished_core_pin_is_never_accepted(self):
+        for value in (None,'a'*7,'0'*40,'0'*64):
+            bad={**self.core,next(iter(self.core)):value}
+            with (patch.object(review,'git',side_effect=self.git),patch.object(review,'_RESTORED_NOTIFICATION_CORE_BLOBS',bad),
+                  self.subTest(value=value),self.assertRaisesRegex(ValueError,'not pinned')):
+                review._check_restored_notification_successor(Path('.'),review._RESTORED_NOTIFICATION_BASELINE,AFTER)
+    def test_single_parent_is_required(self):
+        for parents in ([],['e'*40],[review._RESTORED_NOTIFICATION_BASELINE,'e'*40]):
+            self.parents=parents
+            with self.subTest(parents=parents),self.assertRaisesRegex(ValueError,'single Git parent'):self.inspect()
+    def test_extra_missing_or_deferred_file_rejected(self):
+        original=set(self.paths)
+        for path in ['index.js',review.CONFIG,'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+                     'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md']:
+            self.paths=original|{path}
+            with self.subTest(path=path),self.assertRaisesRegex(ValueError,'source scope'):self.inspect()
+        self.paths=original-{next(iter(review._RESTORED_NOTIFICATION_CHAIN_PATHS))}
+        with self.assertRaisesRegex(ValueError,'source scope'):self.inspect()
+    def test_component_inventory_is_exact(self):
+        self.component_paths.add('SYNTHETIC_EXTRA')
+        with self.assertRaisesRegex(ValueError,'source scope'):self.inspect()
+    def test_stable_and_core_blobs_are_exact(self):
+        for path in [next(iter(review._RESTORED_NOTIFICATION_STABLE_PATHS)),next(iter(self.core))]:
+            self.blob_edits={(AFTER,path):'e'*40}
+            with self.subTest(path=path),self.assertRaisesRegex(ValueError,'blob bytes'):self.inspect()
+    def test_exact_fixture_clock_registration_only(self):
+        path = review._RESTORED_CLOCK_TEST_PATH
+        old = review._RESTORED_NOTIFICATION_COMPONENT
+        self.blob_edits={(old,path):review._RESTORED_CLOCK_TEST_OLD_BLOB,
+                         (AFTER,path):review._RESTORED_CLOCK_TEST_NEW_BLOB}
+        def product(repo,commit,paths):
+            if commit == AFTER:
+                if paths == review._RESTORED_NOTIFICATION_STABLE_PATHS:
+                    return review._RESTORED_CLOCK_STABLE_SHA256
+                self.assertEqual(paths,review._NOTICE_PRODUCT_PATHS)
+                return review._RESTORED_CLOCK_NOTICE_SHA256
+            return self.product_original(repo,commit,paths)
+        self.product_original=self.product
+        self.product=product
+        self.assertEqual(self.inspect(outer=True)['schema'],review.RESTORED_NOTICE_REVIEW_SCHEMA)
+        good=dict(self.blob_edits)
+        for changed in ({(old,path):'e'*40},{(AFTER,path):'e'*40},
+                        {(AFTER,next(iter(review._RESTORED_NOTIFICATION_STABLE_PATHS-{path}))):'e'*40}):
+            self.blob_edits={**good,**changed}
+            with self.subTest(changed=changed),self.assertRaisesRegex(ValueError,'blob bytes'):
+                self.inspect()
+        self.blob_edits=good
+        self.product=lambda repo,commit,paths: ('0'*64 if commit==AFTER and paths==review._NOTICE_PRODUCT_PATHS else product(repo,commit,paths))
+        with self.assertRaisesRegex(ValueError,'blob bytes'):self.inspect()
+
+    def test_all_regular_modes_full_oids_and_inventory_required(self):
+        path=next(iter(self.paths))
+        for mode in ('120000','160000','100755'):
+            self.mode_edits={(AFTER,path):mode}
+            with self.subTest(mode=mode),self.assertRaisesRegex(ValueError,'regular blobs'):self.inspect()
+        self.mode_edits={};self.blob_edits={(AFTER,path):'a'*7}
+        with self.assertRaisesRegex(ValueError,'full OIDs'):self.inspect()
+        self.blob_edits={};self.omitted={(AFTER,path)}
+        with self.assertRaisesRegex(ValueError,'inventory differs'):self.inspect()
+    def test_core_object_payload_must_match_registered_oid(self):
+        path=next(iter(self.core))
+        self.edits[(AFTER,path)]=b'payload differs from the recorded core object'
+        with self.assertRaisesRegex(ValueError,'core blob object'):self.inspect()
+    def test_product_digest_is_independently_checked(self):
+        with (patch.object(review,'git',side_effect=self.git),patch.object(review,'_successor_paths',side_effect=self.scope),
+              patch.object(review,'_RESTORED_NOTIFICATION_CORE_BLOBS',self.core),patch.object(review,'_product_digest',return_value='0'*64),
+              self.assertRaisesRegex(ValueError,'blob bytes')):
+            review._member_successor(Path('.'),review._RESTORED_NOTIFICATION_BASELINE,AFTER)
+    def test_auth_config_decoder_and_scope_instructions_are_unchanged(self):
+        for path in [next(iter(review.acceptance.AUTH_FILES)),review.CONFIG,
+                     'weak_early_beta/new_a/detection_output.py',
+                     'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md']:
+            self.edits={(AFTER,path):b'changed protected source'}
+            with self.subTest(path=path),self.assertRaises(ValueError):self.inspect(outer=True)

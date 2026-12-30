@@ -12,6 +12,7 @@ import sqlite3
 from contextlib import closing
 
 from .files import file_sha
+from .detection_output import parse_detection_stdout
 from .fundamental_mixed_origin import (
     HEX, _detect, _held, _ledger_rows, _process, _publication, _release,
     bounded, instant, reference, require,
@@ -70,7 +71,7 @@ def validate_failed_publication(repo, runtime, ctx, path, value, pins):
         return reference(artifacts[name], pins, expected=base / name, raw=raw)
 
     original = archive.parent
-    _detect(artifact("detect-1.stdout", base=original), ctx)
+    _detect(parse_detection_stdout(artifact("detect-1.stdout", base=original, raw=True)), ctx)
     _process(artifact("detect-1.process.json", base=original), after=instant(RUN), before=instant(ctx["claim"]["analysisStartedAt"]))
     artifact("detect-1.stderr", base=original, raw=True)
     failed_process = artifact("new-a-publish.process.json", base=original)

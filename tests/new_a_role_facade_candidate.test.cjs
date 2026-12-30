@@ -10,6 +10,27 @@ const tieredStage = { ...env, CLOUD_MEMBER_AUDIENCE: 'tiered', CLOUD_MEMBER_STAG
 const stageRequest = (path, init) => new Request(tieredStageOrigin + path, init);
 function setup(identity={subject:'123456789012345678',discord_authorized:true}){const calls=[];const f=k=>async(r,s,tier)=>{calls.push([k,s,tier]);return new Response(k)};return {calls,s:{identity:async()=>identity,document:f('document'),aggregate:f('aggregate'),preferences:f('preferences'),asset:f('asset')}}}
 const req=(p,init)=>new Request(origin+p,init),deny=()=>new Response('owner only',{status:403});
+
+test('internal continuity retains actual notification choices without permitting a mutation', async () => {
+  const identity={subject:'123456789012345678',discord_authorized:true};
+  const {s}=setup(identity); const profile={...env,CLOUD_MEMBER_AUDIENCE:'tiered'};
+  const route=(request)=>routeWithRelease(request,profile,deny(),s,async()=>'continuity');
+  const tag=(await route(req('/api/cloud/new-a-view/session'))).headers.get('x-cloud-member-session');
+  const value={phase:'paid',owner:false,eligible:true,available:true,public_key:'PUBLIC_TEST_KEY',revision:7,
+    device:'active',choices:{entry:true,exit:false,dividend:true},test:'none',test_seq:2};
+  let reads=0;
+  s.preferences=async(request,subject,tier)=>{
+    a.equal(request.method,'GET');a.equal(subject,identity.subject);a.equal(tier,'premium');reads++;
+    return Response.json(value);
+  };
+  const headers={'x-cloud-member-session':tag,'x-cloud-member-push':'v1',origin};
+  const res=await route(req('/api/cloud/new-a-view/preferences',{headers}));
+  a.equal(res.status,200);a.equal(res.headers.get('x-cloud-member-read-only'),'true');
+  a.deepEqual(await res.json(),{...value,available:false,public_key:null});
+  const blocked=await route(req('/api/cloud/new-a-view/preferences',{method:'PUT',headers,body:'{}'}));
+  a.equal(blocked.status,503);a.deepEqual(await blocked.json(),{error:'member_service_unavailable'});
+  a.equal(reads,1);a.equal(value.available,true);a.equal(value.revision,7);
+});
 test('owner and other original denials unchanged; default off',async()=>{const {s,calls}=setup();a.equal(await roleFacade(req('/weak_early_beta_latest.html'),env,null,s),null);for(const status of [302,401,503]){const d=new Response(null,{status});a.equal(await roleFacade(req('/weak_early_beta_latest.html'),env,d,s),d)}const d=deny();a.equal(await roleFacade(req('/weak_early_beta_latest.html'),{...env,CLOUD_MEMBER_VIEW_ENABLED:'false'},d,s),d);a.equal(calls.length,0)});
 test('invalid or unavailable role verification refuses before data',async()=>{for(const id of [{subject:'123456789012345678'},{subject:'invalid',discord_authorized:false},{subject:123456789012345680,discord_authorized:false},{subject:'123456789012345678',reason:'discord_role_lookup_404',discord_authorized:false},{reason:'refresh_required'},{reason:'unavailable'}]){const {s,calls}=setup(id);a.ok([401,503].includes((await roleFacade(req('/weak_early_beta_latest.html'),env,deny(),s)).status));a.equal(calls.length,0)}});
 test('raw/owner admin/notification/compute endpoints remain denied for both tiers',async()=>{for(const discord_authorized of [false,true]){const {s,calls}=setup({subject:'123456789012345678',discord_authorized});for(const p of ['/api/cloud/new-a-finite/input/manifest.json','/api/cloud/new-a-finite/preferences','/api/cloud/new-a-finite/notification-preferences','/api/cloud/new-a-view/compute','/api/cloud/push-config','/new-a-assets/owner-loader.js']){const d=deny();a.equal(await roleFacade(req(p),env,d,s),d)}a.equal(calls.length,0)}});

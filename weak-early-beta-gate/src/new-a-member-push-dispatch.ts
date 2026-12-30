@@ -97,13 +97,16 @@ function targets(raw: string): Target[] | null {
     || new Set(devices.map(item => item.device_hash)).size !== devices.length) return null;
   return devices;
 }
-function current(batch: Batch, source: ReadyPointer): boolean {
+function current(batch: Batch, plan: Plan): boolean {
   const now = Date.now();
-  const close = Date.parse(source.as_of + 'T15:30:00+09:00');
+  // A delayed publication remains relevant through the trading date shown
+  // in the notice. parsePlan verifies that date against the JPX calendar.
+  const close = Date.parse(plan.source.as_of + 'T15:30:00+09:00');
+  const endExclusive = Date.parse(plan.for_date + 'T00:00:00+09:00') + 86_400_000;
   return positive(batch.created_at_ms) && positive(batch.expires_at_ms) && positive(batch.used_at_ms)
     && close <= batch.created_at_ms && batch.created_at_ms <= batch.used_at_ms && batch.used_at_ms <= now
-    && now < batch.expires_at_ms && batch.expires_at_ms <= batch.created_at_ms + 180_000
-    && new Date(now + 9 * 3_600_000).toISOString().slice(0, 10) === source.as_of;
+    && now < endExclusive
+    && now < batch.expires_at_ms && batch.expires_at_ms <= batch.created_at_ms + 180_000;
 }
 function matches(source: ReadyPointer, active: ReadyPointer | null): boolean {
   return !!active && source.dataset_id === active.dataset_id && source.status === active.status
@@ -206,7 +209,7 @@ export async function dispatchMemberPush(request: Request, env: Environment, bui
     const plan = parsePlan(batch.plan_json);
     const devices = targets(batch.devices_json);
     const owner = env.CLOUD_OWNER_DISCORD_ID;
-    if (!plan || !devices || !current(batch, plan.source) || !owner || !env.CLOUD_VAPID_PUBLIC_KEY
+    if (!plan || !devices || !current(batch, plan) || !owner || !env.CLOUD_VAPID_PUBLIC_KEY
       || !await pushConfigured(env) || !await published(env, build, plan.source, owner)) return reply(409);
 
     const ownerScope = await pushScope(owner);
@@ -224,7 +227,7 @@ export async function dispatchMemberPush(request: Request, env: Environment, bui
         batch.source_commit, batch.plan_json, batch.devices_json, prior ? 1 : 0, day, target.revision,
         prior?.selection_revision ?? 0).first<Device>();
       const row = await read();
-      if (!row || !current(batch, plan.source)) return reply(409);
+      if (!row || !current(batch, plan)) return reply(409);
       // One durable reservation per device and session. Also block overlapping
       // batches while an earlier send has an unresolved outcome, even on crash.
       const reservation = await sql(`INSERT INTO new_a_push_deliveries
@@ -242,13 +245,13 @@ export async function dispatchMemberPush(request: Request, env: Environment, bui
       let status: Status = 'suppressed';
       let halted = false;
       const message = eligible(row, target, batch, ownerScope, vapidHash) ? notice(plan, row) : null;
-      if (message && current(batch, plan.source)) {
+      if (message && current(batch, plan)) {
         const result = await sendMemberPush(env, row, message, async subject => {
           halted = true;
-          if (await pushScope(subject) !== row.scope || !current(batch, plan.source)
+          if (await pushScope(subject) !== row.scope || !current(batch, plan)
             || !await published(env, build, plan.source, subject)) return false;
           const fresh = await read(row);
-          if (!fresh || !current(batch, plan.source)) return false;
+          if (!fresh || !current(batch, plan)) return false;
           halted = false;
           return eligible(fresh, target, batch, ownerScope, vapidHash)
             && fresh.scope === row.scope && fresh.sealed === row.sealed && fresh.choices_json === row.choices_json

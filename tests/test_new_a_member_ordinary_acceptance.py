@@ -29,6 +29,12 @@ class LiveViewHandoverTests(unittest.TestCase):
         self.assertEqual(member.MEMBER_SUCCESSORS[member.LIVE_VIEW_REVIEW_SCHEMA], member.MARKET_CALENDAR_REVIEW_SCHEMA)
         self.assertIn(member.MARKET_CALENDAR_REVIEW_SCHEMA, member.VERSION_BOUND_HANDOVERS)
 
+    def test_continuity_is_a_new_contract_and_cannot_turn_an_off_proof_into_access(self):
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.MARKET_CALENDAR_REVIEW_SCHEMA],member.INTERNAL_CONTINUITY_REVIEW_SCHEMA)
+        self.assertIn(member.CONTINUITY_REVIEW_SCHEMA,member.VERSION_BOUND_HANDOVERS)
+        with self.assertRaises(ValueError):
+            self.inspect(schema=member.CONTINUITY_REVIEW_SCHEMA)
+
     def setUp(self):
         self.schema = member.LIVE_VIEW_REVIEW_SCHEMA
         self.prior_id = MEMBER_BINDING["database_id"]
@@ -1861,3 +1867,54 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
             member._effective_off(off, MEMBER_BINDING["database_id"], self.deployment, handover,
                                   source_review_schema="UNREVIEWED_SCHEMA")
         self.assertEqual((row, previous, incumbent, off, self.deployment), retained)
+
+
+class NotificationConcurrentAcceptanceTests(unittest.TestCase):
+    """Synthetic upload and independent 100-percent/continuous-boundary evidence."""
+    def setUp(self):
+        from tests.test_new_a_member_release_continuity import ContinuityTests
+        from weak_early_beta.new_a import member_release_continuity as c
+        self.c=c;self.f=ContinuityTests();self.f.setUp();f=self.f
+        f.review.update(schema=member.NOTICE_REVIEW_SCHEMA,member_audience='tiered',reviewed_diff_sha256='e'*64)
+        f.owner['source_review_sha256']=digest(f.review);self.plan=f.plan();self.when=datetime.datetime.fromtimestamp(f.now/1000,datetime.timezone.utc)
+        common=dict(primary=True,synthetic=False,platform_signature_claimed=False)
+        self.incumbent=dict(common,schema=member.INCUMBENT_POLICY_SCHEMA,database_id=c.BINDINGS['member_database_id'],
+            source_commit=f.old['source_commit'],worker_version_id=f.old['version_id'],deployment_id=f.old['deployment_id'],
+            raw_receipt_sha256='1'*64,policy=f.policy)
+        self.proof=dict(common,schema=c.SCHEMA,database_id=c.BINDINGS['member_database_id'],raw_receipt_sha256='2'*64,
+            watchdog_armed=True,transition=self.plan['row'],marker=f.marker,source_review_sha256=digest(f.review),
+            owner_message_sha256='4'*64,unchanged_auth_sha256='3'*64,policy=f.policy,old_worker_verified=True,
+            new_worker_verified=True,unchanged_authorization=True,notifications_sent=0,observed_at_ms=f.now,observed_at=self.when.isoformat())
+        self.deployment=dict(f.new,target={'synthetic_test':True},normal_origin=member.ORIGIN,live_traffic_percent=100,
+            active_owner_sha256='6'*64,ci_run_id=f.ci['run_id'],tag=f.ci['tag'],deployed_at=self.when.isoformat(),
+            observed_at=self.when.isoformat(),policy_sha256='7'*64)
+    def inspect(self,ci=None,deployment=None,proof=None,handover=True):
+        f=self.f
+        with (patch.object(member.transition,'checked_normal_deployment',return_value=self.deployment) as normal,
+              patch.object(member,'checked_ci',side_effect=AssertionError('must not treat upload as ordinary deployed CI')),
+              patch.object(member,'_effective_off',side_effect=AssertionError('must not reinterpret OFF evidence'))):
+            result=member._normal_evidence(f.new['source_commit'],self.deployment['target'],self.c.BINDINGS['member_database_id'],
+                ci or f.ci,deployment or self.deployment,proof or self.proof,self.when,live=True,
+                handover=(f.old,self.incumbent) if handover else None,source_review_schema=member.NOTICE_REVIEW_SCHEMA,
+                exact_source_review=f.review)
+            normal.assert_called_once();return result
+    def test_notice_is_internal_successor_tiered_and_version_bound(self):
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.INTERNAL_CONTINUITY_REVIEW_SCHEMA],member.NOTICE_REVIEW_SCHEMA)
+        self.assertIn(member.NOTICE_REVIEW_SCHEMA,member.TIERED_SUCCESSOR_SCHEMAS)
+        self.assertIn(member.NOTICE_REVIEW_SCHEMA,member.VERSION_BOUND_HANDOVERS)
+        self.assertEqual(self.inspect()[1],self.f.policy)
+    def test_notice_rejects_published_upload_unknown_provider_and_off_proof(self):
+        for field,value in [('published',True),('versions_upload',False),('standard_wrangler_deploy',True),('version_id','unknown')]:
+            with self.subTest(field=field),self.assertRaises(ValueError):self.inspect(ci={**self.f.ci,field:value})
+        for field,value in [('live_traffic_percent',0),('ci_run_id',999),('active_owner_sha256','unknown')]:
+            with self.subTest(field=field),self.assertRaises(ValueError):self.inspect(deployment={**self.deployment,field:value})
+        with self.assertRaises(ValueError):self.inspect(proof={**self.proof,'schema':member.EFFECTIVE_OFF_POLICY_SCHEMA})
+        with self.assertRaises(ValueError):self.inspect(proof={**self.proof,'watchdog_armed':False})
+        with self.assertRaises(ValueError):self.inspect(handover=False)
+    def test_notice_review_records_continuity_without_off_relabelling(self):
+        f=self.f;auth={str(i):'a'*64 for i in range(7)}
+        plan=dict(prior_acceptance={},expected_activation_sha256='b'*64,auth_source_hashes=auth,
+            management_not_after=(self.when+datetime.timedelta(minutes=59)).isoformat(),predecessor_member_policy=self.incumbent)
+        old=dict(source_commit=f.old['source_commit'],auth_source_hashes=auth)
+        result=member._review(plan,old,f.review,self.deployment,self.proof,None)
+        self.assertFalse(result['member_access_off']);self.assertTrue(result['member_access_continuous']);self.assertEqual(result['member_audience'],'tiered')

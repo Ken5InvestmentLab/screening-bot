@@ -1,5 +1,5 @@
 """既存CLIから呼ぶ新A本体。旧ledger/report/queueを呼ばない。"""
-import datetime,hashlib,json,subprocess
+import datetime,hashlib,json,subprocess,sys
 from pathlib import Path
 from .files import read,atomic_write,file_sha,digest,private_root,verify_bootstrap
 from .pipeline import Pipeline
@@ -68,7 +68,7 @@ def command_daily(args,*,source_provider=None,root=None):
   if not isolated:
    calendar_day=getattr(args,'as_of',None) or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
    annual=prepare_next_year(repo,calendar_day)
-   print(json.dumps({'calendarPreparation':{'status':annual['status'],'date':calendar_day,'year':annual.get('year')}}),flush=True)
+   print(json.dumps({'calendarPreparation':{'status':annual['status'],'date':calendar_day,'year':annual.get('year')}}),file=sys.stderr,flush=True)
    require_next_session(calendar,calendar_day)
  if source_provider is None:
   from .source import acquire_and_validate

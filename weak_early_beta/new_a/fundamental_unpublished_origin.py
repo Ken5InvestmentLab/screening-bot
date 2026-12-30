@@ -10,6 +10,7 @@ from pathlib import Path
 from collections import Counter
 
 from .files import encode, file_sha, read
+from .detection_output import parse_detection_stdout
 from .fundamental_mixed_origin import HEX, SOURCE, _detect, _process, bounded, instant, require
 
 KIND = "ARCHIVED_UNPUBLISHED_WAITING_FUNDAMENTALS"
@@ -100,7 +101,7 @@ def validate_unpublished(repo, runtime, ctx, path, value, pins):
     for file in sorted(archive.parent.glob("detect-*.stdout")):
         if not file.stem.removeprefix("detect-").isdigit():
             continue
-        raw = saved(file.name)
+        raw = parse_detection_stdout(saved(file.name, raw=True))
         if raw.get("snapshot_sha256") == snapshot["payload_sha256"]:
             _detect(raw, ctx)
             process = saved(file.stem + ".process.json")

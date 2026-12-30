@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { verifyAcceptedWorker } from './weak-early-beta-daily-runner.mjs';
+import { dispatchPreparedNotifications } from './new-a-delivery-notifications.mjs';
 import { capturePreProviderCacheFailure, repeatedPreProviderCacheFailure, verifyPreProviderCacheRecovery } from './new-a-pre-provider-cache-recovery.mjs';
 import { jstDay } from './weak-early-beta-run-journal.mjs';
 import { acquireTaskEntryArbitration, assertNoFundamentalOwner } from './task-entry-arbitration.mjs';
@@ -30,7 +31,7 @@ const ordinaryFixture = (head = 'f'.repeat(40)) => ({
  activation_sha256: '1'.repeat(64), build_input_sha256: '2'.repeat(64), policy_sha256: '3'.repeat(64),
  tag: 'cloud-deploy-transition-fixture', ci_run_id: 1234,
 });
-export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nativeInspector=null,dateOverride=null,detected=0,fundamentalOK=true,modelOK=true,fundamentalInvariant=false,approvedWorker=null,failApprovedAt=null,noticeConfigured=false,noticeHost=null,memberPushHost=null,memberEnabled=false,memberDrift=false,memberFailure=false,memberReceiptChange=null,detectFailure=null,fundamentalWaiting=false}={}){
+export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nativeInspector=null,dateOverride=null,detected=0,fundamentalOK=true,modelOK=true,fundamentalInvariant=false,approvedWorker=null,failApprovedAt=null,noticeConfigured=false,noticeHost=null,memberPushHost=null,memberPushBoundary=null,discordPreviewFailure=false,discordSendFailure=false,memberEnabled=false,memberDrift=false,memberFailure=false,memberReceiptChange=null,detectFailure=null,fundamentalWaiting=false}={}){
  const {repo,runtime}=fixture(),today=dateOverride||'2026-11-13',head='f'.repeat(40),calls=[];let sent=false;
  const config={repoPath:repo,runtimeDir:runtime,nodePath:'FAKE_NODE_NO_EXEC',pythonPath:'FAKE_PYTHON_NO_EXEC',npmPath:'FAKE_NPM_NO_EXEC',ghPath:'FAKE_GH_NO_EXEC',date:today};
  if(memberEnabled)write(path.join(repo,'weak-early-beta-gate/wrangler.jsonc'),{
@@ -42,9 +43,9 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
  let metadata={identity:'NEW_A_CLOUD_DAILY_V1',strategy:'A_BASE',entry:'new-a-verified-daily-v1',latest_session:today,selector_rows_latest:detected,detection_executed:true,source_version:'a'.repeat(64),snapshot_sha256:'b'.repeat(64),source_sha256:'c'.repeat(64),dry_run:false};
  if(process.env.NEW_A_REAL_E2E_RECEIPT){const proof=JSON.parse(fs.readFileSync(process.env.NEW_A_REAL_E2E_RECEIPT,'utf8'));assert.equal(proof.passed,true);const bundle=JSON.parse(fs.readFileSync(path.join(proof.private_bundle_directory,'receipt.json'),'utf8'));metadata={...metadata,source_version:bundle.source_version,snapshot_sha256:proof.snapshot_sha256,source_sha256:proof.source_sha256};}
  // No external process is ever created. Optional real receipt is injected by tests below as metadata only.
- const context={fs,path,isDeepStrictEqual,assertNoFundamentalOwner,console:{log(){},error(){}},process:{pid:1234,platform:'linux',env:{},exitCode:0},Date,JSON,randomUUID:crypto.randomUUID,createHash:crypto.createHash,
+ const context={fs,path,isDeepStrictEqual,assertNoFundamentalOwner,dispatchPreparedNotifications,structuredClone,console:{log(){},error(){}},process:{pid:1234,platform:'linux',env:{},exitCode:0},Date,JSON,randomUUID:crypto.randomUUID,createHash:crypto.createHash,
   loadDailyConfig:()=>config,readJson:p=>JSON.parse(fs.readFileSync(p,'utf8')),writeJson:write,atomicJson:write,appendEvent:(p,v)=>{fs.mkdirSync(path.dirname(p),{recursive:true});fs.appendFileSync(p,JSON.stringify(v)+'\n');},
-  loadDotEnv:()=>{},jstDate:()=>today,newATaskPlan:taskRoute.newATaskPlan,parseGitStatus:s=>s.trim()?['dirty']:[],
+  loadDotEnv:()=>{},jstDate:()=>today,jstDay,newATaskPlan:taskRoute.newATaskPlan,parseGitStatus:s=>s.trim()?['dirty']:[],
   probeFundamentalModel:async()=>{assert(detected>0);calls.push({args:['fundamental-model-preflight']});if(!modelOK)throw Error('model unavailable');},
   runNewAFundamentalStage:async({expectedCount})=>{
    assert.equal(expectedCount,detected);calls.push({args:['new-a-fundamental']});
@@ -53,7 +54,7 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
    return {ok:true,status:detected?'COMPLETE':'NO_NEW_SIGNALS',imported:detected,posted:0};
   },drainFundamentalQueue:()=>{throw Error('FUNDAMENTAL_QUEUE_MUST_NOT_RUN');},assertHtmlImports:()=>{throw Error('FUNDAMENTAL_STATE_MUST_NOT_READ');},
   commitGeneratedChanges:()=>{throw Error('GENERATED_GIT_COMMIT_FORBIDDEN');},checkpointJpxRefresh:()=>{throw Error('OLD_TRACKED_JPX_COMMIT_FORBIDDEN');},
-  networkFailureDetail:()=>null,waitForNetworkCapacity:async()=>({ok:true,synthetic:true}),waitInShortChunks:async()=>{},verifiedDetectionCache:async()=>({sha256:metadata.source_sha256}),
+  networkFailureDetail:()=>null,waitForNetworkCapacity:async()=>({ok:true,synthetic:true}),waitInShortChunks:async()=>{},verifiedDetectionCache:async()=>({date:today,sha256:metadata.source_sha256}),
   capturePreProviderCacheFailure:(runtime,result,sha)=>capturePreProviderCacheFailure(runtime,JSON.parse(JSON.stringify(result)),sha),
   repeatedPreProviderCacheFailure, verifyPreProviderCacheRecovery,
   npmInvocation:()=>({exe:'FAKE_NPM_NO_EXEC',args:['run','check']}),requireRemoteHead:async()=>head,
@@ -84,6 +85,23 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
    if(args[2]==='weak_early_beta.new_a.member_push_host'){
     assert(memberPushHost,'Unconfigured member push subprocess');
     return memberPushHost(args,options);
+   }
+   if(args[2]==='weak_early_beta.new_a.member_push_boundary'){
+    const boundary=JSON.parse(fs.readFileSync(args[4],'utf8'));
+    assert.equal(boundary.schema,'NEW_A_DAILY_NOTICE_BOUNDARY_V1');assert.equal(boundary.result.ok,false);
+    assert.equal(boundary.progress_sha256,hash(fs.readFileSync(path.join(runtime,'daily-latest.json'))));
+    if(memberPushBoundary)return memberPushBoundary(args,options,boundary);
+    if(args.includes('--inspect'))return {code:0,stdout:JSON.stringify({status:'pending',common_ready:true,receipt:{eligible:2}})};
+    assert(memberPushHost,'Unconfigured member push subprocess');
+    const journal={identity:'CLOUD_MEMBER_PUSH_BOUNDARY_DISPATCH_V1',date:boundary.date,
+     boundary_sha256:hash(fs.readFileSync(args[4])),plan_sha256:'7'.repeat(64),status:'pending'};
+    const directory=path.dirname(args[4]);
+    for(const name of ['member-push-dispatch.json','member-push-claimed.json'])fs.writeFileSync(path.join(directory,name),JSON.stringify(journal),{flag:'wx'});
+    const response=await memberPushHost(args,options),legacy=JSON.parse(response.stdout);
+    const keys=['accepted','suppressed','rejected','expired','unknown'];
+    const valid=legacy.status==='verified'&&legacy.counts&&keys.every(key=>Number.isSafeInteger(legacy.counts[key])&&legacy.counts[key]>=0)&&legacy.counts.unknown===0;
+    fs.writeFileSync(path.join(directory,'member-push-result.json'),JSON.stringify({...journal,status:legacy.status==='disabled'?'disabled':valid?'complete':'unknown',...(valid?{counts:legacy.counts}:{})}),{flag:'wx'});
+    return {code:0,stdout:JSON.stringify({status:legacy.status==='disabled'?'disabled':valid?'complete':'unknown',common_ready:true,receipt:valid?{counts:legacy.counts}:{}})};
    }
    if(args.includes('inspect-worker'))return{code:0,stdout:JSON.stringify(approvedWorker),stderr:''};
    if(args[1]==='weak_early_beta.new_a.native_recovery'){
@@ -129,6 +147,8 @@ export function runnerFixture({pending=0,gateAccepted=true,nativeProof=null,nati
     return{code:0,stdout:JSON.stringify(receipt),stderr:''};
    }
    if(args[1]==='weak_early_beta.new_a.cli'&&args[2]==='notify'){
+    if(args.includes('--dry-run')&&!sent&&discordPreviewFailure)throw Error('isolated Discord preview unavailable');
+    if(!args.includes('--dry-run')&&discordSendFailure)throw Error('isolated Discord send unknown');
     if(fundamentalWaiting)return{code:0,stdout:JSON.stringify({date:today,dry_run:args.includes('--dry-run'),status:'WAITING_FOR_FUNDAMENTALS',
      signal_notifications:0,completion_notifications:0,pending_discord_messages:null,external_sends:0,
      notification_staged:false,new_discord_messages:0,existing_outbox_checked:false,
@@ -285,9 +305,9 @@ test('Member publication must be current, confirmed, READY and bound to the acce
 });
 
 
-function previousCacheOom(options) {
+function previousCacheOom(options, completedAt) {
   write(options.log + '.process.json', {
-    identity: 'CLOUD_CHILD_PROCESS_V1', pid: 2468, completedAt: new Date().toISOString(), status: 'exited', code: 1,
+    identity: 'CLOUD_CHILD_PROCESS_V1', pid: 2468, completedAt, status: 'exited', code: 1,
   });
   fs.writeFileSync(options.log + '.stderr', JSON.stringify({
     identity: 'NEW_A_PRE_PROVIDER_CACHE_FAILURE_V1', phase: 'previous-cache-read', reason: 'memory',
@@ -297,23 +317,33 @@ function previousCacheOom(options) {
 
 async function preparePreProviderRecovery(options = {}) {
   let attempt = 0;
+  // The importing admission suite freezes global Date. Keep this fixture's
+  // original run, child exit, task-entry claim and resume chronologically distinct.
+  // This is test-only; production continues to require genuine ordered receipts.
+  let now = '2026-12-30T08:00:00.000Z';
+  const advance = () => { now = new Date(Date.parse(now) + 1000).toISOString(); return now; };
   const { repeatOom = false, ...fixtureOptions } = options;
-  const f = runnerFixture({ dateOverride: jstDay(), approvedWorker: ordinaryFixture(), ...fixtureOptions,
+  const f = runnerFixture({ dateOverride: jstDay(new Date(now)), approvedWorker: ordinaryFixture(), ...fixtureOptions,
     detectFailure(args, childOptions) {
       assert(args.includes('--refresh-live'));
-      return ++attempt === 1 || repeatOom ? previousCacheOom(childOptions) : null;
+      return ++attempt === 1 || repeatOom ? previousCacheOom(childOptions, advance()) : null;
     },
   });
+  f.context.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return Date.parse(now); }
+  };
   const prior = await f.run();
   assert.equal(prior.stage, 'detection');
   const key = prior.startedAt.replace(/[^0-9TZ-]/g, '');
   const receipt = path.join(f.runtime, `recovery-input-${key}.json`);
   write(receipt, prior);
   const claim = path.join(f.runtime, `recovery-${key}.json`);
-  write(claim, { invocation: '2026-11-19T09-00-00-000Z-00000000-0000-4000-8000-000000000019',
+  write(claim, { invocation: advance().replace(/[:.]/g, '-') + '-' + crypto.randomUUID(),
     priorStartedAt: prior.startedAt, preProviderSourceSha256: 'c'.repeat(64) });
   return { f, prior, async resume() {
     const before = f.calls.length;
+    advance();
     await f.context.runnerMain(path.join(f.repo, 'synthetic-daily-config.json'), { resumeReceipt: receipt });
     const resumed = JSON.parse(fs.readFileSync(path.join(f.runtime, 'daily-latest.json'), 'utf8'));
     return { resumed, calls: f.calls.slice(before) };
@@ -374,30 +404,33 @@ test('a missing optional memory-failure fingerprint does not block direct ordina
 });
 
 const stagingPath = (runtime, result) => path.join(runtime,`daily-${result.startedAt.replace(/[:.]/g,'-')}`,'owner-notices-staging.json');
-const dispatchPath = (runtime, result) => path.join(path.dirname(stagingPath(runtime,result)), 'member-push-dispatch.json');
+const dispatchPath = (runtime, result) => path.join(path.dirname(stagingPath(runtime,result)), result.notificationDispatch?'member-push-dispatch-compat.json':'member-push-dispatch.json');
 const pushReady = receipt => Object.assign(receipt, {same_generation_replay:false, notice_plan_sha256:'a'.repeat(64)});
-const pushCalls = calls => calls.filter(({args})=>args.includes('weak_early_beta.new_a.member_push_host'));
+const pushCalls = calls => calls.filter(({args})=>args.includes('weak_early_beta.new_a.member_push_host')||args.includes('weak_early_beta.new_a.member_push_boundary')&&!args.includes('--inspect'));
 
-test('Member push follows confirmed Discord and owner staging and never reruns on same-day replay',async()=>{
+test('Member push starts before terminal completion and owner staging, alongside Discord without replay',async()=>{
  const counts={accepted:2,suppressed:1,rejected:0,expired:0,unknown:0};
  const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,memberReceiptChange:pushReady,
   noticeConfigured:true,noticeHost:async()=>{throw Error('isolated owner staging failure');},
   memberPushHost:async(args,options)=>{
-   const terminal=JSON.parse(fs.readFileSync(args[4],'utf8'));
+   const boundary=JSON.parse(fs.readFileSync(args[4],'utf8')),terminal=boundary.result;
    assert.equal(options.cwd,f.repo);
-   assert.equal(terminal.ok,true);
-   assert.equal(terminal.notifications.external_sends,1);
+   assert.equal(terminal.ok,false);
+   assert.equal(terminal.notificationPreview.dry_run,true);
    assert.equal(fs.readFileSync(path.join(f.runtime,'daily.lock'),'utf8'),terminal.startedAt);
-   assert.equal(JSON.parse(fs.readFileSync(stagingPath(f.runtime,terminal),'utf8')).status,'reconcile-required');
-   const handoff=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,terminal),'utf8'));
-   assert.equal(handoff.status,'pending');
-   assert.equal(handoff.resultSha256,hash(fs.readFileSync(args[4])));
+   assert(!fs.existsSync(stagingPath(f.runtime,terminal)));
+   assert.equal(JSON.parse(fs.readFileSync(path.join(path.dirname(args[4]),'member-push-dispatch.json'),'utf8')).identity,'CLOUD_MEMBER_PUSH_BOUNDARY_DISPATCH_V1');
+   assert.equal(boundary.progress_sha256,hash(fs.readFileSync(path.join(f.runtime,'daily-latest.json'))));
    return{code:0,stdout:JSON.stringify({status:'verified',counts})};
   }});
  const result=await f.run();
  const receipt=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8'));
  assert.equal(result.ok,true);
  assert.equal(receipt.status,'verified');
+ const directory=path.dirname(dispatchPath(f.runtime,result));
+ const actual=JSON.parse(fs.readFileSync(path.join(directory,'member-push-dispatch.json'),'utf8'));
+ assert.equal(actual.identity,'CLOUD_MEMBER_PUSH_BOUNDARY_DISPATCH_V1');assert.equal(actual.status,'pending');
+ assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'member-push-result.json'),'utf8')).status,'complete');
  assert.deepEqual(receipt.counts,counts);
  assert.deepEqual(await f.run(),result);
  assert.equal(pushCalls(f.calls).length,1);
@@ -426,7 +459,7 @@ test('Member push failure or missing counts cannot fail or replay the successful
  }
 });
 
-test('Publication replay, failed publication and detection retry cannot issue member push',async()=>{
+test('Publication replay, failed publication and incomplete analysis cannot issue member push',async()=>{
  for(const options of [{memberReceiptChange:receipt=>{pushReady(receipt);receipt.same_generation_replay=true;}},
                        {memberFailure:true},{memberDrift:true},{fundamentalWaiting:true}]){
   const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,memberReceiptChange:pushReady,...options});
@@ -434,11 +467,172 @@ test('Publication replay, failed publication and detection retry cannot issue me
   assert.equal(pushCalls(f.calls).length,0);
   assert(!fs.existsSync(dispatchPath(f.runtime,result)));
  }
- const {resume}=await preparePreProviderRecovery({memberEnabled:true,memberReceiptChange:pushReady});
+});
+
+const verifiedPush = async () => ({code:0,stdout:JSON.stringify({
+ status:'verified',counts:{accepted:1,suppressed:0,rejected:0,expired:0,unknown:0},
+})});
+
+test('a Discord-only preview or send failure cannot suppress verified Web delivery',async()=>{
+ for(const phase of ['preview','send']){
+  const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,memberReceiptChange:pushReady,
+   memberPushHost:verifiedPush,discordPreviewFailure:phase==='preview',discordSendFailure:phase==='send'});
+  const result=await f.run();
+  assert.equal(result.ok,false);assert.equal(result.notificationsComplete,false);
+  assert.equal(result.notificationDispatch.channels.web_push.status,'complete');
+  assert.equal(pushCalls(f.calls).length,1);
+  assert.equal(JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8')).status,'verified');
+ }
+});
+
+test('a shared boundary failure blocks both sends, while Web-only failure leaves Discord intact',async()=>{
+ for(const common_ready of [false,true]){
+  const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,memberReceiptChange:pushReady,
+   memberPushBoundary:async()=>({code:0,stdout:JSON.stringify({status:'unknown',common_ready,receipt:{code:'fixture'}})})});
+  const result=await f.run();
+  assert.equal(result.ok,common_ready);assert.equal(result.notificationsComplete,false);
+  assert.equal(f.calls.filter(c=>c.args.includes('notify')&&!c.args.includes('--dry-run')).length,common_ready?1:0);
+  assert.equal(pushCalls(f.calls).length,0);
+ }
+});
+
+test('missing common-readiness proof cannot be treated as a successful Web preparation',async()=>{
+ const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,memberReceiptChange:pushReady,
+  memberPushBoundary:async()=>({code:0,stdout:JSON.stringify({status:'pending',receipt:{}})})});
+ const result=await f.run();
+ assert.equal(result.ok,false);assert.equal(result.notificationsComplete,false);
+ assert.equal(result.notificationDispatch.status,'COMMON_BLOCKED');
+ assert.equal(f.calls.filter(c=>c.args.includes('notify')&&!c.args.includes('--dry-run')).length,0);
+ assert.equal(pushCalls(f.calls).length,0);
+});
+
+test('confirmed zero Web recipients or an already-sent Web history never invokes its sender',async()=>{
+ for(const receipt of [{eligible:0,counts:{accepted:0,suppressed:0,rejected:0,expired:0,unknown:0}}, {already_sent:true}]){
+  const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,memberReceiptChange:pushReady,
+   memberPushBoundary:async(args)=>{
+    assert(args.includes('--inspect'));
+    return {code:0,stdout:JSON.stringify({status:'complete',common_ready:true,receipt})};
+   }});
+  const result=await f.run();assert.equal(result.ok,true);assert.equal(result.notificationsComplete,true);
+  assert.equal(result.notifications.external_sends,1);assert.equal(pushCalls(f.calls).length,0);
+ }
+});
+
+test('an existing Web reservation remains unchanged and cannot be resent or overwritten by compatibility output',async()=>{
+ let journalPath,original;
+ const f=runnerFixture({approvedWorker:ordinaryFixture(),memberEnabled:true,pending:1,
+  memberReceiptChange:receipt=>{
+   pushReady(receipt);
+   const directory=fs.readdirSync(f.runtime).find(name=>name.startsWith('daily-')&&name!=='daily-latest.json');
+   journalPath=path.join(f.runtime,directory,'member-push-dispatch.json');
+   original=JSON.stringify({identity:'CLOUD_MEMBER_PUSH_DISPATCH_V1',status:'pending',date:f.today});
+   fs.writeFileSync(journalPath,original,{flag:'wx'});
+  },memberPushBoundary:async args=>{
+   assert(args.includes('--inspect'));
+   assert.equal(fs.readFileSync(journalPath,'utf8'),original);
+   return {code:0,stdout:JSON.stringify({status:'unknown',common_ready:true,receipt:{code:'PRIOR_RESERVATION'}})};
+  }});
+ const result=await f.run();
+ assert.equal(result.ok,true);assert.equal(result.notificationsComplete,false);assert.equal(pushCalls(f.calls).length,0);
+ assert.equal(fs.readFileSync(journalPath,'utf8'),original);
+ assert.equal(JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8')).status,'reconcile-required');
+});
+
+test('An uninterrupted ordinary publication can cross both JST and UTC midnight',async()=>{
+ let now = '2026-12-30T08:00:00.000Z';
+ const f = runnerFixture({dateOverride:'2026-12-30',approvedWorker:ordinaryFixture(),memberEnabled:true,
+  memberPushHost:verifiedPush,
+  memberReceiptChange:receipt => { pushReady(receipt); now = '2026-12-31T01:00:00.000Z'; },
+ });
+ f.context.Date = class extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+ };
+ f.context.jstDate = () => jstDay(new Date(now));
+ const result = await f.run();
+ assert.equal(result.ok,true);
+ assert.equal(result.completedAt,now);
+ assert.equal(result.date,'2026-12-30');
+ assert.equal(pushCalls(f.calls).length,1);
+ const dispatch=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8'));
+ assert.equal(dispatch.date,result.date);
+ assert.equal(dispatch.status,'verified');
+});
+
+test('A verified pre-provider retry hands off its first publication once',async()=>{
+ const {f,resume}=await preparePreProviderRecovery({memberEnabled:true,memberReceiptChange:pushReady,memberPushHost:verifiedPush});
  const {resumed,calls}=await resume();
  assert.equal(resumed.ok,true);
  assert.equal(resumed.memberPublication.published,true);
- assert.equal(pushCalls(calls).length,0);
+ assert.equal(pushCalls(calls).length,1);
+ assert.equal(JSON.parse(fs.readFileSync(dispatchPath(f.runtime,resumed),'utf8')).status,'verified');
+ assert.deepEqual(await f.run(),resumed);
+ assert.equal(pushCalls(f.calls).length,1);
+});
+
+async function cachedDetectionResume(change = () => {}) {
+ let now = '2026-12-30T08:00:00.000Z';
+ const f = runnerFixture({dateOverride:'2026-12-30',approvedWorker:ordinaryFixture(),memberEnabled:true,
+  noticeConfigured:true,pending:1,memberPushHost:verifiedPush,
+  detectFailure:args => args.includes('--refresh-live') ? Error('synthetic detection failure') : null,
+  memberReceiptChange:receipt => { pushReady(receipt); now = '2026-12-30T17:00:00.000Z'; },
+ });
+ f.context.Date = class extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+ };
+ f.context.jstDate = () => jstDay(new Date(now));
+ const prior = await f.run();
+ assert.equal(prior.stage,'detection');
+ const key = prior.startedAt.replace(/[^0-9TZ-]/g,'');
+ const receipt = path.join(f.runtime,'recovery-input-' + key + '.json');
+ const claim = path.join(f.runtime,'recovery-' + key + '.json');
+ const original = path.dirname(dispatchPath(f.runtime,prior));
+ const reservation = {priorStartedAt:prior.startedAt,invocation:'2026-12-30T13-00-00-000Z-' + crypto.randomUUID()};
+ write(claim,reservation);
+ write(receipt,prior);
+ change({f,prior,receipt,claim,original,reservation});
+ now = '2026-12-30T14:59:00.000Z';
+ await f.context.runnerMain(path.join(f.repo,'synthetic-daily-config.json'),{resumeReceipt:receipt});
+ const result = JSON.parse(fs.readFileSync(path.join(f.runtime,'daily-latest.json'),'utf8'));
+ assert.equal(result.ok,true);
+ assert.equal(result.startedAt,'2026-12-30T14:59:00.000Z');
+ assert.equal(result.completedAt,'2026-12-30T17:00:00.000Z');
+ assert.equal(result.date,'2026-12-30');
+ assert.equal(result.originalRunId,prior.startedAt);
+ return {f,result};
+}
+
+test('A verified detection recovery finishing after midnight dispatches once for its original session',async()=>{
+ const {f,result}=await cachedDetectionResume();
+ assert.equal(pushCalls(f.calls).length,1);
+ assert(!fs.existsSync(stagingPath(f.runtime,result)));
+ const dispatch=JSON.parse(fs.readFileSync(dispatchPath(f.runtime,result),'utf8'));
+ assert.equal(dispatch.status,'verified');
+ assert.equal(dispatch.date,result.date);
+ assert.equal(dispatch.resultSha256,hash(fs.readFileSync(path.join(f.runtime,'daily-latest.json'))));
+ assert.equal(result.notificationReconciliation.pending_discord_messages,0);
+ assert.equal(f.calls.filter(c=>c.args.includes('notify')&&!c.args.includes('--dry-run')).length,1);
+});
+
+test('Incomplete, mismatched or already attempted origins cannot start a member dispatch',async()=>{
+ for (const change of [
+  ({claim}) => fs.unlinkSync(claim),
+  ({claim,reservation}) => write(claim,{...reservation,priorStartedAt:'2026-12-30T08:00:00.001Z'}),
+  ({claim,reservation}) => write(claim,{...reservation,invocation:'2026-12-30T15-00-00-000Z-' + crypto.randomUUID()}),
+  ({original,prior}) => write(path.join(original,'result.json'),{...prior,pid:33}),
+  ({original}) => write(path.join(original,'invoked.json'),{}),
+  ({original}) => write(path.join(original,'member-push-claimed.json'),{}),
+  ({original}) => write(path.join(original,'notify-preview.process.json'),{}),
+  ...[{notificationPreview:{}},{skippedAlreadyPublished:true},{memberPublication:{}},{systemLogEvents:['detected']},
+      {privateSourceCacheRetained:false},{new_a:{strategy:'A_BASE',entry:'new-a-verified-daily-v1',owner_publication_verified:true}}]
+   .map(extra => ({f,prior,receipt,original}) => {
+    const changed = {...prior,...extra};
+    for(const filename of [receipt,path.join(original,'result.json'),path.join(f.runtime,'daily-latest.json')]) write(filename,changed);
+   }),
+ ]) {
+  const {f,result}=await cachedDetectionResume(change);
+  assert.equal(pushCalls(f.calls).length,0);
+  assert(!fs.existsSync(dispatchPath(f.runtime,result)));
+ }
 });
 
 test('Ordinary terminal publication stages owner notices once, even with zero new detections',async()=>{

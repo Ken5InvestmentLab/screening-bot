@@ -157,13 +157,11 @@ class LifecycleNoticeInputs:
         return {"pointer": pointer, "manifestText": raw, "publication": publication}, manifest, owner, prefs[0]
 
     def _calendar(self):
+        from .market_calendar import calendar_input
         bootstrap, files = verify_bootstrap(self.root)
         raw = files["calendar"].read_bytes()
         expected = bootstrap["files"]["calendar"]["sha256"]
-        _require(len(raw) <= 256 * 1024, "bootstrap calendar exceeds input limit")
-        value = raw.decode("utf-8")
-        _require(hash_text(value) == expected, "bootstrap calendar changed during read")
-        return {"raw": value, "sha256": expected}
+        return calendar_input(raw, expected)
 
     def _read_parts(self, pointer, manifest):
         groups = {}

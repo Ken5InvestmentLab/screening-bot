@@ -46,13 +46,14 @@ def _terminal_result(repo, run_path, now):
 
 
 def _verified_calendar(repo):
+    from .market_calendar import calendar_input
     bootstrap, paths = verify_bootstrap(private_root(repo))
     with paths["calendar"].open("rb") as stream:
         raw = stream.read(256 * 1024 + 1)
     _require(len(raw) <= 256 * 1024 and
              hash_text(raw.decode("utf-8")) == bootstrap["files"]["calendar"]["sha256"],
              "verified JPX session calendar changed")
-    values = json.loads(raw)
+    values = json.loads(calendar_input(raw, bootstrap["files"]["calendar"]["sha256"])["raw"])
     _require(isinstance(values, list) and len(values) >= 2, "verified JPX session calendar unavailable")
     days = [_day(day) for day in values]
     _require(all(before < after for before, after in zip(days, days[1:])),

@@ -6,6 +6,7 @@ from .pipeline import Pipeline
 from .publication import build_snapshot
 from .packet import prepare_packet
 from .bundle import prepare_bundle
+from .market_calendar import verified_calendar, require_next_session, prepare_next_year
 ENTRY='new-a-verified-daily-v1'
 def verify_code_contract(manifest):
  for name in ['features.py','monitor.py']:
@@ -15,7 +16,7 @@ def execute_packet(root,packet,*,files=None,manifest=None,company_names=None,set
  if root.name!='new-a-private':raise ValueError('dedicated private root required')
  if files is None:manifest,files=verify_bootstrap(root)
  verify_code_contract(manifest)
- seed=read(files['seed']);calendar=read(files['calendar'])
+ seed=read(files['seed']);calendar=verified_calendar(files['calendar'])
  if packet['calendar']!=calendar or packet['strategy']!='A_BASE' or packet['source_quality_verified'] is not True:raise ValueError('packet contract mismatch')
  source_hash=packet['source_hash'];as_of=packet['as_of'];dry=packet['dry_run']
  if not dry and packet.get('activation_verified') is not True:raise ValueError('activation proof required')
@@ -35,6 +36,7 @@ def execute_packet(root,packet,*,files=None,manifest=None,company_names=None,set
   bundle=prepare_bundle(files,pipeline,snapshot,calendar,target/'bundle',company_names,settlement_source=settlement_source,restrictions=packet.get('restrictions'),forced_exits=forced_exits)
   receipt={'identity':'NEW_A_CLOUD_DAILY_V1','strategy':'A_BASE','entry':ENTRY,'latest_session':as_of,'selector_rows_latest':result['new_live_signals'],'detection_executed':True,'status':result['status'],'tail_rows_latest':result['processed_symbol_sessions'],'held_symbols':len(result['held']),'event_count':result['event_count'],'new_events':result['new_event_count'],'same_run_replay':result.get('same_run_replay',False),'source_sha256':source_hash,'source_version':bundle['source_version'],'snapshot_sha256':snapshot['payload_sha256'],'snapshot_file':str(snapshot_file),'bundle_directory':str(target/'bundle'),'dry_run':dry,'notifications_sent':0,'published':False,'old_logic_called':False,'old_ledger_written':False,'fundamentals':'NOT_REQUESTED'}
   if 'scheduled_exit_prices' in bundle:receipt['scheduled_exit_prices']=bundle['scheduled_exit_prices']
+  if packet.get('calendar_preparation'):receipt['calendar_preparation']=packet['calendar_preparation']
   if result.get('delayed_recovery'):receipt.update(delayed_recovery=result['delayed_recovery'],selector_rows_latest=result['delayed_scheduled_signals'],selector_semantics='DELAYED_TARGET_SESSION_SIGNALS_NOT_REALTIME')
  finally:pipeline.close()
  atomic_write(root/'latest-run.json',receipt);return receipt
@@ -60,6 +62,14 @@ def command_daily(args,*,source_provider=None,root=None):
   recovery_reference=executing_reference(repo,args.delayed_recovery);context=runtime_context(repo,recovery_reference)
   if isolated or getattr(args,'as_of',None)!=context['target_date'] or getattr(args,'refresh_live',False) or Path(getattr(args,'retained_acquisition','')).resolve()!=Path(context['replay_directory']).resolve():raise ValueError('delayed target/retained source must be explicit and bound')
  args.restriction_snapshot=str(root/'jpx-restrictions.json')
+ calendar=None;annual=None
+ if source_provider is None:
+  calendar=verified_calendar(files['calendar'])
+  if not isolated:
+   calendar_day=getattr(args,'as_of',None) or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
+   annual=prepare_next_year(repo,calendar_day)
+   print(json.dumps({'calendarPreparation':{'status':annual['status'],'date':calendar_day,'year':annual.get('year')}}),flush=True)
+   require_next_session(calendar,calendar_day)
  if source_provider is None:
   from .source import acquire_and_validate
   source_provider=acquire_and_validate
@@ -68,7 +78,7 @@ def command_daily(args,*,source_provider=None,root=None):
  if latest!=as_of:
   receipt={'identity':'NEW_A_CLOUD_DAILY_V1','strategy':'A_BASE','entry':ENTRY,'latest_session':latest,'selector_rows_latest':0,'detection_executed':False,'status':'STALE_SOURCE','dry_run':isolated,'source_sha256':source['source_hash'],'notifications_sent':0,'published':False}
   atomic_write(root/'latest-run.json',receipt);print(json.dumps(receipt));return receipt
- seed=read(files['seed']);calendar=read(files['calendar']);dbfile=root/('daily-dry.sqlite' if isolated else 'daily-live.sqlite');pipeline=Pipeline(dbfile,seed,allow_live=not isolated)
+ seed=read(files['seed']);calendar=verified_calendar(files['calendar']) if calendar is None else calendar;dbfile=root/('daily-dry.sqlite' if isolated else 'daily-live.sqlite');pipeline=Pipeline(dbfile,seed,allow_live=not isolated)
  try:
   from .source_baseline import apply as apply_source_baseline
   source=apply_source_baseline(source,pipeline,as_of)
@@ -76,6 +86,10 @@ def command_daily(args,*,source_provider=None,root=None):
   missing_quote_days=pipeline.missing_quote_days() if not recovery_reference else ()
  finally:pipeline.close()
  packet=prepare_packet(source,seed,calendar,heads,as_of=as_of,observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),dry_run=isolated,missing_quote_days=missing_quote_days);packet['activation_verified']=not isolated
+ if annual is not None:
+  annual_path=repo/'.cache/weak_early_beta/calendar-preparation'/str(annual.get('year'))/(as_of+'.json')
+  packet['calendar_preparation']={'status':annual['status'],'date':as_of,'year':annual.get('year'),'action_required':annual['status'] not in ('READY_ACCEPTED','NOT_ANNUAL_PREPARATION_WINDOW')}
+  if annual_path.is_file():packet['calendar_preparation'].update(evidence_file=str(annual_path),evidence_sha256=file_sha(annual_path))
  packet['target_session_only']=source.get('source_revision',{}).get('identity')=='CLOUD_APPEND_ONLY_SOURCE_V1'
  if recovery_reference:packet['delayed_recovery']=recovery_reference
  predecessor=getattr(args,'new_a_resume_held_from_source',None)

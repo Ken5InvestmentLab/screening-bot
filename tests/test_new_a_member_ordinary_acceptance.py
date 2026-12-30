@@ -25,6 +25,10 @@ from weak_early_beta.new_a.member_release_source_review import (
 
 class LiveViewHandoverTests(unittest.TestCase):
     """Synthetic receipts only. Never read or write the host's live activation."""
+    def test_calendar_successor_keeps_version_bound_live_database_handover(self):
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.LIVE_VIEW_REVIEW_SCHEMA], member.MARKET_CALENDAR_REVIEW_SCHEMA)
+        self.assertIn(member.MARKET_CALENDAR_REVIEW_SCHEMA, member.VERSION_BOUND_HANDOVERS)
+
     def setUp(self):
         self.schema = member.LIVE_VIEW_REVIEW_SCHEMA
         self.prior_id = MEMBER_BINDING["database_id"]
@@ -59,7 +63,7 @@ class LiveViewHandoverTests(unittest.TestCase):
     def test_live_view_is_next_changed_build_only(self):
         self.assertEqual(self.schema, "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1")
         self.assertEqual(member.MEMBER_SUCCESSORS[member.NOTIFICATION_RESUME_REVIEW_SCHEMA], self.schema)
-        self.assertNotIn(self.schema, member.MEMBER_SUCCESSORS)
+        self.assertEqual(member.MEMBER_SUCCESSORS[self.schema], member.MARKET_CALENDAR_REVIEW_SCHEMA)
         self.assertIn(self.schema, member.TIERED_SUCCESSOR_SCHEMAS)
         self.assertIn(self.schema, member.VERSION_BOUND_HANDOVERS)
         self.assertNotEqual(self.prior_id, self.new_id)

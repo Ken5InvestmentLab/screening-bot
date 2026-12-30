@@ -824,6 +824,16 @@ async function main(configFile, { resumeReceipt = null, reconciliationFile = nul
       if (receipt.latest_session === today && (receipt.dry_run === true || receipt.detection_executed !== true)) throw new Error('isolated or unexecuted receipt cannot complete a live New A day');
       result.latestSession = receipt.latest_session;
       result.selectorRows = receipt.selector_rows_latest;
+      if (receipt.calendar_preparation) {
+        const readiness = receipt.calendar_preparation;
+        if (readiness.date !== today || typeof readiness.action_required !== 'boolean' ||
+            !['READY_ACCEPTED', 'NOT_ANNUAL_PREPARATION_WINDOW', 'NEXT_YEAR_NOT_PUBLISHED',
+              'PREPARED_REQUIRES_ACCEPTANCE', 'OFFICIAL_SCHEDULE_CHANGED', 'PREPARATION_UNAVAILABLE'].includes(readiness.status)) {
+          throw new Error('Annual JPX calendar preparation receipt differs');
+        }
+        result.calendarPreparation = readiness;
+        saveProgress('detection', { calendarPreparation: readiness });
+      }
       if (receipt.latest_session === today) break;
       if (attempt === attempts) throw new Error(`OHLCV freshness gate failed: expected ${today}, got ${receipt.latest_session}`);
       await waitInShortChunks(Number(config.freshnessRetryDelayMs || 300_000));

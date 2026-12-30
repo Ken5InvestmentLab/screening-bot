@@ -14,9 +14,6 @@ def observe(pipeline, rows, calendar, as_of, *, live):
         receipt_hash TEXT NOT NULL, PRIMARY KEY(symbol,confirmed_on))''')
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
     if live and as_of == today and as_of >= EFFECTIVE_FROM:
-        due = next((day for day in calendar if day > as_of), None)
-        if not due:
-            raise ValueError('next verified market session required for restriction exit')
         with db:
             for row in rows:
                 designation = row.get('designation', '')
@@ -33,6 +30,9 @@ def observe(pipeline, rows, calendar, as_of, *, live):
                 symbol = str(row['code'])
                 if db.execute('SELECT 1 FROM restriction_exit_decisions WHERE symbol=?', (symbol,)).fetchone():
                     continue
+                due = next((day for day in calendar if day > as_of), None)
+                if not due:
+                    raise ValueError('next verified market session required for restriction exit')
                 value = dict(symbol=symbol, confirmed_on=as_of, exit_date=due,
                              reason='整理銘柄入り' if restricted else '上場廃止決定',
                              source_url=row.get('source_url') or row.get('delisting_source_url'))

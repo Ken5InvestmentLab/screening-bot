@@ -20,6 +20,27 @@ OLD_ENTRY = b"""import { passiveObservationSink } from './owner-observation-d1';
     return ownerOnlyContents(request);
   }
 """
+
+
+class MarketCalendarSuccessorTests(unittest.TestCase):
+    def test_new_schema_is_exact_and_uses_current_live_database(self):
+        self.assertEqual(review._MARKET_CALENDAR_BASELINE, 'cbecb37503410489fe415aee438009a23d347b5a')
+        self.assertEqual(review._MARKET_CALENDAR_ADDITIONS, {'weak_early_beta/new_a/market_calendar.py', 'tests/test_new_a_market_calendar.py'})
+        self.assertFalse(review._MARKET_CALENDAR_PRODUCT_PATHS & (review.acceptance.AUTH_FILES | {review.CONFIG}))
+        paths = review._MARKET_CALENDAR_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        parent = b'parent ' + review._MARKET_CALENDAR_BASELINE.encode() + b'\n\nfixture'
+        with (patch.object(review, 'git', return_value=parent),
+              patch.object(review, '_successor_paths', return_value=paths),
+              patch.object(review, '_product_digest', return_value=review._MARKET_CALENDAR_PRODUCT_SHA256)):
+            result = review._member_successor(Path('.'), review._MARKET_CALENDAR_BASELINE, AFTER)
+        self.assertEqual(result['schema'], review.MARKET_CALENDAR_REVIEW_SCHEMA)
+        self.assertEqual(result['member_database_id'], review.LIVE_VIEW_BINDING['database_id'])
+
+    def test_changed_scope_or_unpinned_product_is_rejected(self):
+        with (patch.object(review, '_MARKET_CALENDAR_PRODUCT_SHA256', None),
+              self.assertRaisesRegex(ValueError, 'not pinned')):
+            review._member_successor(Path('.'), review._MARKET_CALENDAR_BASELINE, AFTER)
+
 NEW_ENTRY = (b"import {memberRouteCandidate} from './new-a-role-integration';\n" + OLD_ENTRY).replace(
     b"if (denied) return denied;",
     b"if (denied) return (await memberRouteCandidate(request, env, denied, operationalBuild)) ?? denied;",

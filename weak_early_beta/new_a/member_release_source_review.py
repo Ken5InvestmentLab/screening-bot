@@ -86,6 +86,7 @@ DIVIDEND_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_LABEL_SUCCESSOR_SOURCE_REV
 DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE_REVIEW_V1"
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
+MARKET_CALENDAR_REVIEW_SCHEMA = "NEW_A_MEMBER_MARKET_CALENDAR_SUCCESSOR_SOURCE_REVIEW_V1"
 LIVE_VIEW_REVIEW_SCHEMA = "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1"
 NOTIFICATION_RESUME_REVIEW_SCHEMA = "NEW_A_MEMBER_NOTIFICATION_RESUME_SUCCESSOR_SOURCE_REVIEW_V1"
 STATE_STORAGE_REVIEW_SCHEMA = "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -105,6 +106,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    MARKET_CALENDAR_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA,
@@ -1839,8 +1841,37 @@ def _state_storage_config(original):
     return expected
 
 
+_MARKET_CALENDAR_BASELINE = 'cbecb37503410489fe415aee438009a23d347b5a'
+_MARKET_CALENDAR_PRODUCT_PATHS = frozenset({
+    '.github/workflows/weak-early-beta-reliability.yml',
+    'scripts/windows/weak-early-beta-daily-runner.mjs',
+    'weak_early_beta/new_a/AGENTS.md',
+    'weak_early_beta/new_a/market_calendar.py',
+    'weak_early_beta/new_a/run.py',
+    'weak_early_beta/new_a/restriction_exits.py',
+    'weak_early_beta/new_a/lifecycle_notice_inputs.py',
+    'weak_early_beta/new_a/owner_notice_producer.py',
+    'tests/test_new_a_market_calendar.py',
+})
+_MARKET_CALENDAR_ADDITIONS = frozenset({'weak_early_beta/new_a/market_calendar.py', 'tests/test_new_a_market_calendar.py'})
+_MARKET_CALENDAR_PRODUCT_SHA256 = '488107853fa317c205238b085b02be37d555240247fd25983c00cc455aae333c'
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _LIVE_VIEW_BASELINE:
+    if baseline == _MARKET_CALENDAR_BASELINE:
+        if (not _MARKET_CALENDAR_PRODUCT_PATHS or not _MARKET_CALENDAR_ADDITIONS < _MARKET_CALENDAR_PRODUCT_PATHS
+                or _MARKET_CALENDAR_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
+                or not re.fullmatch(r"[a-f0-9]{64}", _MARKET_CALENDAR_PRODUCT_SHA256 or "")):
+            raise ValueError("Market calendar product bytes are not pinned")
+        header = git(repo, "--no-replace-objects", "cat-file", "commit", candidate).partition(b"\n\n")[0]
+        if [line for line in header.split(b"\n") if line.startswith(b"parent ")] != [b"parent " + baseline.encode()]:
+            raise ValueError("Market calendar requires the exact single Git parent")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_MARKET_CALENDAR_ADDITIONS)
+        if paths != _MARKET_CALENDAR_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Market calendar successor differs from the exact reviewed source scope")
+        if _product_digest(repo, candidate, _MARKET_CALENDAR_PRODUCT_PATHS) != _MARKET_CALENDAR_PRODUCT_SHA256:
+            raise ValueError("Market calendar successor differs from the reviewed bytes")
+        schema = MARKET_CALENDAR_REVIEW_SCHEMA
+    elif baseline == _LIVE_VIEW_BASELINE:
         if (not _LIVE_VIEW_PRODUCT_PATHS or CONFIG not in _LIVE_VIEW_PRODUCT_PATHS
                 or not _LIVE_VIEW_ADDITIONS or not _LIVE_VIEW_ADDITIONS < _LIVE_VIEW_PRODUCT_PATHS
                 or len(acceptance.AUTH_FILES) != 7 or len(_SUCCESSOR_REVIEW_PATHS) != 4
@@ -2637,7 +2668,7 @@ def _member_successor(repo, baseline, candidate):
         "accepted_owner_source": baseline,
         "candidate_source": candidate,
         "reviewed_diff_sha256": hashlib.sha256(delta).hexdigest(),
-        "member_database_id": (LIVE_VIEW_BINDING if schema == LIVE_VIEW_REVIEW_SCHEMA else MEMBER_BINDING)["database_id"],
+        "member_database_id": (LIVE_VIEW_BINDING if schema in {LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
         "member_support_configured": True,
         "owner_only_gate_preserved": True,
         **({"member_audience": "role_only"} if schema in _ROLE_ONLY_SUCCESSOR_SCHEMAS else {}),
@@ -2683,7 +2714,7 @@ def review_member_release_source(repo, baseline, candidate):
         elif baseline == _STATE_STORAGE_BASELINE:
             expected_config = _state_storage_config(baseline_config_bytes)
         if (expected_config != candidate_config_bytes or common_config.get("name") != acceptance.SERVICE
-                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [MEMBER_BINDING]):
+                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline == _MARKET_CALENDAR_BASELINE else MEMBER_BINDING]):
             raise ValueError("Member successor changes the approved Worker configuration or member D1")
         if (baseline in {_JOURNAL_BASELINE, _FUNDAMENTAL_POPUP_BASELINE, _FUNDAMENTAL_IMPACT_BASELINE,
                          _CLOUD_UI_BASELINE, _CLOUD_UI_POLISH_BASELINE, _CLOUD_OWNER_REFERENCE_BASELINE,
@@ -2691,7 +2722,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_MARKET_CALENDAR_BASELINE, _LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

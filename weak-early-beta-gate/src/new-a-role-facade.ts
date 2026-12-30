@@ -218,10 +218,12 @@ export async function roleFacade(
     const tier: MemberTier = identity.discord_authorized ? 'premium' : 'free';
     const role = tier === 'premium' ? 'allowed' : 'denied';
     const release = releaseOrigin === 'production' ? await productionAccess?.(subject, tier) : 'stage';
-    if (releaseOrigin === 'production' && release !== 'enabled' && release !== 'canary') return ownerDenial;
+    if (release === 'continuity' && request.headers.has('x-cloud-member-push')
+      && !['GET','HEAD'].includes(request.method)) return reject(request, 503, 'member_service_unavailable');
+    if (releaseOrigin === 'production' && release !== 'enabled' && release !== 'canary' && release !== 'continuity') return ownerDenial;
     // Only public, tiered Cloud views receive the temporary presentation tier.
     // Session bindings, settings and release policy always use the real identity.
-    const eligible = release === 'enabled' && audience === 'tiered' && tier === 'free';
+    const eligible = (release === 'enabled' || release === 'continuity') && audience === 'tiered' && tier === 'free';
     const guest = identity.campaignViewerOnly === true;
     const preview = eligible && campaignActive();
     const access = preview ? 'premium' : tier;
@@ -269,9 +271,19 @@ export async function roleFacade(
     // Drop results that were still being prepared at the exclusive end.
     if (preview && !preferences && !campaignActive()) return reject(request, 403, 'campaign_expired');
     const headers = new Headers(response.headers);
+    if (release === 'continuity' && preferences && request.headers.has('x-cloud-member-push')) {
+      headers.set('x-cloud-member-read-only','true');
+    }
     for (const [key, value] of Object.entries(privateHeaders)) headers.set(key, value);
     headers.set(memberAccessHeader, preferences && !campaignActive() ? tier : access);
-    const finalResponse = new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers });
+    // Preserve the original notification choices and identity. The existing
+    // frontend already understands available=false and cannot start enrollment
+    // or a self-test. No new frontend asset or visible maintenance copy is used.
+    const body = release === 'continuity' && preferences && request.headers.has('x-cloud-member-push')
+      && request.method === 'GET' && response.status === 200
+      ? JSON.stringify({ ...await response.json() as Record<string, unknown>, available: false, public_key: null })
+      : response.body;
+    const finalResponse = new Response(request.method === 'HEAD' ? null : body, { status: response.status, headers });
     observe?.(finalResponse, subject, role);
     return finalResponse;
   } catch {

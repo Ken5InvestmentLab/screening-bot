@@ -50,7 +50,7 @@ from .member_release_source_review import (
     RETAINED_RUNTIME_REVIEW_SCHEMA,
     EVIDENCE_DATA_REVIEW_SCHEMA,
     LIVE_VIEW_BINDING, MEMBER_BINDING, _LIVE_VIEW_BASELINE,
-    LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA,
+    LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA, CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -68,6 +68,8 @@ from .member_release_source_review import (
 from .operational_admission import ORIGIN, checked_ci
 from .release_acceptance import checked_measurements
 from .release_maintenance import read_restored_release, verify_restored_release
+from . import release_restoration_chain as restoration_chain_contract
+from .member_release_source_review import RESTORED_NOTICE_REVIEW_SCHEMA
 
 
 APPLICATION_SCHEMA = ca.MEMBER_ORDINARY_APPLICATION_SCHEMA
@@ -154,6 +156,8 @@ MEMBER_SUCCESSORS = {
     RETAINED_RUNTIME_REVIEW_SCHEMA: EVIDENCE_DATA_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA: LIVE_VIEW_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA: MARKET_CALENDAR_REVIEW_SCHEMA,
+    MARKET_CALENDAR_REVIEW_SCHEMA: INTERNAL_CONTINUITY_REVIEW_SCHEMA,
+    INTERNAL_CONTINUITY_REVIEW_SCHEMA: NOTICE_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA: NOTIFICATION_RESUME_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA: STATE_STORAGE_REVIEW_SCHEMA,
     EVENT_DISPLAY_REVIEW_SCHEMA: FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -168,6 +172,8 @@ VERSION_BOUND_HANDOVERS = frozenset({
     UNIFIED_MEMBER_UI_REVIEW_SCHEMA, LOADING_AND_ZERO_REVIEW_SCHEMA, SHARED_DEFAULTS_REVIEW_SCHEMA,
     ENTRY_NOTICE_REVIEW_SCHEMA, FIXED_TRIAL_FEE_REVIEW_SCHEMA,
 }) | TIERED_SUCCESSOR_SCHEMAS
+TIERED_SUCCESSOR_SCHEMAS = TIERED_SUCCESSOR_SCHEMAS | {RESTORED_NOTICE_REVIEW_SCHEMA}
+VERSION_BOUND_HANDOVERS = VERSION_BOUND_HANDOVERS | {RESTORED_NOTICE_REVIEW_SCHEMA}
 DECISION = "CONTINUING_DAILY_WITH_DORMANT_DESIGNATED_MEMBER_VIEW"
 ORDINARY_DECISION = "CONTINUING_DAILY_WITH_NONOWNER_UNMEASURED"
 ROUTE = "/api/cloud/new-a-view/history.json"
@@ -218,9 +224,23 @@ def _predecessor(repo, evidence):
 
 
 def _check_successor_policy(source_review, baseline, deployment):
-    if source_review["schema"] in MEMBER_SUCCESSORS.values():
+    if source_review["schema"] in MEMBER_SUCCESSORS.values() or source_review["schema"] == RESTORED_NOTICE_REVIEW_SCHEMA:
         ca.require(deployment["policy_sha256"] == baseline["policy_sha256"],
                    "member successor changes the approved live owner policy")
+
+
+def _successor_review_schema(expected, source_review, chain_reference):
+    """Only the separately registered combined source may bridge this predecessor."""
+    if source_review.get('schema') == RESTORED_NOTICE_REVIEW_SCHEMA:
+        ca.require(expected == INTERNAL_CONTINUITY_REVIEW_SCHEMA
+            and source_review.get('restored_continuity') is True
+            and source_review.get('restoration_chain_required') is True
+            and source_review.get('restoration_chain_schema') == restoration_chain_contract.SCHEMA
+            and chain_reference is not None,
+            'explicit reviewed restored continuity source and complete chain required')
+        return RESTORED_NOTICE_REVIEW_SCHEMA
+    ca.require(chain_reference is None, 'normal restoration chain is exclusive to the explicit restored continuity contract')
+    return expected
 
 
 def _header(operating_repo, candidate_repo, plan):
@@ -248,6 +268,7 @@ def _header(operating_repo, candidate_repo, plan):
     ca.verify_sources(repo, plan["auth_source_hashes"])
     _, old = ca.load_reference(previous, owner["continuing_acceptance"], "records")
     source_review = review_member_release_source(repo, baseline["source_commit"], source)
+    review_schema = _successor_review_schema(review_schema, source_review, plan.get('prior_release_restoration_chain'))
     ca.require(source_review["member_support_configured"] is True
                and source_review["schema"] == review_schema and source_review == plan.get("source_review"),
                "reviewed member capability must match the exact candidate source")
@@ -359,8 +380,14 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
 
 
 def _normal_evidence(source, target, member_database_id, ci, deployment, policy, as_of, *, live, handover=None,
-                     source_review_schema=JOURNAL_REVIEW_SCHEMA, restored=None):
-    checked_ci(ci, source)
+                     source_review_schema=JOURNAL_REVIEW_SCHEMA, restored=None, exact_source_review=None, restoration_chain=None):
+    ca.require(restoration_chain is None or source_review_schema == RESTORED_NOTICE_REVIEW_SCHEMA,
+               'normal restoration chain cannot reinterpret a legacy contract')
+    if source_review_schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA, RESTORED_NOTICE_REVIEW_SCHEMA}:
+        from .member_release_continuity import checked_upload_ci
+        checked_upload_ci(ci,source)
+    else:
+        checked_ci(ci, source)
     transition.checked_normal_deployment(source, target, lambda: deployment)
     ca.require(ci.get("synthetic") is not True and deployment.get("normal_origin") == ORIGIN
                and type(deployment.get("live_traffic_percent")) in (int, float)
@@ -370,11 +397,24 @@ def _normal_evidence(source, target, member_database_id, ci, deployment, policy,
                and deployment["ci_run_id"] == ci["run_id"]
                and all(deployment[key] == ci[key] for key in ("tag", "version_id", "build_input_sha256")),
                "exact normal CI, production deployment or owner generation differs")
-    if source_review_schema == LIVE_VIEW_REVIEW_SCHEMA:
+    if source_review_schema in {LIVE_VIEW_REVIEW_SCHEMA, CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA, RESTORED_NOTICE_REVIEW_SCHEMA}:
         ca.require(handover is not None, "live view requires dual database handover evidence")
     if handover is not None:
-        row = _effective_off(policy, member_database_id, deployment, handover, source_review_schema=source_review_schema,
-                             restored=restored)
+        if source_review_schema == RESTORED_NOTICE_REVIEW_SCHEMA:
+            from .member_release_continuity import checked_continuous_handover
+            ca.require(restored is None and restoration_chain is not None,
+                       'dedicated normal restoration chain required, not a legacy restored tuple')
+            row = checked_continuous_handover(policy,member_database_id,deployment,handover,
+                now_ms=int(as_of.timestamp()*1000),live=live,source_review=exact_source_review,
+                restoration_chain=restoration_chain,as_of=as_of)
+        elif source_review_schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA}:
+            from .member_release_continuity import checked_continuous_handover
+            ca.require(restored is None,'continuity cannot reinterpret a restored predecessor')
+            row = checked_continuous_handover(policy,member_database_id,deployment,handover,
+                now_ms=int(as_of.timestamp()*1000),live=live,source_review=exact_source_review)
+        else:
+            row = _effective_off(policy, member_database_id, deployment, handover, source_review_schema=source_review_schema,
+                                 restored=restored)
     else:
         ca.require(isinstance(policy, dict) and policy.get("schema") == "NEW_A_HOST_MEMBER_POLICY_OFF_V1"
                    and policy.get("database_id") == member_database_id and policy.get("source_commit") == source
@@ -407,6 +447,9 @@ def _review(plan, old, source_review, deployment, policy, room_transfer):
         member_policy_sha256=digest(policy), member_access_off=True,
         existing_access_policy_preserved=True, owner_room_transfer=room_transfer,
     )
+    if source_review['schema'] in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA, RESTORED_NOTICE_REVIEW_SCHEMA}:
+        review['member_access_off'] = False
+        review['member_access_continuous'] = True
     if source_review["schema"] in VERSION_BOUND_HANDOVERS | {ROLE_ONLY_REVIEW_SCHEMA}:
         audience = "tiered" if source_review["schema"] in TIERED_SUCCESSOR_SCHEMAS else "role_only"
         ca.require(source_review.get("member_audience") == audience, "verified member audience required")
@@ -415,7 +458,18 @@ def _review(plan, old, source_review, deployment, policy, room_transfer):
         review["predecessor_member_policy_sha256"] = digest(plan["predecessor_member_policy"])
     if "prior_release_restoration" in plan:
         review["prior_release_restoration_sha256"] = digest(plan["prior_release_restoration"])
+    if 'prior_release_restoration_chain' in plan:
+        review['prior_release_restoration_chain_sha256'] = digest(plan['prior_release_restoration_chain'])
     return review
+
+
+def _checked_restoration_chain(evidence, schema, baseline, prior_acceptance, predecessor_deployment, as_of, legacy):
+    if schema != RESTORED_NOTICE_REVIEW_SCHEMA:
+        ca.require(evidence is None, 'legacy contract cannot use normal restoration chain evidence')
+        return None
+    ca.require(evidence is not None and legacy is None, 'explicit restoration chain and no legacy restoration required')
+    return restoration_chain_contract.verify_chain(evidence, baseline=baseline, prior_acceptance=prior_acceptance,
+        historical_deployment=predecessor_deployment, as_of=as_of)
 
 
 def _readers(*, ci_reader, deployment_reader, member_policy_reader):
@@ -452,6 +506,10 @@ def _prepare(operating_repo, candidate_repo, plan, *, primary_reader, ordinary_d
     restoration = (_read_restoration(operating_repo, plan["prior_release_restoration"])
                    if "prior_release_restoration" in plan else None)
     restored = _restored_predecessor(restoration, baseline, plan["prior_acceptance"], predecessor_deployment)
+    chain_evidence = (restoration_chain_contract.read_chain(operating_repo, plan['prior_release_restoration_chain'])
+                      if 'prior_release_restoration_chain' in plan else None)
+    chain = _checked_restoration_chain(chain_evidence, source_review['schema'], baseline, plan['prior_acceptance'],
+                                      predecessor_deployment, ca.now(), restoration)
     owner = ca.primary_message(plan["owner_message"], primary_reader, authority)
     room = None
     if old["owner_message"]["room_id"] != owner["room_id"]:
@@ -467,7 +525,7 @@ def _prepare(operating_repo, candidate_repo, plan, *, primary_reader, ordinary_d
     handover = (predecessor_deployment, incumbent) if predecessor_deployment is not None else None
     pins, row = _normal_evidence(source, target, source_review["member_database_id"],
                                  ci, deployment, policy, ca.now(), live=True, handover=handover,
-                                 source_review_schema=source_review["schema"], restored=restored)
+                                 source_review_schema=source_review["schema"], restored=restored, exact_source_review=source_review, restoration_chain=chain)
     _check_successor_policy(source_review, baseline, pins)
     raw = _private_http_observations({kind: raw_reader(kind) for kind in ca.PATHS})
     measurements = checked_measurements(plan, measurement_reader, raw.__getitem__, deployment)
@@ -479,11 +537,14 @@ def _prepare(operating_repo, candidate_repo, plan, *, primary_reader, ordinary_d
     ca.require(all(review.get(key, object()) == value for key, value in expected.items()),
                "member role review does not bind the exact predecessor, deployment and OFF policy")
     ca.require(_header(operating_repo, repo, plan)[1] == baseline
+               and (chain_evidence is None or restoration_chain_contract.read_chain(operating_repo,
+                    restoration_chain_contract.reference(chain_evidence)) == chain_evidence)
                and (restoration is None or _read_restoration(operating_repo, _restoration_reference(restoration)) == restoration),
                "operating ordinary predecessor changed during observation")
     return owner, ordinary_review, measurements, dict(review=review, source_review=source_review,
         predecessor=baseline, ci=ci, deployment=deployment, member_policy=policy, http_observations=raw,
         **({"prior_release_restoration": restoration} if restoration is not None else {}),
+        **({'prior_release_restoration_chain': chain_evidence} if chain_evidence is not None else {}),
         **({"predecessor_member_policy": incumbent} if handover is not None else {}))
 
 
@@ -542,6 +603,9 @@ def verify_application(repo, record, grant, current_path, folder, completed, cla
                and all(baseline[key] == old_deployment[key] for key in RELEASE_KEYS),
                "archived ordinary Worker release differs")
     source_review = review_member_release_source(repo, old["source_commit"], record["source_commit"])
+    chain_evidence = audit.get('prior_release_restoration_chain')
+    review_schema = _successor_review_schema(review_schema, source_review,
+        restoration_chain_contract.reference(chain_evidence) if chain_evidence is not None else None)
     ca.require(source_review["member_support_configured"] is True
                and source_review["schema"] == review_schema and source_review == audit["source_review"],
                "completed member source review differs")
@@ -550,10 +614,12 @@ def verify_application(repo, record, grant, current_path, folder, completed, cla
     restoration = audit.get("prior_release_restoration")
     restored = _restored_predecessor(restoration, baseline, completed["previous_acceptance"],
                                      old_deployment if review_schema in VERSION_BOUND_HANDOVERS else None)
+    chain = _checked_restoration_chain(chain_evidence, review_schema, baseline, completed['previous_acceptance'],
+                                      old_deployment, applied_at, restoration)
     handover = (old_deployment, incumbent) if review_schema in VERSION_BOUND_HANDOVERS else None
     pins, row = _normal_evidence(record["source_commit"], record["target"], source_review["member_database_id"],
                                  audit["ci"], audit["deployment"], audit["member_policy"], applied_at,
-                                 live=False, handover=handover, source_review_schema=review_schema, restored=restored)
+                                 live=False, handover=handover, source_review_schema=review_schema, restored=restored, exact_source_review=source_review, restoration_chain=chain)
     _check_successor_policy(source_review, baseline, pins)
     raw = audit["http_observations"]
     measurements = record["measurements"]
@@ -574,6 +640,7 @@ def verify_application(repo, record, grant, current_path, folder, completed, cla
         "management_not_after": review["management_not_after"],
         "predecessor_member_policy": incumbent,
         **({"prior_release_restoration": _restoration_reference(restoration)} if restoration is not None else {}),
+        **({'prior_release_restoration_chain': restoration_chain_contract.reference(chain_evidence)} if chain_evidence is not None else {}),
     }, old, source_review, pins, row, room)
     ca.require(all(review.get(key, object()) == value for key, value in expected.items())
                and applied_at <= ca.timestamp(review["management_not_after"])
@@ -698,6 +765,7 @@ def apply(operating_repo, candidate_repo, plan, issued, *, preflight, arbitratio
                    "member ordinary runtime, predecessor or authority changed before replace")
         handover = None
         restored = None
+        chain = None
         review_schema = audit["source_review"]["schema"]
         if review_schema in VERSION_BOUND_HANDOVERS:
             predecessor_audit, _ = _predecessor(previous_repo, read(_activation(previous_repo))["owner_acceptance"])
@@ -709,13 +777,20 @@ def apply(operating_repo, candidate_repo, plan, issued, *, preflight, arbitratio
                            "restored ordinary predecessor changed before apply")
                 restored = _restored_predecessor(restoration, audit["predecessor"], plan["prior_acceptance"],
                                                  predecessor_deployment)
+            chain_evidence = audit.get('prior_release_restoration_chain')
+            if chain_evidence is not None:
+                ca.require(restoration_chain_contract.read_chain(previous_repo,
+                    restoration_chain_contract.reference(chain_evidence)) == chain_evidence,
+                    'normal restoration core4 or original provider changed before apply')
+            chain = _checked_restoration_chain(chain_evidence, review_schema, audit['predecessor'],
+                plan['prior_acceptance'], predecessor_deployment, ca.now(), restoration)
         stored_pins, stored_policy = _normal_evidence(record["source_commit"], record["target"],
             audit["source_review"]["member_database_id"], audit["ci"], audit["deployment"], audit["member_policy"],
-            ca.now(), live=True, handover=handover, source_review_schema=review_schema, restored=restored)
+            ca.now(), live=True, handover=handover, source_review_schema=review_schema, restored=restored, exact_source_review=audit['source_review'], restoration_chain=chain)
         live_proofs = _readers(**{key: readers[key] for key in ("ci_reader", "deployment_reader", "member_policy_reader")})
         fresh_pins, fresh_policy = _normal_evidence(record["source_commit"], record["target"],
             audit["source_review"]["member_database_id"], *live_proofs, ca.now(), live=True, handover=handover,
-            source_review_schema=review_schema, restored=restored)
+            source_review_schema=review_schema, restored=restored, exact_source_review=audit['source_review'], restoration_chain=chain)
         ca.require(fresh_pins == stored_pins and fresh_policy == stored_policy and live_proofs[0] == audit["ci"],
                    "production Worker or member OFF policy changed before apply")
         ca.require(within_grant() and config.read_bytes() == config_bytes

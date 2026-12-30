@@ -33,6 +33,10 @@ jobs:
           cache: npm
           cache-dependency-path: weak-early-beta-gate/package-lock.json
 
+      - name: Require a supported ordinary release channel
+        working-directory: weak-early-beta-gate
+        run: node scripts/prepare-reviewed-version.mjs --check-channel
+
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -78,7 +82,11 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           test -n "$CLOUDFLARE_API_TOKEN"
-          npm run deploy:guarded
+          if [[ "$GITHUB_REF_NAME" == cloud-deploy-continuity-* ]]; then
+            node scripts/prepare-reviewed-version.mjs
+          else
+            npm run deploy:guarded
+          fi
 
       - name: Verify the live Worker responds
         shell: bash
@@ -91,6 +99,7 @@ jobs:
           exit 1
 
       - name: Verify exact normal Worker version without owner credentials
+        if: ${{ !startsWith(github.ref_name, 'cloud-deploy-continuity-') }}
         working-directory: weak-early-beta-gate
         run: node scripts/verify-operational-live.mjs
 

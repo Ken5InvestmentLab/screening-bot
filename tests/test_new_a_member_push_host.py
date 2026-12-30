@@ -16,6 +16,7 @@ from weak_early_beta.new_a.publisher import LocalD1, _import_statement_allowed, 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "weak-early-beta-gate/member-migrations"
 DAY = "2026-12-30"
 NOW = datetime.fromisoformat(DAY + "T17:01:00+09:00")
+MIDNIGHT = datetime.fromisoformat("2026-12-31T00:00:00+09:00")
 MS = int(NOW.timestamp() * 1000)
 READY = {"status": "READY", "dataset_id": "a-" + "a" * 24, "revision": 17, "as_of": DAY, "source_version": "c" * 64}
 RELEASE = {"source_commit": "d" * 40, "version_id": "12345678-1111-2222-3333-1234567890ab",
@@ -62,7 +63,7 @@ class MemberPushHostTest(unittest.TestCase):
     def retain(self):
         return host.retain_plan(self.root, self.views, READY, PROJECTION, RELEASE)
 
-    def send(self, token, *, state="accepted"):
+    def send(self, token, *, state="accepted", used_at=None):
         # Emulate the trusted Worker side; these SQL reads must never run in the host.
         self.tokens.append(token)
         sha = hash_text(token)
@@ -73,11 +74,12 @@ class MemberPushHostTest(unittest.TestCase):
         self.assertIsNone(batch["used_at_ms"])
         self.assertEqual(json.loads(batch["plan_json"]), self.doc["plan"])
         self.assertEqual(batch["expires_at_ms"] - batch["created_at_ms"], 120000)
-        self.sql("UPDATE new_a_push_batches SET used_at_ms=? WHERE token_hash=?", (MS, sha))
+        used = batch["created_at_ms"] if used_at is None else int(used_at.timestamp() * 1000)
+        self.sql("UPDATE new_a_push_batches SET used_at_ms=? WHERE token_hash=?", (used, sha))
         devices = json.loads(batch["devices_json"])
         for item in devices:
             self.sql("INSERT INTO new_a_push_deliveries VALUES(?,?,?,?,?,?,?)",
-                     (item["device_hash"], DAY, sha, item["revision"], 1, state, MS))
+                     (item["device_hash"], DAY, sha, item["revision"], 1, state, used))
         return {key: len(devices) if key == state else 0 for key in host._OUTCOMES}
 
     def dispatch(self, *, post=None, now=NOW, current=lambda: None):
@@ -191,15 +193,73 @@ class MemberPushHostTest(unittest.TestCase):
         self.assertEqual(outcome["counts"]["suppressed"], 1)
         self.assertEqual(self.sql("SELECT device_revision FROM new_a_push_deliveries"), [{"device_revision": 5}])
 
-    def test_no_batch_outside_jst_window_or_after_marker_drift(self):
-        for instant in ("2026-12-30T15:29:59+09:00", "2026-12-31T00:00:00+09:00"):
+    def test_no_batch_before_source_close_or_after_marker_drift(self):
+        for instant in ("2026-12-30T15:29:59+09:00", "2026-12-29T22:00:00+09:00"):
             with self.assertRaises(ValueError):
                 self.dispatch(now=datetime.fromisoformat(instant))
+        close = datetime.fromisoformat("2026-12-30T06:30:00+00:00")
+        self.assertEqual(host._timestamp(lambda: close, DAY), int(close.timestamp() * 1000))
         self.member.query("UPDATE private_projection_ready SET digest=?", ("9" * 64,))
         with self.assertRaises(ValueError):
-            self.dispatch()
+            self.dispatch(now=MIDNIGHT)
         self.assertFalse(self.tokens)
         self.assertFalse(self.sql("SELECT * FROM new_a_push_batches"))
+
+    def test_year_end_delay_is_valid_through_the_entire_next_trading_date_in_jst(self):
+        self.assertEqual(self.doc["plan"]["for_date"], "2027-01-04")
+        for instant in ("2026-12-31T00:00:00+09:00", "2027-01-01T12:00:00+09:00",
+                        "2027-01-04T09:00:00+09:00", "2027-01-04T15:30:00+09:00",
+                        "2027-01-04T23:59:59.999+09:00"):
+            with self.subTest(instant=instant):
+                now = datetime.fromisoformat(instant)
+                self.assertEqual(host._timestamp(lambda: now, DAY), int(now.timestamp() * 1000))
+        for instant in ("2027-01-05T00:00:00+09:00", "2027-01-04T15:00:00+00:00", "2027-01-06T12:00:00+09:00"):
+            with self.subTest(instant=instant), self.assertRaisesRegex(ValueError, "plan date has passed"):
+                self.dispatch(now=datetime.fromisoformat(instant))
+        self.assertFalse(self.sql("SELECT * FROM new_a_push_batches"))
+        self.assertFalse(self.tokens)
+
+    def test_unused_batch_expires_when_its_plan_date_ends_even_with_token_time_left(self):
+        before = datetime.fromisoformat("2027-01-04T23:59:59+09:00")
+        after = datetime.fromisoformat("2027-01-05T00:00:00+09:00")
+        with self.assertRaisesRegex(ValueError, "plan date has passed"):
+            host._run_batches(self.db, self.doc, member=self.member, clock=Mock(side_effect=[before, before, after]),
+                              post=self.send, current=lambda: None)
+        self.assertEqual(self.sql("SELECT used_at_ms FROM new_a_push_batches"), [{"used_at_ms": None}])
+        self.assertFalse(self.tokens)
+
+    def test_midnight_between_issue_and_post_keeps_one_original_session(self):
+        before = datetime.fromisoformat("2026-12-30T23:59:59+09:00")
+        clock = Mock(side_effect=[before, before, MIDNIGHT, MIDNIGHT, MIDNIGHT, MIDNIGHT, MIDNIGHT])
+        result = host._run_batches(self.db, self.doc, member=self.member, clock=clock,
+                                   post=lambda token: self.send(token, used_at=MIDNIGHT), current=lambda: None)
+        self.assertEqual(result["counts"]["accepted"], 5)
+        self.assertEqual(len(self.tokens), 2)
+        self.assertEqual(self.sql("SELECT as_of,COUNT(*) AS n FROM new_a_push_deliveries GROUP BY as_of"),
+                         [{"as_of": DAY, "n": 5}])
+        for row in self.sql("SELECT plan_json FROM new_a_push_batches"):
+            self.assertEqual(json.loads(row["plan_json"])["for_date"], "2027-01-04")
+        with self.assertRaisesRegex(ValueError, "prior attempt"):
+            self.dispatch(now=MIDNIGHT)
+        self.assertEqual(len(self.tokens), 2)
+
+    def test_crossing_midnight_does_not_extend_an_expired_batch(self):
+        before = datetime.fromisoformat("2026-12-30T23:58:00+09:00")
+        with self.assertRaisesRegex(ValueError, "batch no longer current"):
+            host._run_batches(self.db, self.doc, member=self.member,
+                              clock=Mock(side_effect=[before, before, MIDNIGHT]),
+                              post=self.send, current=lambda: None)
+        with self.assertRaisesRegex(ValueError, "prior attempt"):
+            self.dispatch(now=MIDNIGHT)
+        self.assertFalse(self.tokens)
+
+    def test_still_current_after_the_year_end_break_and_unknown_cannot_retry(self):
+        late = datetime.fromisoformat("2027-01-04T10:00:00+09:00")
+        with self.assertRaisesRegex(ValueError, "requires reconciliation"):
+            self.dispatch(post=lambda token: self.send(token, state="unknown"), now=late)
+        with self.assertRaisesRegex(ValueError, "prior attempt"):
+            self.dispatch(now=late)
+        self.assertEqual(len(self.tokens), 1)
 
     def test_projection_changed_between_state_insert_and_handoff_stops_without_replay(self):
         def replace_after_issue(statement, values):
@@ -337,16 +397,59 @@ class MemberPushHostTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 current()
 
-    def test_production_shape_with_isolated_approved_release_and_only_member_writes(self):
-        path = self.handoff()
+    def test_shared_plan_requires_exact_first_activation_and_approved_worker(self):
+        terminal = read(self.handoff())
+        receipt, deployment = terminal["memberPublication"], terminal["deployment"]
+        self.assertEqual(host._load_plan(self.root, receipt, deployment), self.doc)
+        for change in ({"same_generation_replay": True}, {"published": False}, {"active_readback_verified": False},
+                       {"source": {**READY, "revision": 18}}, {"notice_plan_sha256": "0"*64},
+                       {"projection_sha256": "0"*64}, {"worker_version_id": "0"*36}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                host._load_plan(self.root, {**receipt, **change}, deployment)
+        for change in ({"worker": "another-worker"}, {"headSha": "e"*40},
+                       {"versionId": "12345678-1111-2222-3333-1234567890ac"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                host._load_plan(self.root, receipt, {**deployment, **change})
+        self.assertFalse(self.sql("SELECT * FROM new_a_push_batches"))
+
+    def configure_host(self, runtime):
         node = self.repo / "node-fixture"
         node.touch()
         atomic_write(self.repo / ".cache/weak_early_beta/daily-runner.config.json",
-                     {"repoPath": str(self.repo), "nodePath": str(node), "runtimeDir": str(path.parent.parent)})
+                     {"repoPath": str(self.repo), "nodePath": str(node), "runtimeDir": str(runtime)})
         atomic_write(self.repo / "weak-early-beta-gate/wrangler.jsonc", {"name": "tentei-kyokuchi-cloud",
                      "vars": {"CLOUD_MEMBER_VIEW_ENABLED": "true", "CLOUD_PUSH_MEMBERSHIP_POLICY": "whop_managed_discord_role"}})
+
+    def test_shared_delivery_rejects_changed_authority_owner_or_snapshot_after_midnight(self):
+        runtime = self.repo / ".cache/weak_early_beta/daily_runtime"
+        runtime.mkdir()
+        self.configure_host(runtime)
+        snapshot = "6"*64
+        for fault in ("runtime", "release", "owner", "snapshot", "lease"):
+            release = {**RELEASE, "source_commit": "e"*40} if fault == "release" else RELEASE
+            ready = {**READY, "revision": 18} if fault == "owner" else READY
+            manifest = {"as_of": DAY, "daily_snapshot_sha256": "5"*64 if fault == "snapshot" else snapshot}
+            current = Mock(side_effect=ValueError("lost lease") if fault == "lease" else None)
+            with (self.subTest(fault=fault), patch.object(host, "_clock", return_value=MIDNIGHT),
+                  patch.object(host, "__file__", str(self.repo / "weak_early_beta/new_a/member_push_host.py")),
+                  patch.object(self.db, "close"), patch.object(self.member, "close"),
+                  patch.object(host, "WranglerD1", side_effect=[self.db, Mock(), self.member]),
+                  patch.object(host, "_verified_release", return_value=release),
+                  patch.object(host, "current_owner_input", return_value=(ready, manifest, "9"*64, None)),
+                  patch.object(host, "observe_normal_response"), patch.object(host, "_post") as post):
+                with self.assertRaises(ValueError):
+                    host._deliver(self.repo, runtime / "other" if fault == "runtime" else runtime,
+                                  self.doc, snapshot, current)
+                post.assert_not_called()
+                self.assertFalse(self.sql("SELECT * FROM new_a_push_batches"))
+                if fault == "lease":
+                    current.assert_called()
+
+    def test_production_shape_with_isolated_approved_release_and_only_member_writes(self):
+        path = self.handoff(completedAt="2026-12-30T15:00:00.000Z")
+        self.configure_host(path.parent.parent)
         owner = Mock()
-        with patch.object(host, "_clock", return_value=NOW), \
+        with patch.object(host, "_clock", return_value=MIDNIGHT), \
              patch.object(host, "__file__", str(self.repo / "weak_early_beta/new_a/member_push_host.py")), \
              patch.object(host, "WranglerD1", side_effect=[self.db, owner, self.member]) as factory, \
              patch.object(host, "_verified_release", return_value=RELEASE), \

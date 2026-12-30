@@ -15,6 +15,7 @@ import re
 import sqlite3
 
 from .files import digest, file_sha, private_root, read
+from .detection_output import parse_detection_stdout
 
 MIXED = "CLOUD_SCHEDULED_NORMAL_PUBLICATION_COMPLETION_V1"
 WAITING = "WAITING_FOR_FUNDAMENTALS"
@@ -197,7 +198,7 @@ def validate_mixed(repo, runtime, ctx, path, value, pins):
         require(name in inventory, "required actual artifact is missing: " + name)
         return reference(inventory[name], pins, expected=base / name, raw=raw)
 
-    detect = artifact("detect-1.stdout", base=archive.parent)
+    detect = parse_detection_stdout(artifact("detect-1.stdout", base=archive.parent, raw=True))
     _detect(detect, ctx)
     _process(artifact("detect-1.process.json", base=archive.parent), after=started,
              before=instant(claim["analysisStartedAt"]))
@@ -389,11 +390,11 @@ def validate_waiting(repo, runtime, ctx, path, value, pins):
             and instant(start) <= instant(ctx["claim"]["analysisStartedAt"]) <= instant(value["completedAt"])
             <= dt.datetime.now(dt.timezone.utc), "waiting cutoff/completion differs")
     run_dir = path.parent
-    def saved(name):
+    def saved(name, *, raw=False):
         file = bounded(run_dir / name)
         pins[str(file)] = file_sha(file)
-        return read(file)
-    detect = saved("detect-1.stdout")
+        return file.read_bytes() if raw else read(file)
+    detect = parse_detection_stdout(saved("detect-1.stdout", raw=True))
     _detect(detect, ctx)
     _process(saved("detect-1.process.json"), after=instant(start), before=instant(ctx["claim"]["analysisStartedAt"]))
     owner_at = _process(saved("new-a-publish.process.json"), after=instant(ctx["claim"]["analysisStartedAt"]),

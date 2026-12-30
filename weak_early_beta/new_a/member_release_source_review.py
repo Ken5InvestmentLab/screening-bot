@@ -87,6 +87,10 @@ DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
 MARKET_CALENDAR_REVIEW_SCHEMA = "NEW_A_MEMBER_MARKET_CALENDAR_SUCCESSOR_SOURCE_REVIEW_V1"
+CONTINUITY_REVIEW_SCHEMA = "NEW_A_MEMBER_RELEASE_CONTINUITY_SOURCE_REVIEW_V1"
+INTERNAL_CONTINUITY_REVIEW_SCHEMA = 'NEW_A_MEMBER_INTERNAL_CONTINUITY_AND_DETECTION_OUTPUT_REVIEW_V1'
+NOTICE_REVIEW_SCHEMA = 'NEW_A_MEMBER_NOTIFICATION_CONCURRENT_RELEASE_REVIEW_V1'
+RESTORED_NOTICE_REVIEW_SCHEMA = 'NEW_A_MEMBER_RESTORED_CONTINUITY_AND_NOTIFICATION_REVIEW_V1'
 LIVE_VIEW_REVIEW_SCHEMA = "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1"
 NOTIFICATION_RESUME_REVIEW_SCHEMA = "NEW_A_MEMBER_NOTIFICATION_RESUME_SUCCESSOR_SOURCE_REVIEW_V1"
 STATE_STORAGE_REVIEW_SCHEMA = "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -106,6 +110,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA, RESTORED_NOTICE_REVIEW_SCHEMA,
     MARKET_CALENDAR_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
@@ -1841,6 +1846,64 @@ def _state_storage_config(original):
     return expected
 
 
+_CONTINUITY_BASELINE = '1966c49828ff85be66ea040a69e12f355821e83d'
+_CONTINUITY_PRODUCT_PATHS = frozenset({
+    'weak-early-beta-gate/AGENTS.md',
+    '.github/workflows/weak-early-beta-reliability.yml',
+    '.github/workflows/weak-early-beta-report-deploy.yml',
+    'weak-early-beta-gate/src/new-a-member-release.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+    'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql',
+    'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs',
+    'weak_early_beta/new_a/member_release_continuity.py',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_push_ui.test.cjs',
+    'tests/test_new_a_member_release_continuity.py',
+    'tests/cloud_version_upload.test.mjs',
+    'weak-early-beta-gate/CLOUD_MEMBER_CONTINUITY_RELEASE.md',
+})
+_CONTINUITY_ADDITIONS = frozenset({
+    'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql',
+    'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs',
+    'weak_early_beta/new_a/member_release_continuity.py',
+    'tests/test_new_a_member_release_continuity.py',
+    'tests/cloud_version_upload.test.mjs',
+    'weak-early-beta-gate/CLOUD_MEMBER_CONTINUITY_RELEASE.md',
+})
+_CONTINUITY_PRODUCT_SHA256 = '668e3017ddebdc1e74c617da01583246a00c5b2af9dd2a65e3826d39a65544c3'
+
+_INTERNAL_CONTINUITY_PRODUCT_PATHS = frozenset({
+    '.github/workflows/weak-early-beta-reliability.yml',
+    '.github/workflows/weak-early-beta-report-deploy.yml',
+    'tests/cloud_version_upload.test.mjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_role_facade_candidate.test.cjs',
+    'tests/test_new_a_detection_output.py',
+    'tests/test_new_a_member_release_continuity.py',
+    'weak-early-beta-gate/AGENTS.md',
+    'weak-early-beta-gate/CLOUD_INTERNAL_CONTINUITY_RELEASE.md',
+    'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql',
+    'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs',
+    'weak-early-beta-gate/src/new-a-member-release.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak_early_beta/new_a/detection_output.py',
+    'weak_early_beta/new_a/fundamental_mixed_origin.py',
+    'weak_early_beta/new_a/fundamental_publication_origin.py',
+    'weak_early_beta/new_a/fundamental_unpublished_origin.py',
+    'weak_early_beta/new_a/member_release_continuity.py',
+    'weak_early_beta/new_a/run.py',
+})
+_INTERNAL_CONTINUITY_ADDITIONS = frozenset({'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql', 'weak-early-beta-gate/CLOUD_INTERNAL_CONTINUITY_RELEASE.md', 'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs', 'tests/cloud_version_upload.test.mjs', 'tests/test_new_a_member_release_continuity.py', 'tests/test_new_a_detection_output.py', 'weak_early_beta/new_a/detection_output.py', 'weak_early_beta/new_a/member_release_continuity.py'})
+_INTERNAL_CONTINUITY_PRODUCT_SHA256 = '44c87fa0f3f91ef582e5d7e3dbc5855f95db48a38d7030f593e3334bfebe3d09'
+_INTERNAL_REPAIR_COMPONENT = 'fe8a5843aba2c9414a3c01c3e5d73e0e92656e1c'
+
 _MARKET_CALENDAR_BASELINE = 'cbecb37503410489fe415aee438009a23d347b5a'
 _MARKET_CALENDAR_PRODUCT_PATHS = frozenset({
     '.github/workflows/weak-early-beta-reliability.yml',
@@ -1856,8 +1919,197 @@ _MARKET_CALENDAR_PRODUCT_PATHS = frozenset({
 _MARKET_CALENDAR_ADDITIONS = frozenset({'weak_early_beta/new_a/market_calendar.py', 'tests/test_new_a_market_calendar.py'})
 _MARKET_CALENDAR_PRODUCT_SHA256 = '488107853fa317c205238b085b02be37d555240247fd25983c00cc455aae333c'
 
+
+_NOTICE_BASELINE = '44d40417b608d6b6df6cf4fd8e575bb1de579bba'
+_NOTICE_COMPONENT = 'e75feb99cbd5d1ce3a64bbddf244797c687c2c0d'
+_NOTICE_REVIEW_EXTRA_PATHS = frozenset({
+    '.github/workflows/weak-early-beta-reliability.yml',
+    'tests/test_new_a_member_release_continuity.py',
+    'weak_early_beta/new_a/member_release_continuity.py',
+})
+_NOTICE_REVIEW_PATHS = _SUCCESSOR_REVIEW_PATHS | _NOTICE_REVIEW_EXTRA_PATHS
+_NOTICE_PRODUCT_PATHS = frozenset({
+    'scripts/windows/new-a-delivery-notifications.mjs',
+    'scripts/windows/test-new-a-delivery-notifications.mjs',
+    'scripts/windows/test-new-a-runner.mjs',
+    'scripts/windows/weak-early-beta-daily-runner.mjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/test_new_a_delivery_notifications.py',
+    'tests/test_new_a_member_push_boundary.py',
+    'tests/test_new_a_member_push_host.py',
+    'tests/test_new_a_member_push_origin.py',
+    'tests/test_new_a_member_push_recovery.py',
+    'tests/test_new_a_unpublished_delivery.py',
+    'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+    'weak_early_beta/new_a/delivery_notifications.py',
+    'weak_early_beta/new_a/fundamental_unpublished_delivery.py',
+    'weak_early_beta/new_a/member_push_boundary.py',
+    'weak_early_beta/new_a/member_push_host.py',
+    'weak_early_beta/new_a/member_push_origin.py',
+    'weak_early_beta/new_a/member_push_recovery.py',
+})
+_NOTICE_ADDITIONS = frozenset({
+    'scripts/windows/new-a-delivery-notifications.mjs',
+    'scripts/windows/test-new-a-delivery-notifications.mjs',
+    'tests/test_new_a_delivery_notifications.py',
+    'tests/test_new_a_member_push_boundary.py',
+    'tests/test_new_a_member_push_origin.py',
+    'tests/test_new_a_member_push_recovery.py',
+    'weak_early_beta/new_a/delivery_notifications.py',
+    'weak_early_beta/new_a/member_push_boundary.py',
+    'weak_early_beta/new_a/member_push_origin.py',
+    'weak_early_beta/new_a/member_push_recovery.py',
+})
+_NOTICE_DEFERRED_AND_DECODER_PATHS = frozenset({
+    'scripts/windows/cloud-premium-references/AGENTS.md',
+    'scripts/windows/cloud-premium-references/COPY_MANIFEST.json',
+    'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md',
+    'scripts/windows/new-a-fundamental-stage.mjs',
+    'scripts/windows/test-new-a-fundamental-stage.mjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_push_ui.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_role_facade_candidate.test.cjs',
+    'tests/test_new_a_detection_output.py',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+    'weak-early-beta-gate/src/new-a-member-release.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak_early_beta/new_a/detection_output.py',
+    'weak_early_beta/new_a/fundamental_mixed_origin.py',
+    'weak_early_beta/new_a/fundamental_publication_origin.py',
+    'weak_early_beta/new_a/fundamental_unpublished_origin.py',
+    'weak_early_beta/new_a/run.py',
+})
+_NOTICE_PRODUCT_SHA256 = '87cb29aa2ab156e0ac7ab6bf447e899428291b962a7d991308fee08d4996cd41'
+_NOTICE_CONTINUITY_PATH = 'weak_early_beta/new_a/member_release_continuity.py'
+_NOTICE_CONTINUITY_BEFORE = b"REVIEW_SCHEMAS = frozenset({REVIEW_SCHEMA,'NEW_A_MEMBER_INTERNAL_CONTINUITY_AND_DETECTION_OUTPUT_REVIEW_V1'})"
+_NOTICE_CONTINUITY_AFTER = b"REVIEW_SCHEMAS = frozenset({REVIEW_SCHEMA,'NEW_A_MEMBER_INTERNAL_CONTINUITY_AND_DETECTION_OUTPUT_REVIEW_V1','NEW_A_MEMBER_NOTIFICATION_CONCURRENT_RELEASE_REVIEW_V1'})"
+
+def _check_notice_successor(repo, baseline, candidate):
+    if (baseline != _NOTICE_BASELINE or len(_NOTICE_PRODUCT_PATHS) != 18 or len(_SUCCESSOR_REVIEW_PATHS) != 4
+            or len(_NOTICE_REVIEW_PATHS) != 7 or not _NOTICE_ADDITIONS < _NOTICE_PRODUCT_PATHS
+            or _NOTICE_PRODUCT_PATHS & (_NOTICE_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG} | _NOTICE_DEFERRED_AND_DECODER_PATHS)
+            or not re.fullmatch(r'[a-f0-9]{40}', _NOTICE_COMPONENT or '')
+            or not re.fullmatch(r'[a-f0-9]{64}', _NOTICE_PRODUCT_SHA256 or '')):
+        raise ValueError('Notification-only product and separate review scope are not pinned')
+    for commit in (candidate, _NOTICE_COMPONENT):
+        header = git(repo, '--no-replace-objects', 'cat-file', 'commit', commit).partition(b'\n\n')[0]
+        if [line for line in header.split(b'\n') if line.startswith(b'parent ')] != [b'parent ' + baseline.encode()]:
+            raise ValueError('Notification-only release requires the exact single Git parent')
+    component_paths = _successor_paths(repo, baseline, _NOTICE_COMPONENT, allowed_additions=_NOTICE_ADDITIONS)
+    candidate_paths = _successor_paths(repo, baseline, candidate, allowed_additions=_NOTICE_ADDITIONS)
+    if component_paths != _NOTICE_PRODUCT_PATHS or candidate_paths != _NOTICE_PRODUCT_PATHS | _NOTICE_REVIEW_PATHS:
+        raise ValueError('Notification-only release differs from the exact product and review scope')
+    if any(_product_digest(repo, commit, _NOTICE_PRODUCT_PATHS) != _NOTICE_PRODUCT_SHA256
+            for commit in (_NOTICE_COMPONENT, candidate)):
+        raise ValueError('Notification-only release differs from the exact reviewed component bytes')
+    before = git(repo, 'show', f'{baseline}:{_NOTICE_CONTINUITY_PATH}')
+    after = git(repo, 'show', f'{candidate}:{_NOTICE_CONTINUITY_PATH}')
+    if before.count(_NOTICE_CONTINUITY_BEFORE) != 1 or after != before.replace(_NOTICE_CONTINUITY_BEFORE, _NOTICE_CONTINUITY_AFTER):
+        raise ValueError('Notification continuity may add only its exact schema enumeration')
+
+_RESTORED_NOTIFICATION_BASELINE = '1966c49828ff85be66ea040a69e12f355821e83d'
+_RESTORED_NOTIFICATION_COMPONENT = 'a16072b3d29fdb692340c40bc5cba44e9cc91af2'
+_RESTORED_NOTIFICATION_CHAIN_PATHS = frozenset({
+    'weak_early_beta/new_a/release_restoration_chain.py',
+    'tests/test_new_a_release_restoration_chain.py',
+})
+_RESTORED_NOTIFICATION_COMPONENT_PATHS = _INTERNAL_CONTINUITY_PRODUCT_PATHS | _NOTICE_PRODUCT_PATHS | _NOTICE_REVIEW_PATHS
+_RESTORED_NOTIFICATION_PATHS = _RESTORED_NOTIFICATION_COMPONENT_PATHS | _RESTORED_NOTIFICATION_CHAIN_PATHS
+_RESTORED_NOTIFICATION_STABLE_PATHS = _RESTORED_NOTIFICATION_COMPONENT_PATHS - _NOTICE_REVIEW_PATHS
+_RESTORED_NOTIFICATION_STABLE_SHA256 = 'f73b40f27e2543346d2b2978d6b3fc95c7b61fb64035f336c9f3fcad8803ca4f'
+_RESTORED_NOTIFICATION_ADDITIONS = _INTERNAL_CONTINUITY_ADDITIONS | _NOTICE_ADDITIONS | _RESTORED_NOTIFICATION_CHAIN_PATHS
+# Exact reviewed core blobs are installed only after the parallel core review.
+# An unfinished registration must fail closed, never infer a future core SHA.
+_RESTORED_NOTIFICATION_CORE_BLOBS = {
+    'weak_early_beta/new_a/member_ordinary_acceptance.py': '85b6fe28cdac6e943706391a7f9c53001b16b1de',
+    'weak_early_beta/new_a/member_release_continuity.py': '926f5ccde50c15c6fcc3942207a4768a437e11bf',
+    'weak_early_beta/new_a/release_restoration_chain.py': '00a63a154fdd208edb70f830402c5e42c9812e19',
+    'tests/test_new_a_release_restoration_chain.py': 'e68949376797dfbf6df5a2394b969965dd37968e',
+}
+
+
+def _regular_blob_map(repo, commit, paths):
+    records = git(repo, '--no-replace-objects', 'ls-tree', '-z', commit, '--', *sorted(paths)).split(b'\0')
+    if records[-1] != b'':
+        raise ValueError('Restored notification regular full-OID inventory is truncated')
+    found = {}
+    for record in records[:-1]:
+        metadata, separator, name = record.partition(b'\t')
+        fields = metadata.split()
+        path = name.decode('utf-8')
+        if (not separator or len(fields) != 3 or fields[:2] != [b'100644',b'blob']
+                or re.fullmatch(b'[a-f0-9]{40}',fields[2]) is None or fields[2] == b'0'*40
+                or path not in paths or path in found):
+            raise ValueError('Restored notification requires exact regular blobs and full OIDs')
+        found[path] = fields[2].decode('ascii')
+    if set(found) != set(paths):
+        raise ValueError('Restored notification regular full-OID inventory differs')
+    return found
+
+
+def _check_restored_notification_successor(repo, baseline, candidate):
+    core_paths = {'weak_early_beta/new_a/member_ordinary_acceptance.py',
+                  'weak_early_beta/new_a/member_release_continuity.py'} | _RESTORED_NOTIFICATION_CHAIN_PATHS
+    if (baseline != _RESTORED_NOTIFICATION_BASELINE or len(_RESTORED_NOTIFICATION_PATHS) != 44
+            or len(_RESTORED_NOTIFICATION_STABLE_PATHS) != 35 or len(_SUCCESSOR_REVIEW_PATHS) != 4
+            or len(_NOTICE_REVIEW_PATHS) != 7 or set(_RESTORED_NOTIFICATION_CORE_BLOBS) != core_paths
+            or any(re.fullmatch(r'[a-f0-9]{40}',str(value)) is None or value == '0'*40
+                   for value in _RESTORED_NOTIFICATION_CORE_BLOBS.values())):
+        raise ValueError('Restored notification exact reviewed core blobs are not pinned')
+    header = git(repo,'--no-replace-objects','cat-file','commit',candidate).partition(b'\n\n')[0]
+    if [line for line in header.split(b'\n') if line.startswith(b'parent ')] != [b'parent '+baseline.encode()]:
+        raise ValueError('Restored notification requires the exact single Git parent')
+    component_paths = _successor_paths(repo,baseline,_RESTORED_NOTIFICATION_COMPONENT,
+        allowed_additions=_RESTORED_NOTIFICATION_ADDITIONS)
+    candidate_paths = _successor_paths(repo,baseline,candidate,allowed_additions=_RESTORED_NOTIFICATION_ADDITIONS)
+    if component_paths != _RESTORED_NOTIFICATION_COMPONENT_PATHS or candidate_paths != _RESTORED_NOTIFICATION_PATHS:
+        raise ValueError('Restored notification differs from the exact combined source scope')
+    component = _regular_blob_map(repo,_RESTORED_NOTIFICATION_COMPONENT,_RESTORED_NOTIFICATION_COMPONENT_PATHS)
+    proposed = _regular_blob_map(repo,candidate,_RESTORED_NOTIFICATION_PATHS)
+    if (any(proposed[path] != component[path] for path in _RESTORED_NOTIFICATION_STABLE_PATHS)
+            or any(proposed[path] != oid for path,oid in _RESTORED_NOTIFICATION_CORE_BLOBS.items())
+            or any(_product_digest(repo,commit,_RESTORED_NOTIFICATION_STABLE_PATHS) != _RESTORED_NOTIFICATION_STABLE_SHA256
+                   for commit in (_RESTORED_NOTIFICATION_COMPONENT,candidate))
+            or _product_digest(repo,candidate,_NOTICE_PRODUCT_PATHS) != _NOTICE_PRODUCT_SHA256):
+        raise ValueError('Restored notification reviewed product/core blob bytes differ')
+    for path,oid in _RESTORED_NOTIFICATION_CORE_BLOBS.items():
+        data = git(repo,'show',f'{candidate}:{path}')
+        actual_oid = hashlib.sha1(b'blob '+str(len(data)).encode('ascii')+b'\0'+data).hexdigest()
+        if actual_oid != oid:
+            raise ValueError('Restored notification reviewed core blob object is missing or differs')
+    for path in sorted(_NOTICE_DEFERRED_AND_DECODER_PATHS | acceptance.AUTH_FILES | {CONFIG}):
+        if git(repo,'show',f'{candidate}:{path}') != git(repo,'show',f'{_RESTORED_NOTIFICATION_COMPONENT}:{path}'):
+            raise ValueError('Restored notification changes authorization, decoder, UI or shared research')
+
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _MARKET_CALENDAR_BASELINE:
+    if baseline == _NOTICE_BASELINE:
+        _check_notice_successor(repo, baseline, candidate)
+        schema = NOTICE_REVIEW_SCHEMA
+    elif baseline == _CONTINUITY_BASELINE:
+        if not re.fullmatch(r'[a-f0-9]{64}', _CONTINUITY_PRODUCT_SHA256 or ''):
+            raise ValueError('Continuity product bytes are not pinned')
+        header = git(repo, '--no-replace-objects', 'cat-file', 'commit', candidate).partition(b'\n\n')[0]
+        if [line for line in header.split(b'\n') if line.startswith(b'parent ')] != [b'parent '+baseline.encode()]:
+            raise ValueError('Continuity requires the exact single Git parent')
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_CONTINUITY_ADDITIONS | _INTERNAL_CONTINUITY_ADDITIONS | _RESTORED_NOTIFICATION_ADDITIONS)
+        if paths == _RESTORED_NOTIFICATION_PATHS:
+            _check_restored_notification_successor(repo,baseline,candidate)
+            schema = RESTORED_NOTICE_REVIEW_SCHEMA
+        elif paths == _INTERNAL_CONTINUITY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            if not re.fullmatch(r'[a-f0-9]{64}',_INTERNAL_CONTINUITY_PRODUCT_SHA256 or '') or _product_digest(repo,candidate,_INTERNAL_CONTINUITY_PRODUCT_PATHS) != _INTERNAL_CONTINUITY_PRODUCT_SHA256:
+                raise ValueError('Internal continuity differs from the exact reviewed bytes')
+            schema = INTERNAL_CONTINUITY_REVIEW_SCHEMA
+        elif paths == _CONTINUITY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            if _product_digest(repo, candidate, _CONTINUITY_PRODUCT_PATHS) != _CONTINUITY_PRODUCT_SHA256:
+                raise ValueError('Continuity differs from the reviewed bytes')
+            schema = CONTINUITY_REVIEW_SCHEMA
+        else:
+            raise ValueError('Continuity differs from the exact reviewed source scope')
+    elif baseline == _MARKET_CALENDAR_BASELINE:
         if (not _MARKET_CALENDAR_PRODUCT_PATHS or not _MARKET_CALENDAR_ADDITIONS < _MARKET_CALENDAR_PRODUCT_PATHS
                 or _MARKET_CALENDAR_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
                 or not re.fullmatch(r"[a-f0-9]{64}", _MARKET_CALENDAR_PRODUCT_SHA256 or "")):
@@ -2668,12 +2920,28 @@ def _member_successor(repo, baseline, candidate):
         "accepted_owner_source": baseline,
         "candidate_source": candidate,
         "reviewed_diff_sha256": hashlib.sha256(delta).hexdigest(),
-        "member_database_id": (LIVE_VIEW_BINDING if schema in {LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
+        "member_database_id": (LIVE_VIEW_BINDING if schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA, RESTORED_NOTICE_REVIEW_SCHEMA, LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
         "member_support_configured": True,
         "owner_only_gate_preserved": True,
         **({"member_audience": "role_only"} if schema in _ROLE_ONLY_SUCCESSOR_SCHEMAS else {}),
         **({"member_audience": "tiered"} if schema in TIERED_SUCCESSOR_SCHEMAS else {}),
         **({"reviewed_runner_commit": _JOURNAL_REVIEWED_RUNNER} if schema == JOURNAL_REVIEW_SCHEMA else {}),
+        **({"transition_kind":"reviewed_worker", "unchanged_auth_sha256":
+             hashlib.sha256(json.dumps({name:hashlib.sha256(git(repo,'show',f'{candidate}:{name}')).hexdigest()
+                for name in sorted(acceptance.AUTH_FILES)},sort_keys=True,separators=(',',':')).encode()).hexdigest()}
+           if schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, NOTICE_REVIEW_SCHEMA, RESTORED_NOTICE_REVIEW_SCHEMA} else {}),
+        **({"internal_only":True,"frontend_blobs_unchanged":True,"shared_research_procedure_unchanged":True,
+            "independent_detection_repair_component":_INTERNAL_REPAIR_COMPONENT}
+           if schema == INTERNAL_CONTINUITY_REVIEW_SCHEMA else {}),
+        **({'notification_only':True,'frontend_blobs_unchanged':True,'shared_research_procedure_unchanged':True,
+            'notification_component_source':_NOTICE_COMPONENT,'notification_component_paths':sorted(_NOTICE_PRODUCT_PATHS)}
+           if schema == NOTICE_REVIEW_SCHEMA else {}),
+        **({'restored_continuity':True,'restoration_chain_required':True,
+            'restoration_chain_schema':'NEW_A_NORMAL_RESTORATION_CHAIN_V1',
+            'frontend_blobs_unchanged':True,'shared_research_procedure_unchanged':True,
+            'notification_component_source':_NOTICE_COMPONENT,'notification_component_paths':sorted(_NOTICE_PRODUCT_PATHS),
+            'internal_continuity_component_source':_NOTICE_BASELINE}
+           if schema == RESTORED_NOTICE_REVIEW_SCHEMA else {}),
     }
 
 
@@ -2714,7 +2982,7 @@ def review_member_release_source(repo, baseline, candidate):
         elif baseline == _STATE_STORAGE_BASELINE:
             expected_config = _state_storage_config(baseline_config_bytes)
         if (expected_config != candidate_config_bytes or common_config.get("name") != acceptance.SERVICE
-                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline == _MARKET_CALENDAR_BASELINE else MEMBER_BINDING]):
+                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline in {_CONTINUITY_BASELINE,_MARKET_CALENDAR_BASELINE,_NOTICE_BASELINE} else MEMBER_BINDING]):
             raise ValueError("Member successor changes the approved Worker configuration or member D1")
         if (baseline in {_JOURNAL_BASELINE, _FUNDAMENTAL_POPUP_BASELINE, _FUNDAMENTAL_IMPACT_BASELINE,
                          _CLOUD_UI_BASELINE, _CLOUD_UI_POLISH_BASELINE, _CLOUD_OWNER_REFERENCE_BASELINE,
@@ -2722,7 +2990,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_MARKET_CALENDAR_BASELINE, _LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_NOTICE_BASELINE, _MARKET_CALENDAR_BASELINE, _LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

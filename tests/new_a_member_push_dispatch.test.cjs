@@ -207,6 +207,32 @@ test('no dispatch or reservation through a missing, shared or aliased state bind
   assert.deepEqual(f.state.posts, []);
 });
 
+test('a valid finite member-view overlap cannot reserve a batch, look up recipients, or send', async t => {
+  const f=await fixture(t); f.issue([f.admin,await f.device(1)]);
+  f.member.exec(read('member-migrations/0009_new_a_member_runner_transition.sql'));
+  const oldSource='a'.repeat(40),oldVersion='00000000-0000-4000-8000-000000000099';
+  f.member.prepare('UPDATE new_a_member_release_policy SET source_commit=?,worker_version_id=?').run(oldSource,oldVersion);
+  const marker=f.member.prepare('SELECT * FROM private_projection_ready').get();
+  const row={singleton:1,transition_kind:'runner_only',old_policy_revision:1,
+    old_source_commit:oldSource,old_worker_version_id:oldVersion,new_source_commit:build.source_commit,
+    new_worker_version_id:version,old_build_sha256:build.build_input_sha256,new_build_sha256:build.build_input_sha256,
+    owner_database_id:'e0cdb3a7-b682-4db8-96ac-f2afcc9c23cb',member_database_id:'b2dd18ff-3424-4132-8d38-f10596902d8a',
+    state_database_id:'7f3ee8d9-f935-44c9-b27b-1f4166e27767',approved_review_sha256:'a'.repeat(64),
+    approval_message_sha256:'b'.repeat(64),unchanged_auth_sha256:'c'.repeat(64),
+    starts_at_ms:f.state.now-1000,expires_at_ms:f.state.now+600000,
+    projection_identity:marker.identity,projection_digest:marker.digest};
+  const keys=Object.keys(row);
+  f.member.prepare('INSERT INTO new_a_member_runner_transition ('+keys.join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')')
+    .run(...Object.values(row));
+  const eligibility=await context.run(f.state,()=>load('new-a-member-release').memberReleaseScope(
+    f.env.CLOUD_MEMBER_DB,build,f.env.CLOUD_VERSION_METADATA,ownerId,'premium',true));
+  assert.equal(eligibility,'continuity');
+  assert.equal((await f.run()).status,409);
+  assert.equal(f.used(token),f.state.now,'preserve the existing one-use capability burn even on release refusal');
+  assert.deepEqual(f.receipts(),[]);
+  assert.deepEqual(f.state.roles,[]);assert.deepEqual(f.state.posts,[]);assert.deepEqual(f.state.messages,[]);
+});
+
 test('a release switch stops subsequent state reservations in the same batch', async t => {
   const f = await fixture(t);
   f.issue([await f.device(1), await f.device(2)]);

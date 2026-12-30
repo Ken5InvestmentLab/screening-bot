@@ -283,9 +283,17 @@ function routeMemberView(
     },
   }, env.SESSION_SECRET);
   return roleFacade(request, env, denial, services,
-    (subject, tier) => {
+    async (subject, tier) => {
       // A freshly verified owner retains access during a public release cutover.
-      if (verifiedOwner === subject && tier === 'premium') return Promise.resolve('enabled' as const);
-      return memberReleaseScope(env.CLOUD_MEMBER_DB, build, env.CLOUD_VERSION_METADATA, subject, tier);
+      if (verifiedOwner === subject && tier === 'premium') {
+        // Preserve the pre-existing fresh-owner capability independently of
+        // public policy. A live overlap only narrows its push UI to read-only.
+        if (request.headers.has('x-cloud-member-push')
+          && await memberReleaseScope(env.CLOUD_MEMBER_DB, build, env.CLOUD_VERSION_METADATA, subject, tier, true) === 'continuity') {
+          return 'continuity' as const;
+        }
+        return 'enabled' as const;
+      }
+      return memberReleaseScope(env.CLOUD_MEMBER_DB, build, env.CLOUD_VERSION_METADATA, subject, tier, true);
     }, observe);
 }

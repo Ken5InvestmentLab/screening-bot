@@ -1,5 +1,18 @@
 # Cloud gate publication
 
+## Internal continuity with the original UI
+
+The initial internal continuity release keeps all frontend source bytes and the
+synchronized research procedure unchanged. Its `cloud-deploy-continuity-<SHA12>`
+tag uploads an unpublished version; this is not normal deployment success.
+Use the separately reviewed finite host and exact old/new Worker, 3DB and READY.
+Preserve roles, subject/session isolation, campaign deadlines and notification
+eligibility. Intentional OFF/canary wins. Follow `CLOUD_INTERNAL_CONTINUITY_RELEASE.md`.
+Legacy runner tags must stop before upload until their host is updated. Historical
+CI and explicit normal maintenance tags keep their existing contracts below.
+
+## Existing normal deployment and recovery
+
 - The dedicated `cloud-deploy-*` tag workflow uses `npm run deploy:guarded`. It checks the latest `research/weak-early-beta` SHA and the prepared source/asset hash before each attempt. Preserve the existing Worker target, authentication, `keep_vars` and release/canonical checks.
 - The guard waits programmatically for an explicitly matching official Workers Assets upload incident, up to 40 minutes. Only a failed, unpublished assets-upload-session may receive one additional attempt after provider recovery. Authentication failures, ambiguous publication and script/publication failures never authorize a retry. Do not restart detection, analysis or notifications to recover publication.
 - Read `CLOUD_DEPLOY_PHASE_V1`, the job summary and the optional `cloud-publication-checkpoint` artifact when publication stops. Diagnostic summary/artifact storage must not override the required deploy and live-health results. If only artifact retention failed after both succeeded, verify the exact SHA/version and resume unsent notification/receipt stages without redeploying. A timeout is a preserved incomplete stage, not permission to restart the daily runner.

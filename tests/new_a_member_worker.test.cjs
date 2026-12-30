@@ -1969,3 +1969,152 @@ test('completed references preserve V3 availability and never fall back to V2', 
 });
 
 }
+
+function runnerTransitionFixture(t) {
+  const f = productionFixture(t);
+  f.migrate();
+  f.memberDb.db.exec(loadSql('member-migrations/0009_new_a_member_runner_transition.sql'));
+  f.env.CLOUD_MEMBER_AUDIENCE = 'tiered';
+  const oldSource = 'c'.repeat(40), oldVersion = '12345678-1234-4123-8123-123456789abc';
+  f.setPolicy('enabled', { source: oldSource, version: oldVersion });
+  const policy = f.memberDb.db.prepare('SELECT * FROM new_a_member_release_policy').get();
+  const marker = f.memberDb.db.prepare('SELECT * FROM private_projection_ready').get();
+  const build = workerModules.load('operational-build.generated').operationalBuild;
+  const row = { singleton:1, transition_kind:'runner_only', old_policy_revision:policy.revision, old_source_commit:oldSource,
+    old_worker_version_id:oldVersion, new_source_commit:sourceCommit, new_worker_version_id:workerVersion,
+    old_build_sha256:build.build_input_sha256, new_build_sha256:build.build_input_sha256,
+    owner_database_id:'e0cdb3a7-b682-4db8-96ac-f2afcc9c23cb',
+    member_database_id:'b2dd18ff-3424-4132-8d38-f10596902d8a',
+    state_database_id:'7f3ee8d9-f935-44c9-b27b-1f4166e27767',
+    approved_review_sha256:'a'.repeat(64), approval_message_sha256:'b'.repeat(64), unchanged_auth_sha256:'c'.repeat(64),
+    starts_at_ms:clock.now - 1000, expires_at_ms:clock.now + 600000,
+    projection_identity:marker.identity, projection_digest:marker.digest };
+  const keys = Object.keys(row);
+  f.memberDb.db.prepare('INSERT INTO new_a_member_runner_transition (' + keys.join(',') + ') VALUES ('
+    + keys.map(() => '?').join(',') + ')').run(...Object.values(row));
+  return { ...f, row, build, oldSource, oldVersion };
+}
+
+test('finite same-build overlap keeps both exact releases available and preserves every identity boundary', async t => {
+  const f = runnerTransitionFixture(t);
+  const scope = workerModules.load('new-a-member-release').memberReleaseScope;
+  assert.equal(await scope(f.env.CLOUD_MEMBER_DB,{...f.build,source_commit:f.oldSource},
+    {id:f.oldVersion,tag:f.oldSource},allowed),'enabled','old Worker keeps its unchanged ordinary policy');
+  for (const user of [allowed,denied]) {
+    assert.equal((await f.call(documentPath,user)).status,200);
+    assert.equal((await f.call('/weak_early_beta_settings.html',user)).status,200);
+    assert.equal((await f.call('/weak_early_beta_analytics.html',user)).status,200);
+    assert.equal((await f.call('/api/cloud/new-a-finite/input/manifest.json',user)).status,403);
+  }
+  assert.equal((await f.call(preferences,allowed)).status,200);
+  assert.equal((await f.call(preferences,denied)).status,403,'Free still needs its exact member session');
+  assert.equal((await f.call(dashboard,allowed)).status,200);
+  assert.equal((await f.call(dashboard,denied)).status,403);
+  assert.equal((await f.call(history,denied)).status,200);
+  assert.equal((await f.call(history)).status,401);
+  assert.equal((await f.call(documentPath)).status,302);
+  assert.equal(f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_member_settings').get().n,0);
+  f.setPolicy('enabled');
+  assert.equal((await f.call(documentPath,allowed)).status,200,'final ordinary policy needs no overlap');
+  f.memberDb.db.exec('DELETE FROM new_a_member_runner_transition');
+  assert.equal((await f.call(documentPath,allowed)).status,200);
+});
+
+test('overlap expires, cannot authorize other builds, and loses immediately to OFF, canary or changed primary evidence', async t => {
+  const f = runnerTransitionFixture(t);
+  for (const [field,value] of [ ['old_policy_revision',99], ['new_source_commit','d'.repeat(40)],
+    ['new_worker_version_id','99999999-9999-4999-8999-999999999999'],
+    ['projection_digest','f'.repeat(64)] ]) {
+    f.memberDb.db.prepare('UPDATE new_a_member_runner_transition SET '+field+'=?').run(value);
+    assert.equal((await f.call(documentPath,allowed)).status,403,field);
+    f.memberDb.db.prepare('UPDATE new_a_member_runner_transition SET '+field+'=?').run(f.row[field]);
+  }
+  const scope = workerModules.load('new-a-member-release').memberReleaseScope;
+  assert.equal(await scope(f.env.CLOUD_MEMBER_DB,{...f.build,build_input_sha256:'f'.repeat(64)},
+    f.env.CLOUD_VERSION_METADATA,allowed),false);
+  const originalNow = clock.now;
+  try {
+    clock.now=f.row.starts_at_ms-1; assert.equal((await f.call(documentPath,allowed)).status,403);
+    clock.now=f.row.expires_at_ms; assert.equal((await f.call(documentPath,allowed)).status,403);
+  } finally {clock.now=originalNow;}
+  f.setPolicy('off',{source:f.oldSource,version:f.oldVersion});
+  assert.equal((await f.call(documentPath,allowed)).status,403);
+  f.setPolicy('canary',{source:f.oldSource,version:f.oldVersion,nonce:'a'.repeat(64),tag:'b'.repeat(64),freeTag:'c'.repeat(64)});
+  assert.equal((await f.call(documentPath,allowed)).status,403);
+  f.setPolicy('enabled',{source:f.oldSource,version:f.oldVersion});
+  assert.equal((await f.call(documentPath,allowed)).status,403,'a changed ordinary revision cannot reuse the overlap');
+});
+
+test('view continuity never supplies sending eligibility or opens notification settings operations', async t => {
+  const f = runnerTransitionFixture(t);
+  f.stateDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
+  const scope = workerModules.load('new-a-member-release').memberReleaseScope;
+  assert.equal(await scope(f.env.CLOUD_MEMBER_DB,f.build,f.env.CLOUD_VERSION_METADATA,allowed),false);
+  assert.equal(await scope(f.env.CLOUD_MEMBER_DB,f.build,f.env.CLOUD_VERSION_METADATA,allowed,'premium',true),'continuity');
+  for (const user of [owner,allowed,denied]) for (const method of ['GET','HEAD','PUT']) {
+    const original=await f.request(preferences,user,production);
+    const headers=new Headers(original.headers);headers.set('x-cloud-member-push','v1');
+    headers.set('x-cloud-member-session',(await f.call(sessionPath,user)).headers.get('x-cloud-member-session'));
+    const response=await worker.fetch(new Request(original,{method,headers,
+      ...(method==='PUT'?{body:JSON.stringify({action:'test'})}:{})}),f.env);
+    if(method==='PUT') {
+      assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:'member_service_unavailable'});
+    } else {
+      assert.equal(response.status,200);assert.equal(response.headers.get('x-cloud-member-read-only'),'true');
+      if(method==='GET')assert.equal((await response.json()).device,'absent');
+      else assert.equal(await response.text(),'');
+    }
+  }
+  assert.equal(f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_member_settings').get().n,0);
+});
+
+test('reviewed first-install Worker overlap and final-primary races fail safely',async t=>{
+  for(const race of ['deadline','ready','off','unchanged'])await t.test(race,async t=>{
+    const f=runnerTransitionFixture(t);
+    f.memberDb.db.prepare("UPDATE new_a_member_runner_transition SET transition_kind='reviewed_worker',old_build_sha256=?")
+      .run('8'.repeat(64));
+    const base=f.env.CLOUD_MEMBER_DB;let reads=0;const originalNow=clock.now;
+    f.env.CLOUD_MEMBER_DB={withSession(constraint){const session=base.withSession(constraint);return {prepare(sql){
+      const statement=session.prepare(sql);
+      if(!sql.includes('FROM new_a_member_runner_transition'))return statement;
+      return {...statement,first:async()=>{
+        if(++reads===2){
+          if(race==='deadline')clock.now=f.row.expires_at_ms;
+          if(race==='ready')f.memberDb.db.prepare('UPDATE private_projection_ready SET digest=?').run('7'.repeat(64));
+          if(race==='off')f.memberDb.db.exec("UPDATE new_a_member_release_policy SET mode='off',revision=revision+1");
+        }
+        return statement.first();
+      }};
+    }};}};
+    try {assert.equal((await f.call(documentPath,allowed)).status,race==='unchanged'?200:403);}
+    finally {clock.now=originalNow;}
+  });
+});
+
+
+test('JST midnight and holiday rollover retain the selected generation and finalized policy', async t => {
+  const previous = clock.now; t.after(() => { clock.now = previous; });
+  clock.now = Date.parse('2026-12-30T23:59:40+09:00');
+  const f = runnerTransitionFixture(t);
+  const originalReady = f.memberDb.db.prepare('SELECT * FROM private_projection_ready').get();
+  const source = JSON.parse(originalReady.identity);
+  const beforeSettings = f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_member_settings').get().n;
+  for (const at of ['2026-12-30T23:59:55+09:00','2026-12-31T00:00:05+09:00']) {
+    clock.now = Date.parse(at);
+    for (const user of [allowed,denied]) {
+      assert.equal((await f.call('/weak_early_beta_settings.html',user)).status,200);
+      assert.equal((await f.call(history,user)).status,200);
+      assert.equal((await f.call('/api/cloud/new-a-finite/input/manifest.json',user)).status,403);
+    }
+  }
+  f.setPolicy('enabled'); f.memberDb.db.exec('DELETE FROM new_a_member_runner_transition');
+  for (const at of ['2026-12-31T00:00:10+09:00','2027-01-01T00:00:05+09:00','2027-01-04T09:00:00+09:00']) {
+    clock.now = Date.parse(at);
+    assert.equal((await f.call('/weak_early_beta_settings.html',allowed)).status,200);
+    assert.equal((await f.call(history,allowed)).status,200);
+    assert.equal((await f.call('/api/cloud/new-a-finite/input/manifest.json',allowed)).status,403);
+    assert.deepEqual(f.memberDb.db.prepare('SELECT * FROM private_projection_ready').get(),originalReady);
+    assert.equal(JSON.parse(originalReady.identity).as_of,source.as_of);
+  }
+  assert.equal(f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_member_settings').get().n,beforeSettings);
+});

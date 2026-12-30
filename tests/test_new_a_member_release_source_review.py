@@ -41,6 +41,39 @@ class MarketCalendarSuccessorTests(unittest.TestCase):
               self.assertRaisesRegex(ValueError, 'not pinned')):
             review._member_successor(Path('.'), review._MARKET_CALENDAR_BASELINE, AFTER)
 
+
+class ContinuitySourceReviewTests(unittest.TestCase):
+    def test_internal_stage_requires_exact_scope_and_excludes_deferred_ui_and_procedure(self):
+        parent=b'parent '+review._CONTINUITY_BASELINE.encode()+b'\n\nfixture'
+        expected=review._INTERNAL_CONTINUITY_PRODUCT_PATHS|review._SUCCESSOR_REVIEW_PATHS
+        self.assertFalse(any(p.startswith(('weak-early-beta-gate/scripts/new-a-ui-source/',
+            'scripts/windows/cloud-premium-references/')) for p in expected))
+        self.assertFalse(review._INTERNAL_CONTINUITY_PRODUCT_PATHS & (review.acceptance.AUTH_FILES|{review.CONFIG}))
+        with (patch.object(review,'git',return_value=parent),patch.object(review,'_successor_paths',return_value=expected),
+              patch.object(review,'_product_digest',return_value=review._INTERNAL_CONTINUITY_PRODUCT_SHA256)):
+            result=review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        self.assertEqual(result['schema'],review.INTERNAL_CONTINUITY_REVIEW_SCHEMA)
+        self.assertTrue(result['internal_only'] and result['frontend_blobs_unchanged'] and result['shared_research_procedure_unchanged'])
+        self.assertEqual(result['independent_detection_repair_component'],'fe8a5843aba2c9414a3c01c3e5d73e0e92656e1c')
+        with (patch.object(review,'git',return_value=parent),patch.object(review,'_successor_paths',return_value=expected),
+              patch.object(review,'_product_digest',return_value='f'*64),self.assertRaisesRegex(ValueError,'reviewed bytes')):
+            review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        for addition in ['index.js','weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+            'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md']:
+            with (self.subTest(addition=addition),patch.object(review,'git',return_value=parent),
+                  patch.object(review,'_successor_paths',return_value=expected|{addition}),self.assertRaisesRegex(ValueError,'source scope')):
+                review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+
+    def test_continuity_never_accepts_unpinned_or_widened_source_scope(self):
+        with patch.object(review,'_CONTINUITY_PRODUCT_SHA256',None),self.assertRaisesRegex(ValueError,'not pinned'):
+            review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        parent=b'parent '+review._CONTINUITY_BASELINE.encode()+b'\n\nfixture'
+        forbidden=review._CONTINUITY_PRODUCT_PATHS|review._SUCCESSOR_REVIEW_PATHS|{'index.js'}
+        with (patch.object(review,'_CONTINUITY_PRODUCT_SHA256','f'*64),patch.object(review,'git',return_value=parent),
+            patch.object(review,'_successor_paths',return_value=forbidden),self.assertRaisesRegex(ValueError,'source scope')):
+            review._member_successor(Path('.'),review._CONTINUITY_BASELINE,AFTER)
+        self.assertFalse(review._CONTINUITY_PRODUCT_PATHS & review.acceptance.AUTH_FILES)
+
 NEW_ENTRY = (b"import {memberRouteCandidate} from './new-a-role-integration';\n" + OLD_ENTRY).replace(
     b"if (denied) return denied;",
     b"if (denied) return (await memberRouteCandidate(request, env, denied, operationalBuild)) ?? denied;",

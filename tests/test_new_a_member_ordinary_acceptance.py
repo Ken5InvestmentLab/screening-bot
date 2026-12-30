@@ -29,6 +29,12 @@ class LiveViewHandoverTests(unittest.TestCase):
         self.assertEqual(member.MEMBER_SUCCESSORS[member.LIVE_VIEW_REVIEW_SCHEMA], member.MARKET_CALENDAR_REVIEW_SCHEMA)
         self.assertIn(member.MARKET_CALENDAR_REVIEW_SCHEMA, member.VERSION_BOUND_HANDOVERS)
 
+    def test_continuity_is_a_new_contract_and_cannot_turn_an_off_proof_into_access(self):
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.MARKET_CALENDAR_REVIEW_SCHEMA],member.INTERNAL_CONTINUITY_REVIEW_SCHEMA)
+        self.assertIn(member.CONTINUITY_REVIEW_SCHEMA,member.VERSION_BOUND_HANDOVERS)
+        with self.assertRaises(ValueError):
+            self.inspect(schema=member.CONTINUITY_REVIEW_SCHEMA)
+
     def setUp(self):
         self.schema = member.LIVE_VIEW_REVIEW_SCHEMA
         self.prior_id = MEMBER_BINDING["database_id"]

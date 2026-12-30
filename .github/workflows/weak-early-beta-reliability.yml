@@ -63,6 +63,7 @@ jobs:
         # The continuation suite imports the existing runner cases; run each once.
         run: >-
           node --test tests/cloud_deploy_recovery.test.mjs
+          tests/cloud_version_upload.test.mjs
           scripts/windows/test-weak-early-beta-point-in-time-post.mjs
           scripts/windows/test-weak-early-beta-daily-runner.mjs
           scripts/windows/test-weak-early-beta-run-journal.mjs
@@ -101,3 +102,5 @@ jobs:
           tests.test_new_a_unpublished_delivery tests.test_new_a_wrangler_response tests.test_new_a_member_publisher
           tests.test_new_a_late_notifications tests.test_new_a_late_delivery
           tests.test_new_a_member_release_source_review tests.test_new_a_member_ordinary_acceptance
+          tests.test_new_a_member_release_continuity
+          tests.test_new_a_detection_output tests.test_new_a_fundamental_mixed_origin tests.test_new_a_fundamental_publication_origin

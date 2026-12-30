@@ -50,7 +50,7 @@ from .member_release_source_review import (
     RETAINED_RUNTIME_REVIEW_SCHEMA,
     EVIDENCE_DATA_REVIEW_SCHEMA,
     LIVE_VIEW_BINDING, MEMBER_BINDING, _LIVE_VIEW_BASELINE,
-    LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA,
+    LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA, CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -154,6 +154,7 @@ MEMBER_SUCCESSORS = {
     RETAINED_RUNTIME_REVIEW_SCHEMA: EVIDENCE_DATA_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA: LIVE_VIEW_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA: MARKET_CALENDAR_REVIEW_SCHEMA,
+    MARKET_CALENDAR_REVIEW_SCHEMA: INTERNAL_CONTINUITY_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA: NOTIFICATION_RESUME_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA: STATE_STORAGE_REVIEW_SCHEMA,
     EVENT_DISPLAY_REVIEW_SCHEMA: FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -359,8 +360,12 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
 
 
 def _normal_evidence(source, target, member_database_id, ci, deployment, policy, as_of, *, live, handover=None,
-                     source_review_schema=JOURNAL_REVIEW_SCHEMA, restored=None):
-    checked_ci(ci, source)
+                     source_review_schema=JOURNAL_REVIEW_SCHEMA, restored=None, exact_source_review=None):
+    if source_review_schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA}:
+        from .member_release_continuity import checked_upload_ci
+        checked_upload_ci(ci,source)
+    else:
+        checked_ci(ci, source)
     transition.checked_normal_deployment(source, target, lambda: deployment)
     ca.require(ci.get("synthetic") is not True and deployment.get("normal_origin") == ORIGIN
                and type(deployment.get("live_traffic_percent")) in (int, float)
@@ -370,11 +375,17 @@ def _normal_evidence(source, target, member_database_id, ci, deployment, policy,
                and deployment["ci_run_id"] == ci["run_id"]
                and all(deployment[key] == ci[key] for key in ("tag", "version_id", "build_input_sha256")),
                "exact normal CI, production deployment or owner generation differs")
-    if source_review_schema == LIVE_VIEW_REVIEW_SCHEMA:
+    if source_review_schema in {LIVE_VIEW_REVIEW_SCHEMA, CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA}:
         ca.require(handover is not None, "live view requires dual database handover evidence")
     if handover is not None:
-        row = _effective_off(policy, member_database_id, deployment, handover, source_review_schema=source_review_schema,
-                             restored=restored)
+        if source_review_schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA}:
+            from .member_release_continuity import checked_continuous_handover
+            ca.require(restored is None,'continuity cannot reinterpret a restored predecessor')
+            row = checked_continuous_handover(policy,member_database_id,deployment,handover,
+                now_ms=int(as_of.timestamp()*1000),live=live,source_review=exact_source_review)
+        else:
+            row = _effective_off(policy, member_database_id, deployment, handover, source_review_schema=source_review_schema,
+                                 restored=restored)
     else:
         ca.require(isinstance(policy, dict) and policy.get("schema") == "NEW_A_HOST_MEMBER_POLICY_OFF_V1"
                    and policy.get("database_id") == member_database_id and policy.get("source_commit") == source
@@ -407,6 +418,9 @@ def _review(plan, old, source_review, deployment, policy, room_transfer):
         member_policy_sha256=digest(policy), member_access_off=True,
         existing_access_policy_preserved=True, owner_room_transfer=room_transfer,
     )
+    if source_review['schema'] in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA}:
+        review['member_access_off'] = False
+        review['member_access_continuous'] = True
     if source_review["schema"] in VERSION_BOUND_HANDOVERS | {ROLE_ONLY_REVIEW_SCHEMA}:
         audience = "tiered" if source_review["schema"] in TIERED_SUCCESSOR_SCHEMAS else "role_only"
         ca.require(source_review.get("member_audience") == audience, "verified member audience required")
@@ -467,7 +481,7 @@ def _prepare(operating_repo, candidate_repo, plan, *, primary_reader, ordinary_d
     handover = (predecessor_deployment, incumbent) if predecessor_deployment is not None else None
     pins, row = _normal_evidence(source, target, source_review["member_database_id"],
                                  ci, deployment, policy, ca.now(), live=True, handover=handover,
-                                 source_review_schema=source_review["schema"], restored=restored)
+                                 source_review_schema=source_review["schema"], restored=restored, exact_source_review=source_review)
     _check_successor_policy(source_review, baseline, pins)
     raw = _private_http_observations({kind: raw_reader(kind) for kind in ca.PATHS})
     measurements = checked_measurements(plan, measurement_reader, raw.__getitem__, deployment)
@@ -553,7 +567,7 @@ def verify_application(repo, record, grant, current_path, folder, completed, cla
     handover = (old_deployment, incumbent) if review_schema in VERSION_BOUND_HANDOVERS else None
     pins, row = _normal_evidence(record["source_commit"], record["target"], source_review["member_database_id"],
                                  audit["ci"], audit["deployment"], audit["member_policy"], applied_at,
-                                 live=False, handover=handover, source_review_schema=review_schema, restored=restored)
+                                 live=False, handover=handover, source_review_schema=review_schema, restored=restored, exact_source_review=source_review)
     _check_successor_policy(source_review, baseline, pins)
     raw = audit["http_observations"]
     measurements = record["measurements"]
@@ -711,11 +725,11 @@ def apply(operating_repo, candidate_repo, plan, issued, *, preflight, arbitratio
                                                  predecessor_deployment)
         stored_pins, stored_policy = _normal_evidence(record["source_commit"], record["target"],
             audit["source_review"]["member_database_id"], audit["ci"], audit["deployment"], audit["member_policy"],
-            ca.now(), live=True, handover=handover, source_review_schema=review_schema, restored=restored)
+            ca.now(), live=True, handover=handover, source_review_schema=review_schema, restored=restored, exact_source_review=audit['source_review'])
         live_proofs = _readers(**{key: readers[key] for key in ("ci_reader", "deployment_reader", "member_policy_reader")})
         fresh_pins, fresh_policy = _normal_evidence(record["source_commit"], record["target"],
             audit["source_review"]["member_database_id"], *live_proofs, ca.now(), live=True, handover=handover,
-            source_review_schema=review_schema, restored=restored)
+            source_review_schema=review_schema, restored=restored, exact_source_review=audit['source_review'])
         ca.require(fresh_pins == stored_pins and fresh_policy == stored_policy and live_proofs[0] == audit["ci"],
                    "production Worker or member OFF policy changed before apply")
         ca.require(within_grant() and config.read_bytes() == config_bytes

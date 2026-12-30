@@ -87,6 +87,8 @@ DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
 MARKET_CALENDAR_REVIEW_SCHEMA = "NEW_A_MEMBER_MARKET_CALENDAR_SUCCESSOR_SOURCE_REVIEW_V1"
+CONTINUITY_REVIEW_SCHEMA = "NEW_A_MEMBER_RELEASE_CONTINUITY_SOURCE_REVIEW_V1"
+INTERNAL_CONTINUITY_REVIEW_SCHEMA = 'NEW_A_MEMBER_INTERNAL_CONTINUITY_AND_DETECTION_OUTPUT_REVIEW_V1'
 LIVE_VIEW_REVIEW_SCHEMA = "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1"
 NOTIFICATION_RESUME_REVIEW_SCHEMA = "NEW_A_MEMBER_NOTIFICATION_RESUME_SUCCESSOR_SOURCE_REVIEW_V1"
 STATE_STORAGE_REVIEW_SCHEMA = "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -106,6 +108,7 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA,
     MARKET_CALENDAR_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
@@ -1841,6 +1844,64 @@ def _state_storage_config(original):
     return expected
 
 
+_CONTINUITY_BASELINE = '1966c49828ff85be66ea040a69e12f355821e83d'
+_CONTINUITY_PRODUCT_PATHS = frozenset({
+    'weak-early-beta-gate/AGENTS.md',
+    '.github/workflows/weak-early-beta-reliability.yml',
+    '.github/workflows/weak-early-beta-report-deploy.yml',
+    'weak-early-beta-gate/src/new-a-member-release.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-settings.js',
+    'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql',
+    'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs',
+    'weak_early_beta/new_a/member_release_continuity.py',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_push_ui.test.cjs',
+    'tests/test_new_a_member_release_continuity.py',
+    'tests/cloud_version_upload.test.mjs',
+    'weak-early-beta-gate/CLOUD_MEMBER_CONTINUITY_RELEASE.md',
+})
+_CONTINUITY_ADDITIONS = frozenset({
+    'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql',
+    'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs',
+    'weak_early_beta/new_a/member_release_continuity.py',
+    'tests/test_new_a_member_release_continuity.py',
+    'tests/cloud_version_upload.test.mjs',
+    'weak-early-beta-gate/CLOUD_MEMBER_CONTINUITY_RELEASE.md',
+})
+_CONTINUITY_PRODUCT_SHA256 = '668e3017ddebdc1e74c617da01583246a00c5b2af9dd2a65e3826d39a65544c3'
+
+_INTERNAL_CONTINUITY_PRODUCT_PATHS = frozenset({
+    '.github/workflows/weak-early-beta-reliability.yml',
+    '.github/workflows/weak-early-beta-report-deploy.yml',
+    'tests/cloud_version_upload.test.mjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_role_facade_candidate.test.cjs',
+    'tests/test_new_a_detection_output.py',
+    'tests/test_new_a_member_release_continuity.py',
+    'weak-early-beta-gate/AGENTS.md',
+    'weak-early-beta-gate/CLOUD_INTERNAL_CONTINUITY_RELEASE.md',
+    'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql',
+    'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs',
+    'weak-early-beta-gate/src/new-a-member-release.ts',
+    'weak-early-beta-gate/src/new-a-role-facade.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak_early_beta/new_a/detection_output.py',
+    'weak_early_beta/new_a/fundamental_mixed_origin.py',
+    'weak_early_beta/new_a/fundamental_publication_origin.py',
+    'weak_early_beta/new_a/fundamental_unpublished_origin.py',
+    'weak_early_beta/new_a/member_release_continuity.py',
+    'weak_early_beta/new_a/run.py',
+})
+_INTERNAL_CONTINUITY_ADDITIONS = frozenset({'weak-early-beta-gate/member-migrations/0009_new_a_member_runner_transition.sql', 'weak-early-beta-gate/CLOUD_INTERNAL_CONTINUITY_RELEASE.md', 'weak-early-beta-gate/scripts/prepare-reviewed-version.mjs', 'tests/cloud_version_upload.test.mjs', 'tests/test_new_a_member_release_continuity.py', 'tests/test_new_a_detection_output.py', 'weak_early_beta/new_a/detection_output.py', 'weak_early_beta/new_a/member_release_continuity.py'})
+_INTERNAL_CONTINUITY_PRODUCT_SHA256 = '44c87fa0f3f91ef582e5d7e3dbc5855f95db48a38d7030f593e3334bfebe3d09'
+_INTERNAL_REPAIR_COMPONENT = 'fe8a5843aba2c9414a3c01c3e5d73e0e92656e1c'
+
 _MARKET_CALENDAR_BASELINE = 'cbecb37503410489fe415aee438009a23d347b5a'
 _MARKET_CALENDAR_PRODUCT_PATHS = frozenset({
     '.github/workflows/weak-early-beta-reliability.yml',
@@ -1857,7 +1918,24 @@ _MARKET_CALENDAR_ADDITIONS = frozenset({'weak_early_beta/new_a/market_calendar.p
 _MARKET_CALENDAR_PRODUCT_SHA256 = '488107853fa317c205238b085b02be37d555240247fd25983c00cc455aae333c'
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _MARKET_CALENDAR_BASELINE:
+    if baseline == _CONTINUITY_BASELINE:
+        if not re.fullmatch(r'[a-f0-9]{64}', _CONTINUITY_PRODUCT_SHA256 or ''):
+            raise ValueError('Continuity product bytes are not pinned')
+        header = git(repo, '--no-replace-objects', 'cat-file', 'commit', candidate).partition(b'\n\n')[0]
+        if [line for line in header.split(b'\n') if line.startswith(b'parent ')] != [b'parent '+baseline.encode()]:
+            raise ValueError('Continuity requires the exact single Git parent')
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_CONTINUITY_ADDITIONS | _INTERNAL_CONTINUITY_ADDITIONS)
+        if paths == _INTERNAL_CONTINUITY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            if not re.fullmatch(r'[a-f0-9]{64}',_INTERNAL_CONTINUITY_PRODUCT_SHA256 or '') or _product_digest(repo,candidate,_INTERNAL_CONTINUITY_PRODUCT_PATHS) != _INTERNAL_CONTINUITY_PRODUCT_SHA256:
+                raise ValueError('Internal continuity differs from the exact reviewed bytes')
+            schema = INTERNAL_CONTINUITY_REVIEW_SCHEMA
+        elif paths == _CONTINUITY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            if _product_digest(repo, candidate, _CONTINUITY_PRODUCT_PATHS) != _CONTINUITY_PRODUCT_SHA256:
+                raise ValueError('Continuity differs from the reviewed bytes')
+            schema = CONTINUITY_REVIEW_SCHEMA
+        else:
+            raise ValueError('Continuity differs from the exact reviewed source scope')
+    elif baseline == _MARKET_CALENDAR_BASELINE:
         if (not _MARKET_CALENDAR_PRODUCT_PATHS or not _MARKET_CALENDAR_ADDITIONS < _MARKET_CALENDAR_PRODUCT_PATHS
                 or _MARKET_CALENDAR_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
                 or not re.fullmatch(r"[a-f0-9]{64}", _MARKET_CALENDAR_PRODUCT_SHA256 or "")):
@@ -2668,12 +2746,19 @@ def _member_successor(repo, baseline, candidate):
         "accepted_owner_source": baseline,
         "candidate_source": candidate,
         "reviewed_diff_sha256": hashlib.sha256(delta).hexdigest(),
-        "member_database_id": (LIVE_VIEW_BINDING if schema in {LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
+        "member_database_id": (LIVE_VIEW_BINDING if schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA, LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
         "member_support_configured": True,
         "owner_only_gate_preserved": True,
         **({"member_audience": "role_only"} if schema in _ROLE_ONLY_SUCCESSOR_SCHEMAS else {}),
         **({"member_audience": "tiered"} if schema in TIERED_SUCCESSOR_SCHEMAS else {}),
         **({"reviewed_runner_commit": _JOURNAL_REVIEWED_RUNNER} if schema == JOURNAL_REVIEW_SCHEMA else {}),
+        **({"transition_kind":"reviewed_worker", "unchanged_auth_sha256":
+             hashlib.sha256(json.dumps({name:hashlib.sha256(git(repo,'show',f'{candidate}:{name}')).hexdigest()
+                for name in sorted(acceptance.AUTH_FILES)},sort_keys=True,separators=(',',':')).encode()).hexdigest()}
+           if schema in {CONTINUITY_REVIEW_SCHEMA, INTERNAL_CONTINUITY_REVIEW_SCHEMA} else {}),
+        **({"internal_only":True,"frontend_blobs_unchanged":True,"shared_research_procedure_unchanged":True,
+            "independent_detection_repair_component":_INTERNAL_REPAIR_COMPONENT}
+           if schema == INTERNAL_CONTINUITY_REVIEW_SCHEMA else {}),
     }
 
 
@@ -2714,7 +2799,7 @@ def review_member_release_source(repo, baseline, candidate):
         elif baseline == _STATE_STORAGE_BASELINE:
             expected_config = _state_storage_config(baseline_config_bytes)
         if (expected_config != candidate_config_bytes or common_config.get("name") != acceptance.SERVICE
-                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline == _MARKET_CALENDAR_BASELINE else MEMBER_BINDING]):
+                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline in {_CONTINUITY_BASELINE,_MARKET_CALENDAR_BASELINE} else MEMBER_BINDING]):
             raise ValueError("Member successor changes the approved Worker configuration or member D1")
         if (baseline in {_JOURNAL_BASELINE, _FUNDAMENTAL_POPUP_BASELINE, _FUNDAMENTAL_IMPACT_BASELINE,
                          _CLOUD_UI_BASELINE, _CLOUD_UI_POLISH_BASELINE, _CLOUD_OWNER_REFERENCE_BASELINE,

@@ -90,16 +90,30 @@ def validate_transition(row, *, policy, old, new, marker, review_sha256,
 
 def prepare(*, old, new, policy, marker, source_review, owner_review, upload_ci,
             unchanged_auth_sha256, starts_at_ms, expires_at_ms, watchdog_reader, now_ms,
-            release_hold_not_after_ms):
+            release_hold_not_after_ms, extended_maintenance_intent=None, extended_maintenance_operation=None):
     """Return a plan only after normal independent readers have checked evidence.
 
     owner_review is the existing verified native owner's new-scope attestation,
     not a boolean grant or an archived work log. It must be read again at arming.
     """
     checked_upload_ci(upload_ci,new['source_commit'])
+    # No generic extension: legacy 59m remains unless the same newly approved
+    # real maintenance intent explicitly carries the new finite scope.
+    max_operation_ms=MAX_OPERATION_MS
+    extended=None
+    if extended_maintenance_intent is not None or extended_maintenance_operation is not None:
+        from .one_time_notification_window import checked_intent
+        from datetime import datetime,timezone
+        extended=checked_intent(extended_maintenance_intent,operation=extended_maintenance_operation,
+            source_review_sha256=digest(source_review),now=datetime.fromtimestamp(now_ms/1000,timezone.utc))
+        ca.require(extended['old_source']==old['source_commit'] and extended['candidate_source']==new['source_commit']
+            and extended['owner_message_sha256']==owner_review.get('message_sha256')
+            and int(ca.timestamp(extended['not_after']).timestamp()*1000)==release_hold_not_after_ms,
+            'transition must match exact new original one-time maintenance scope')
+        max_operation_ms=extended['minutes']*60_000
     ca.require(type(release_hold_not_after_ms) is int
-        and now_ms < expires_at_ms <= release_hold_not_after_ms <= now_ms+MAX_OPERATION_MS,
-        'transition deadline must fit the existing unextended 59-minute release hold')
+        and now_ms < expires_at_ms <= release_hold_not_after_ms <= now_ms+max_operation_ms,
+        ('transition deadline must fit the existing unextended 59-minute release hold' if extended is None else 'transition deadline must fit the existing unextended reviewed release hold'))
     ca.require(upload_ci['version_id'] == new['version_id']
         and upload_ci['build_input_sha256'] == new['build_input_sha256']
         and source_review.get('schema') in REVIEW_SCHEMAS
@@ -130,6 +144,9 @@ def prepare(*, old, new, policy, marker, source_review, owner_review, upload_ci,
         marker=deepcopy(marker),source_review=deepcopy(source_review),owner_review=deepcopy(owner_review),
         upload_ci=deepcopy(upload_ci),release_hold_not_after_ms=release_hold_not_after_ms,
         rollback_at_ms=expires_at_ms-ROLLBACK_MARGIN_MS)
+    if extended is not None:
+        plan.update(extended_maintenance_operation=extended_maintenance_operation,
+                    extended_window_sha256=digest(extended))
     ca.require(plan['rollback_at_ms'] > now_ms
         and watchdog_reader(digest(plan),plan['rollback_at_ms']) is True,
         'exact deadline watchdog must be armed before provider cutover')

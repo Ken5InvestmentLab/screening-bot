@@ -148,6 +148,9 @@ def _plan(repo, operation):
     plan = read(_file(root, "intent.json"))
     ca.require(plan.get("schema") == "NEW_A_RELEASE_MAINTENANCE_INTENT_V1" and digest(plan) == operation
                and plan.get("repository") == str(repo), "release_intent_changed")
+    if 'extended_window' in plan:
+        from .one_time_notification_window import checked_intent
+        checked_intent(plan,operation=operation)
     return root, plan, "new-a-release:" + operation
 
 
@@ -179,14 +182,41 @@ def _save(path, value):
     ca.require(read(path) == value, "release_receipt_readback_differs")
 
 
+def _reserve_one_time_window(repo, operation, intent):
+    # Same approval message + exact source is one-use across distinct cases,
+    # process restarts and newly minted wall timestamps. Never remove/renew
+    # a claim even if a later hold acquisition or physical operation fails.
+    from .one_time_notification_window import checked_intent
+    scope=checked_intent(intent,operation=operation,now=ca.now())
+    key=digest(dict(schema='NEW_A_ONE_TIME_NOTIFICATION_WINDOW_KEY_V1',
+        owner_message_id=scope['owner_message_id'],owner_message_sha256=scope['owner_message_sha256'],
+        old_source=scope['old_source'],candidate_source=scope['candidate_source']))
+    root=private_root(repo)/'one-time-notification-windows'/key
+    ca.require(root.resolve()==root and not root.is_symlink(),'release private one-time window path differs')
+    with _serialize(root):
+        _save(_file(root,'claimed.json'),dict(schema='NEW_A_ONE_TIME_NOTIFICATION_WINDOW_CLAIMED_V1',
+            key=key,operation_sha256=operation,exact_scope_sha256=digest(scope),
+            authorizes_new_operation=False))
+    return None
+
+
 def begin_release(
     repo, candidate_source, *, not_after, owner_message, primary_reader, owner_authority,
-    decision_reader, pair_reader, idle_reader,
+    decision_reader, pair_reader, idle_reader, extended_window=None,
 ):
     """Exclusively hold the exact operating paths. This does not admit a deploy."""
     repo = Path(repo).resolve()
     deadline = ca.timestamp(not_after)
-    ca.require(ca.now() < deadline <= ca.now() + datetime.timedelta(hours=1)
+    # Legacy default remains exactly the original one-hour gate. A longer
+    # window is only for the new explicit, independently reviewed finite scope;
+    # no lock is claimed until actual owner and exact decision below agree.
+    from .one_time_notification_window import checked as checked_window
+    cap = datetime.timedelta(hours=1)
+    if extended_window is not None:
+        ca.require(type(extended_window) is dict and type(extended_window.get('minutes')) is int
+                   and extended_window['minutes'] in (90,120,180),'release_finite_window_invalid')
+        cap=datetime.timedelta(minutes=extended_window['minutes'])
+    ca.require(ca.now() < deadline <= ca.now() + cap
                and _matches(_COMMIT, candidate_source), "release_finite_window_invalid")
     old, provider_sha = _observe(repo, pair_reader)
     ca.require(candidate_source != old["source_commit"], "release_candidate_must_differ")
@@ -197,13 +227,23 @@ def begin_release(
         "old": old, "candidate_source": candidate_source, "not_after": not_after,
         "owner_message_sha256": owner["text_sha256"], "owner_message_id": owner["message_id"],
     }
+    if extended_window is not None:
+        intent['extended_window']=checked_window(extended_window,old_source=old['source_commit'],
+            candidate_source=candidate_source,owner_message_id=owner['message_id'],
+            owner_message_sha256=owner['text_sha256'],not_after=not_after,now=ca.now())
     operation = digest(intent)
     decision = decision_reader(deepcopy(owner), deepcopy(intent))
     ca.require(isinstance(decision, dict) and decision.get("schema") == "NEW_A_HOST_RELEASE_MAINTENANCE_REVIEW_V1"
                and decision.get("operation_sha256") == operation and decision.get("authorized") is True
                and decision.get("platform_signature_claimed") is False, "release_exact_maintainer_review_required")
+    if extended_window is not None:
+        ca.require(decision.get('extended_window_sha256')==digest(intent['extended_window'])
+                   and decision.get('independent_capacity_review_sha256')==intent['extended_window']['capacity_review_sha256'],
+                   'release exact new reviewed finite scope required')
     paths, legacy = _lock_paths(repo)
     _idle(repo, idle_reader, legacy)
+    if extended_window is not None:
+        _reserve_one_time_window(repo,operation,intent)
     root = _directory(repo, operation)
     token = "new-a-release:" + operation
     with _serialize(root):

@@ -2222,6 +2222,72 @@ def _early_source_report(repo, baseline, candidate):
             'blob_sha256': hashes}}
 
 
+
+# Exact next source-only notification duration review. Parent retains all
+# independently reviewed original notification/restoration and early recovery.
+_DURATION_PARENT = '476a2a77ded824fcd9dc7dba74c74d636eb7ee5f'
+_DURATION_PARENT_TREE = '6be6f64932671ede2245d427aebf5bc98736f55e'
+_DURATION_PARENT_REVIEW = 'f572bf533c3c0be05e03afedaade8785c0a14ab038c49cfa141b654b9237c1a1'
+_DURATION_PARENT_DIFF = '43d1aeb7dc2395245ae3f3475cfe2f9a933b539ebf5b980be76c276f1b90d295'
+_DURATION_ADDED = frozenset({'weak_early_beta/new_a/one_time_notification_window.py','tests/test_new_a_one_time_notification_window.py'})
+_DURATION_MODIFIED = frozenset({_EARLY_REVIEWER,'weak_early_beta/new_a/release_maintenance.py','weak_early_beta/new_a/member_release_continuity.py'})
+_DURATION_PATHS = _DURATION_ADDED | _DURATION_MODIFIED
+_DURATION_DATA_PINS = {'weak_early_beta/new_a/one_time_notification_window.py': '39c121d7f55cbf5fc73f3bc133b832270712aac7c0b2b2e3e4a34796cc6fba6c', 'weak_early_beta/new_a/release_maintenance.py': 'd949a90de9b7d71140bedba4d96d0000816c46919d6264f81ac3294bbf248e4a', 'weak_early_beta/new_a/member_release_continuity.py': '44e57cce2a851e4247dfd0cc4641e105643dd3a4cbbb0276bfc328936b83baaa', 'tests/test_new_a_one_time_notification_window.py': '601cd9d0e79c2598070b8b363bb216787ddf9fc817c2198fe09e056249f384b4'}
+_DURATION_SELF_TEMPLATE = '4ac76aca206a63c54f68db0416946a626671d83ee300e9c87739583760e5c7c8'
+
+def _duration_source_report(repo, baseline, candidate):
+    from os import environ
+    from .files import digest
+    def require(value,message):
+        if not value:raise ValueError('Exact new-duration source review: '+message)
+    require(baseline==_RESTORED_NOTIFICATION_BASELINE and candidate not in {baseline,_EARLY_PARENT,_DURATION_PARENT},'exact distinct accepted old and reviewed parent required')
+    require('GIT_REPLACE_REF_BASE' not in environ and not git(repo,'--no-replace-objects','for-each-ref','--format=%(refname)','refs/replace'),'review requires original unreplaced objects')
+    require(_early_pinned_tree(repo,_DURATION_PARENT,_EARLY_PARENT)==_DURATION_PARENT_TREE,'exact previous actual candidate parent changed')
+    tree=_early_pinned_tree(repo,candidate,_DURATION_PARENT)
+    require(tree!=_DURATION_PARENT_TREE,'new actual source required, not old CI retag')
+    parent=review_member_release_source(repo,baseline,_DURATION_PARENT)
+    require(parent['schema']==RESTORED_NOTICE_REVIEW_SCHEMA and parent['accepted_owner_source']==baseline
+        and parent['candidate_source']==_DURATION_PARENT and parent['reviewed_diff_sha256']==_DURATION_PARENT_DIFF
+        and digest(parent)==_DURATION_PARENT_REVIEW,'exact previous 46-path source review changed')
+    old_blobs=_regular_blob_map(repo,_DURATION_PARENT,_DURATION_MODIFIED)
+    new_blobs=_regular_blob_map(repo,candidate,_DURATION_PATHS)
+    raw=git(repo,'--no-replace-objects',*path_delta(_DURATION_PARENT,candidate))
+    parts=raw.split(b'\0');require(len(parts)==2*len(_DURATION_PATHS)+1 and parts[-1]==b'','exact full five-path incremental scope required')
+    seen=set()
+    for meta,name in zip(parts[:-1:2],parts[1:-1:2],strict=True):
+        path=name.decode('utf8');require(path in _DURATION_PATHS and path not in seen,'unexpected duplicate or changed source path')
+        fields=meta.split(b' ');actual=new_blobs[path].encode('ascii')
+        want=([b':000000',b'100644',b'0'*40,actual,b'A'] if path in _DURATION_ADDED else
+              [b':100644',b'100644',old_blobs[path].encode('ascii'),actual,b'M'])
+        require(fields==want and fields[2]!=actual,'actual regular-file and complete before/after blob required')
+        seen.add(path)
+    require(seen==_DURATION_PATHS,'incremental source path omitted')
+    payloads={p:git(repo,'--no-replace-objects','cat-file','blob',oid) for p,oid in new_blobs.items()}
+    require(all(_early_git_oid(b'blob',data)==new_blobs[p] for p,data in payloads.items()),'actual immutable blob raw bytes differ')
+    hashes={p:_early_sha256(data) for p,data in payloads.items()}
+    require(set(_DURATION_DATA_PINS)==_DURATION_PATHS-{_EARLY_REVIEWER} and all(hashes[p]==pin for p,pin in _DURATION_DATA_PINS.items()),'actual independently frozen duration source/test bytes differ')
+    own=payloads[_EARLY_REVIEWER]
+    line=b"\n_DURATION_SELF_TEMPLATE = '"+_DURATION_SELF_TEMPLATE.encode('ascii')+b"'\n"
+    replace=b"\n_DURATION_SELF_TEMPLATE = '"+b'0'*64+b"'\n"
+    require(own.count(line)==1 and _early_sha256(own.replace(line,replace,1))==_DURATION_SELF_TEMPLATE,'new independently frozen exact verifier source changed')
+    parent_raw=git(repo,'--no-replace-objects',*path_delta(baseline,_DURATION_PARENT)).split(b'\0')
+    cumulative_raw=git(repo,'--no-replace-objects',*path_delta(baseline,candidate)).split(b'\0')
+    require(parent_raw[-1]==b'' and len(parent_raw)==93 and cumulative_raw[-1]==b'' and len(cumulative_raw)==99,
+            'exact previous 46 and cumulative 49 path raw records required')
+    parent_paths={p.decode('utf8') for p in parent_raw[1:-1:2]}
+    cumul={p.decode('utf8') for p in cumulative_raw[1:-1:2]}
+    require(len(parent_paths)==46 and len(cumul)==49 and cumul==parent_paths|_DURATION_PATHS,
+            'new cumulative path set must preserve complete previous scope plus exact three new paths')
+    full=_early_sha256(git(repo,'--no-replace-objects',*review_delta(baseline,candidate)))
+    inc=_early_sha256(git(repo,'--no-replace-objects',*review_delta(_DURATION_PARENT,candidate)))
+    require(full!=_DURATION_PARENT_DIFF,'exact new full reviewed source required')
+    return {**parent,'candidate_source':candidate,'reviewed_diff_sha256':full,
+         'incremental_source_review':{'kind':'EXACT_ONE_TIME_NOTIFICATION_DURATION_AFTER_EARLY_RECOVERY_V1',
+         'reviewed_parent':_DURATION_PARENT,'reviewed_parent_tree':_DURATION_PARENT_TREE,
+         'reviewed_parent_review_sha256':_DURATION_PARENT_REVIEW,'candidate_tree':tree,
+         'incremental_diff_sha256':inc,'changed_paths':sorted(_DURATION_PATHS),
+         'blob_ids':dict(sorted(new_blobs.items())),'blob_sha256':dict(sorted(hashes.items()))}}
+
 def _member_successor(repo, baseline, candidate):
     if baseline == _NOTICE_BASELINE:
         _check_notice_successor(repo, baseline, candidate)
@@ -2232,6 +2298,8 @@ def _member_successor(repo, baseline, candidate):
         header = git(repo, '--no-replace-objects', 'cat-file', 'commit', candidate).partition(b'\n\n')[0]
         if [line for line in header.split(b'\n') if line.startswith(b'parent ')] == [b'parent '+_EARLY_PARENT.encode()]:
             return _early_source_report(repo, baseline, candidate)
+        if [line for line in header.split(b'\n') if line.startswith(b'parent ')] == [b'parent '+_DURATION_PARENT.encode()]:
+            return _duration_source_report(repo, baseline, candidate)
         if [line for line in header.split(b'\n') if line.startswith(b'parent ')] != [b'parent '+baseline.encode()]:
             raise ValueError('Continuity requires the exact single Git parent')
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=_CONTINUITY_ADDITIONS | _INTERNAL_CONTINUITY_ADDITIONS | _RESTORED_NOTIFICATION_ADDITIONS)

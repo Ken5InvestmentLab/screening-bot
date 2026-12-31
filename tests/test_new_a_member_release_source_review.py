@@ -3980,3 +3980,138 @@ class RestoredNotificationSourceReviewTests(unittest.TestCase):
                      'scripts/windows/cloud-premium-references/FUNDAMENTAL_RESEARCH_PROCEDURE.md']:
             self.edits={(AFTER,path):b'changed protected source'}
             with self.subTest(path=path),self.assertRaises(ValueError):self.inspect(outer=True)
+
+
+class EarlyRecoveryIncrementalReviewTests(unittest.TestCase):
+    """Unit fixtures only; these are never native/receipt/CI/host authority."""
+    def rows(self):
+        old = {p: '1'*40 for p in review._EARLY_MODIFIED}
+        new = {p: '2'*40 for p in review._EARLY_PATHS}
+        records = []
+        for p in sorted(new):
+            meta = (':100644 100644 ' + old[p] + ' ' + new[p] + ' M' if p in old
+                    else ':000000 100644 ' + '0'*40 + ' ' + new[p] + ' A')
+            records.append(meta.encode() + b'\0' + p.encode() + b'\0')
+        return records, old, new
+
+    def test_exact_two_adds_two_modifications_required(self):
+        records, old, new = self.rows()
+        self.assertEqual(review._early_delta_rows(b''.join(records), old, new), new)
+        self.assertEqual(len(new),4); self.assertEqual(len(old),2)
+        for invalid in (records[:-1], records+[records[-1]], records[:-1]+[records[0]]):
+            with self.subTest(inventory=invalid), self.assertRaises(ValueError):
+                review._early_delta_rows(b''.join(invalid), old, new)
+        with self.assertRaises(ValueError):
+            review._early_delta_rows(b''.join(records)[:-1], old, new)
+
+    def test_wrong_type_status_oid_and_mode_are_denied(self):
+        records,old,new=self.rows()
+        raw=b''.join(records)
+        for before,after in [(b':000000 100644', b':000000 120000'),(b':100644 100644',b':100644 100755'),
+            (b':000000 100644', b':000000 160000'),(b' A\0',b' R100\0'),(b' M\0',b' C100\0'),
+            (b' M\0',b' D\0'),(b'0'*40+b' ',b'9'*40+b' '),(b'2'*40+b' ',b'3'*40+b' '),
+            (b'1'*40+b' ',b'7'*40+b' '),(b'2'*40+b' ',b'2'*8+b' ')]:
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                review._early_delta_rows(raw.replace(before,after,1), old, new)
+        for extra in (review.CONFIG,review.ENTRY,'weak_early_beta/new_a/member_ordinary_acceptance.py',
+                'scripts/windows/weak-early-beta-daily-runner.mjs','weak_early_beta/new_a/delivery_notifications.py',
+                'weak_early_beta/new_a/release_restoration_chain.py'):
+            with self.subTest(path=extra),self.assertRaises(ValueError):
+                review._early_delta_rows(raw.replace(review._EARLY_TEST.encode(),extra.encode(),1), old, new)
+
+    def test_original_commit_object_and_unique_parent_are_checked(self):
+        parent=review._EARLY_PARENT.encode();tree=b'c'*40
+        def obj(lines):
+            return b'tree '+tree+b'\n'+b''.join(b'parent '+p+b'\n' for p in lines)+b'\na test fixture'
+        raw=obj([parent]);commit=review._early_git_oid(b'commit',raw)
+        with patch.object(review,'git',return_value=raw):
+            self.assertEqual(review._early_pinned_tree('.',commit,review._EARLY_PARENT),tree.decode())
+            with self.assertRaisesRegex(ValueError,'original commit bytes'): review._early_pinned_tree('.','f'*40,review._EARLY_PARENT)
+        for lines in ([],[b'd'*40],[parent,parent],[parent,b'd'*40]):
+            raw=obj(lines)
+            with self.subTest(parents=lines),patch.object(review,'git',return_value=raw),self.assertRaisesRegex(ValueError,'one pinned parent'):
+                review._early_pinned_tree('.',review._early_git_oid(b'commit',raw),review._EARLY_PARENT)
+
+    def fixture_files(self):
+        norm=b"fixture\n_EARLY_SELF_TEMPLATE = '"+b'0'*64+b"'\nend\n"
+        own=hashlib.sha256(norm).hexdigest()
+        data={k:k.encode() for k in review._EARLY_PATHS}
+        data[review._EARLY_REVIEWER]=norm.replace(b'0'*64,own.encode(),1)
+        pins={p:hashlib.sha256(data[p]).hexdigest() for p in review._EARLY_PATHS-{review._EARLY_REVIEWER}}
+        return data,pins,own
+
+    def test_reviewed_blobs_and_pinned_review_program_are_exact(self):
+        data,pins,own=self.fixture_files()
+        with patch.object(review,'_EARLY_DATA_PINS',pins),patch.object(review,'_EARLY_SELF_TEMPLATE',own):
+            self.assertEqual(set(review._early_hash_files(data)),review._EARLY_PATHS)
+            for p in data:
+                with self.subTest(path=p),self.assertRaises(ValueError):
+                    review._early_hash_files({**data,p:data[p]+b'changed'})
+            for replace in (data[review._EARLY_REVIEWER].replace(own.encode(),b'd'*64),
+                    data[review._EARLY_REVIEWER]*2):
+                with self.assertRaises(ValueError):
+                    review._early_hash_files({**data,review._EARLY_REVIEWER:replace})
+        for bogus in ('', '0'*64,'unassigned', 'AB'*32):
+            with self.subTest(bogus=bogus),patch.object(review,'_EARLY_SELF_TEMPLATE',bogus),self.assertRaises(ValueError):
+                review._early_hash_files(data)
+
+    def test_missing_or_changed_parent_proof_cannot_admit_child(self):
+        from weak_early_beta.new_a.files import digest
+        parent={'schema':review.RESTORED_NOTICE_REVIEW_SCHEMA,'accepted_owner_source':review._RESTORED_NOTIFICATION_BASELINE,
+            'candidate_source':review._EARLY_PARENT,'reviewed_diff_sha256':review._EARLY_PARENT_DIFF}
+        with (patch.object(review,'git',return_value=b''),patch.object(review,'_early_pinned_tree',side_effect=[review._EARLY_PARENT_TREE,'b'*40]),
+              patch.object(review,'review_member_release_source',return_value=parent) as historical,
+              patch.object(review,'_regular_blob_map',side_effect=AssertionError('no child after denied parent')),
+              self.assertRaisesRegex(ValueError,'44-path')):
+            self.assertNotEqual(digest(parent),review._EARLY_PARENT_REVIEW)
+            review._early_source_report('.',review._RESTORED_NOTIFICATION_BASELINE,'f'*40)
+        historical.assert_called_once_with('.',review._RESTORED_NOTIFICATION_BASELINE,review._EARLY_PARENT)
+
+    def test_no_empty_retag_or_replaced_source(self):
+        for candidate in (review._EARLY_PARENT,review._RESTORED_NOTIFICATION_BASELINE):
+            with self.subTest(candidate=candidate),self.assertRaisesRegex(ValueError,'distinct'):
+                review._early_source_report('.',review._RESTORED_NOTIFICATION_BASELINE,candidate)
+        with patch.object(review,'git',return_value=b'refs/replace/example\n'),self.assertRaisesRegex(ValueError,'unreplaced'):
+            review._early_source_report('.',review._RESTORED_NOTIFICATION_BASELINE,'f'*40)
+        with (patch.object(review,'git',return_value=b''),patch.object(review,'_early_pinned_tree',return_value=review._EARLY_PARENT_TREE),
+              self.assertRaisesRegex(ValueError,'empty')):
+            review._early_source_report('.',review._RESTORED_NOTIFICATION_BASELINE,'f'*40)
+
+    def test_child_provenance_is_separate_from_live_baseline_and_is_not_authority(self):
+        from weak_early_beta.new_a.files import digest
+        data,pins,own=self.fixture_files()
+        base=review._RESTORED_NOTIFICATION_BASELINE;parent=review._EARLY_PARENT;candidate='e'*40
+        predecessor={'schema':review.RESTORED_NOTICE_REVIEW_SCHEMA,'accepted_owner_source':base,'candidate_source':parent,
+            'restoration_chain_required':True,'reviewed_diff_sha256':review._EARLY_PARENT_DIFF}
+        original={p:'1'*40 for p in review._EARLY_MODIFIED}
+        child={p:review._early_git_oid(b'blob',b) for p,b in data.items()}
+        by_oid={child[p]:b for p,b in data.items()}
+        records=[]
+        for p in sorted(child):
+            info=((':100644 100644 '+original[p]+' '+child[p]+' M') if p in original
+                  else (':000000 100644 '+'0'*40+' '+child[p]+' A'))
+            records.append(info.encode()+b'\0'+p.encode()+b'\0')
+        def git(repo,*args):
+            self.assertEqual(args[0],'--no-replace-objects')
+            op=args[1:]
+            if op[0]=='for-each-ref':return b''
+            if op[:2]==('cat-file','blob'):return by_oid[op[2]]
+            if op==review.path_delta(parent,candidate):return b''.join(records)
+            if op==review.review_delta(parent,candidate):return b'incremental fixture'
+            if op==review.review_delta(base,candidate):return b'aggregate fixture'
+            raise AssertionError(op)
+        with (patch.dict('os.environ',{},clear=True),patch.object(review,'git',side_effect=git),
+              patch.object(review,'_early_pinned_tree',side_effect=[review._EARLY_PARENT_TREE,'c'*40]),
+              patch.object(review,'review_member_release_source',return_value=predecessor) as old_guard,
+              patch.object(review,'_EARLY_PARENT_REVIEW',digest(predecessor)),patch.object(review,'_regular_blob_map',side_effect=[original,child]),
+              patch.object(review,'_EARLY_DATA_PINS',pins),patch.object(review,'_EARLY_SELF_TEMPLATE',own)):
+            result=review._early_source_report('.',base,candidate)
+        old_guard.assert_called_once_with('.',base,parent)
+        self.assertEqual((result['accepted_owner_source'],result['candidate_source']),(base,candidate))
+        self.assertIs(result['restoration_chain_required'], True)
+        self.assertEqual(result['reviewed_diff_sha256'],hashlib.sha256(b'aggregate fixture').hexdigest())
+        inc=result['incremental_source_review']
+        self.assertEqual(inc['incremental_diff_sha256'],hashlib.sha256(b'incremental fixture').hexdigest())
+        self.assertEqual(inc['reviewed_parent'],parent); self.assertEqual(inc['blob_ids'],child)
+        self.assertEqual(inc['blob_sha256'],{p:hashlib.sha256(b).hexdigest() for p,b in data.items()})
+        self.assertNotIn('owner_review',result);self.assertNotIn('ci_run_id',result);self.assertNotIn('restoration_chain_hops',result)

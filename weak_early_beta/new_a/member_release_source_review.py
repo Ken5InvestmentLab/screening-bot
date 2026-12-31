@@ -2103,6 +2103,125 @@ def _check_restored_notification_successor(repo, baseline, candidate):
             raise ValueError('Restored notification changes authorization, decoder, UI or shared research')
 
 
+# Supplemental source review only. No production, CI, owner or recovery authority.
+_EARLY_PARENT = '511f03b18a52a3b3f1fdfa17c708c65af95543ff'
+_EARLY_PARENT_TREE = 'acaea39bcdaebc456aa42ccb5b7569469a2e16d0'
+_EARLY_PARENT_DIFF = '46c02b6a892ea77453c895e945ce29d098b083a13ce73c863b9c27d36a9061a9'
+_EARLY_PARENT_REVIEW = '982f88cd6c59fcf4cdc1c2987d43878f13d35a7e335a49995c2d9917937874a1'
+_EARLY_SOURCE = 'weak_early_beta/new_a/release_early_recovery.py'
+_EARLY_TEST = 'tests/test_new_a_release_early_recovery.py'
+_EARLY_REVIEWER = 'weak_early_beta/new_a/member_release_source_review.py'
+_EARLY_REVIEW_TEST = 'tests/test_new_a_member_release_source_review.py'
+_EARLY_ADDED = frozenset({_EARLY_SOURCE, _EARLY_TEST})
+_EARLY_MODIFIED = frozenset({_EARLY_REVIEWER, _EARLY_REVIEW_TEST})
+_EARLY_PATHS = _EARLY_ADDED | _EARLY_MODIFIED
+# These are reviewed SOURCE bytes only; incomplete registrations MUST fail.
+_EARLY_DATA_PINS = {
+    _EARLY_SOURCE: 'c7d5419bddc1a4ec7f2db83d742ae826fc27f102c91bafd3328e8bc288823be6',
+    _EARLY_TEST: '57ce9f35029bff8578f0b54d24f2f2a16faa9afde01e0935c7d232e1654fedd3',
+    _EARLY_REVIEW_TEST: '001996ada89baeac81ca18cb09e11bbc97a7db06eb633884f35d92660fb89672',
+}
+_EARLY_SELF_TEMPLATE = 'f51c8982fa6ca243dfc41a7b069805d554ec7abd71861968f1b5eea1cb96939b'
+
+
+def _early_require(condition, message):
+    if not condition:
+        raise ValueError('Early recovery source review: ' + message)
+
+
+def _early_sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _early_git_oid(kind, data):
+    return hashlib.sha1(kind + b' ' + str(len(data)).encode('ascii') + b'\0' + data).hexdigest()
+
+
+def _early_pinned_tree(repo, commit, parent):
+    raw = git(repo, '--no-replace-objects', 'cat-file', 'commit', commit)
+    header, separator, _ = raw.partition(b'\n\n')
+    rows = header.split(b'\n')
+    _early_require(separator and _early_git_oid(b'commit', raw) == commit, 'original commit bytes do not identify the requested commit')
+    parents = [row[7:] for row in rows if row.startswith(b'parent ')]
+    trees = [row[5:] for row in rows if row.startswith(b'tree ')]
+    _early_require(parents == [parent.encode('ascii')], 'expected exactly one pinned parent')
+    _early_require(len(trees) == 1 and re.fullmatch(rb'[0-9a-f]{40}', trees[0]) and trees[0] != b'0'*40, 'one full tree ID required')
+    return trees[0].decode('ascii')
+
+
+def _early_delta_rows(raw, old_blobs, new_blobs):
+    parts = raw.split(b'\0')
+    _early_require(len(parts) == 2*len(_EARLY_PATHS)+1 and parts[-1] == b'', 'exact four complete file records required')
+    out = {}
+    for meta, name in zip(parts[:-1:2], parts[1:-1:2], strict=True):
+        path = name.decode('utf-8')
+        fields = meta.split(b' ')
+        _early_require(path in _EARLY_PATHS and path not in out and len(fields) == 5, 'unexpected, duplicate or malformed path')
+        _early_require(fields[3] == new_blobs[path].encode('ascii'), 'after blob is not the actual registered file')
+        if path in _EARLY_ADDED:
+            expected = [b':000000', b'100644', b'0'*40, fields[3], b'A']
+        else:
+            expected = [b':100644', b'100644', old_blobs[path].encode('ascii'), fields[3], b'M']
+        _early_require(fields == expected and fields[2] != fields[3], 'exact A/M status, mode and full pre/post blob IDs required')
+        out[path] = fields[3].decode('ascii')
+    _early_require(set(out) == _EARLY_PATHS, 'incomplete incremental scope')
+    return out
+
+
+def _early_hash_files(payloads):
+    _early_require(set(payloads) == _EARLY_PATHS and set(_EARLY_DATA_PINS) == _EARLY_PATHS - {_EARLY_REVIEWER},
+                   'exact four source files and three data pins required')
+    _early_require(all(isinstance(p, str) and re.fullmatch(r'[0-9a-f]{64}',p) and p != '0'*64
+                       for p in [*_EARLY_DATA_PINS.values(), _EARLY_SELF_TEMPLATE]), 'unregistered source bytes')
+    digests = {p: _early_sha256(data) for p, data in payloads.items()}
+    _early_require(all(digests[p] == pin for p, pin in _EARLY_DATA_PINS.items()), 'reviewed product or tests changed')
+    # Avoid the self-hash cycle: omit only the 64 known hex digits on ONE exact
+    # assignment line. Compare to the independently pinned verifier, not a value
+    # parsed from the candidate. The external native scope must separately bind
+    # the FULL raw reviewer blob, the full NEXT commit/tree and BOTH diff hashes.
+    line = b"\n_EARLY_SELF_TEMPLATE = '" + _EARLY_SELF_TEMPLATE.encode('ascii') + b"'\n"
+    replacement = b"\n_EARLY_SELF_TEMPLATE = '" + b'0'*64 + b"'\n"
+    own = payloads[_EARLY_REVIEWER]
+    _early_require(own.count(line) == 1 and _early_sha256(own.replace(line,replacement,1)) == _EARLY_SELF_TEMPLATE,
+                   'independently reviewed checker source changed')
+    return dict(sorted(digests.items()))
+
+
+def _early_source_report(repo, baseline, candidate):
+    from os import environ
+    from .files import digest
+    _early_require(baseline == _RESTORED_NOTIFICATION_BASELINE and candidate not in {baseline, _EARLY_PARENT},
+                   'distinct original baseline, historical parent and NEXT source required')
+    _early_require('GIT_REPLACE_REF_BASE' not in environ and not git(repo,'--no-replace-objects','for-each-ref','--format=%(refname)','refs/replace'),
+                   'source review requires original unreplaced Git objects')
+    _early_require(_early_pinned_tree(repo, _EARLY_PARENT, baseline) == _EARLY_PARENT_TREE, 'historical parent tree changed')
+    tree = _early_pinned_tree(repo, candidate, _EARLY_PARENT)
+    _early_require(tree != _EARLY_PARENT_TREE, 'empty retagged successor is not a release fix')
+    predecessor = review_member_release_source(repo, baseline, _EARLY_PARENT)
+    _early_require(predecessor['schema'] == RESTORED_NOTICE_REVIEW_SCHEMA and predecessor['accepted_owner_source'] == baseline
+        and predecessor['candidate_source'] == _EARLY_PARENT and predecessor['reviewed_diff_sha256'] == _EARLY_PARENT_DIFF
+        and digest(predecessor) == _EARLY_PARENT_REVIEW, 'full historical 44-path source review must match its original')
+    old_blobs = _regular_blob_map(repo, _EARLY_PARENT, _EARLY_MODIFIED)
+    new_blobs = _regular_blob_map(repo, candidate, _EARLY_PATHS)
+    raw = git(repo, '--no-replace-objects', *path_delta(_EARLY_PARENT, candidate))
+    _early_delta_rows(raw, old_blobs, new_blobs)
+    data = {p: git(repo, '--no-replace-objects', 'cat-file', 'blob', oid) for p, oid in new_blobs.items()}
+    _early_require(all(_early_git_oid(b'blob', b) == new_blobs[p] for p,b in data.items()), 'actual new blob bytes differ')
+    hashes = _early_hash_files(data)
+    diff = _early_sha256(git(repo,'--no-replace-objects', *review_delta(baseline, candidate)))
+    inc = _early_sha256(git(repo,'--no-replace-objects', *review_delta(_EARLY_PARENT, candidate)))
+    _early_require(diff != _EARLY_PARENT_DIFF, 'new full-index review must differ from the old one')
+    # Restore-schema dispatch stays intact in the ordinary-acceptance stack.
+    # Provenance is supplemental, not a grant of native or runtime authority.
+    return {**predecessor, 'candidate_source': candidate, 'reviewed_diff_sha256': diff,
+        'incremental_source_review': {'kind':'EARLY_RECOVERY_CONTRACT_AFTER_RESTORED_NOTIFICATION_V1',
+            'reviewed_parent': _EARLY_PARENT, 'reviewed_parent_tree': _EARLY_PARENT_TREE,
+            'reviewed_parent_review_sha256': _EARLY_PARENT_REVIEW,
+            'candidate_tree': tree, 'incremental_diff_sha256': inc,
+            'changed_paths': sorted(_EARLY_PATHS), 'blob_ids': dict(sorted(new_blobs.items())),
+            'blob_sha256': hashes}}
+
+
 def _member_successor(repo, baseline, candidate):
     if baseline == _NOTICE_BASELINE:
         _check_notice_successor(repo, baseline, candidate)
@@ -2111,6 +2230,8 @@ def _member_successor(repo, baseline, candidate):
         if not re.fullmatch(r'[a-f0-9]{64}', _CONTINUITY_PRODUCT_SHA256 or ''):
             raise ValueError('Continuity product bytes are not pinned')
         header = git(repo, '--no-replace-objects', 'cat-file', 'commit', candidate).partition(b'\n\n')[0]
+        if [line for line in header.split(b'\n') if line.startswith(b'parent ')] == [b'parent '+_EARLY_PARENT.encode()]:
+            return _early_source_report(repo, baseline, candidate)
         if [line for line in header.split(b'\n') if line.startswith(b'parent ')] != [b'parent '+baseline.encode()]:
             raise ValueError('Continuity requires the exact single Git parent')
         paths = _successor_paths(repo, baseline, candidate, allowed_additions=_CONTINUITY_ADDITIONS | _INTERNAL_CONTINUITY_ADDITIONS | _RESTORED_NOTIFICATION_ADDITIONS)

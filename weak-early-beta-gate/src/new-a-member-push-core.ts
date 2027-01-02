@@ -265,6 +265,16 @@ async function sendReservedNotice(
     });
     // Do not retain provider response bodies or an open connection in a batch.
     await response.body?.cancel().catch(() => undefined);
+    // A self-test receipt may retain only bounded, non-secret provider signals.
+    // WNS "received" means processed by WNS, not delivered to the browser.
+    const wns = response.headers.get('X-WNS-Status')?.toLowerCase();
+    const wnsStatus = wns && ['received', 'dropped', 'channelthrottled'].includes(wns) ? wns : 'unspecified';
+    const diagnostic = `provider_http_${response.status}_wns_${wnsStatus}`;
+    if (notice.source === 'self_test') {
+      if (response.status === 404 || response.status === 410) return { status: 'expired', reason: diagnostic };
+      if (wnsStatus === 'dropped' || wnsStatus === 'channelthrottled') return { status: 'rejected', reason: diagnostic };
+      return { status: response.ok ? 'accepted' : 'rejected', reason: diagnostic };
+    }
     if (response.ok) return { status: 'accepted', reason: 'provider_accepted_not_arrival' };
     if (response.status === 404 || response.status === 410) return expired;
     return { status: 'rejected', reason: 'provider_rejected' };

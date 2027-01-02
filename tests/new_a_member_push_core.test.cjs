@@ -54,7 +54,7 @@ function fixture() {
     state.calls.push('push');
     state.push = { url, init };
     if (state.throwAfterPost) throw new Error(sub.endpoint);
-    state.provider = new Response('private provider diagnostics', { status: state.status });
+    state.provider = new Response('private provider diagnostics', { status: state.status, headers: state.providerHeaders });
     return state.provider;
   };
   const worker = modules({ fetchMock: mock, clock });
@@ -370,7 +370,7 @@ test('member test verifies once, sends only the fixed encrypted template and mat
     calls.push('recheck');
     return subject === member;
   });
-  assert.deepEqual({ ...result }, { status: 'accepted', reason: 'provider_accepted_not_arrival' });
+  assert.deepEqual({ ...result }, { status: 'accepted', reason: 'provider_http_201_wns_unspecified' });
   assert.deepEqual(calls, ['role', 'recheck', 'push']);
   assert.equal(f.push.url, sub.endpoint);
   const { init } = f.push;
@@ -584,5 +584,25 @@ test('expired, rejected and unknown outcomes never leak the endpoint or retry au
     assert.deepEqual(Object.keys(result).sort(), ['reason', 'status']);
     assert.match(result.reason, /^[a-z_]{1,100}$/);
     if (http === null) assert.equal(result.reason, 'delivery_outcome_unknown_no_auto_retry');
+  }
+});
+
+test('self-test records only bounded provider diagnostics without retrying', async () => {
+  const f = fixture();
+  const { core, env, sub, calls } = f;
+  const device = await core.sealDevice(env, member, sub);
+  for (const [http, header, status, reason] of [
+    [201, 'received', 'accepted', 'provider_http_201_wns_received'],
+    [201, 'dropped', 'rejected', 'provider_http_201_wns_dropped'],
+    [201, 'channelthrottled', 'rejected', 'provider_http_201_wns_channelthrottled'],
+    [403, 'secret-untrusted-value', 'rejected', 'provider_http_403_wns_unspecified'],
+    [410, null, 'expired', 'provider_http_410_wns_unspecified'],
+  ]) {
+    calls.length = 0;
+    f.status = http;
+    f.providerHeaders = header ? { 'X-WNS-Status': header } : {};
+    const result = await core.sendMemberSelfTest(env, device, core.randomProof(), approve);
+    assert.deepEqual({ ...result }, { status, reason });
+    assert.deepEqual(calls, ['role', 'push']);
   }
 });

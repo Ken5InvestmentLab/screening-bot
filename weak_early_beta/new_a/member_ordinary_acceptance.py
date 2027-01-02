@@ -50,7 +50,8 @@ from .member_release_source_review import (
     RETAINED_RUNTIME_REVIEW_SCHEMA,
     EVIDENCE_DATA_REVIEW_SCHEMA,
     LIVE_VIEW_BINDING, MEMBER_BINDING, _LIVE_VIEW_BASELINE,
-    LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA,
+    LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA, MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA,
+    MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -154,6 +155,7 @@ MEMBER_SUCCESSORS = {
     RETAINED_RUNTIME_REVIEW_SCHEMA: EVIDENCE_DATA_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA: LIVE_VIEW_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA: MARKET_CALENDAR_REVIEW_SCHEMA,
+    MARKET_CALENDAR_REVIEW_SCHEMA: MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA,
     STATE_STORAGE_REVIEW_SCHEMA: NOTIFICATION_RESUME_REVIEW_SCHEMA,
     FILTER_CONTROLS_REVIEW_SCHEMA: STATE_STORAGE_REVIEW_SCHEMA,
     EVENT_DISPLAY_REVIEW_SCHEMA: FILTER_CONTROLS_REVIEW_SCHEMA,
@@ -205,7 +207,7 @@ def _app_folder(repo, application_id):
     return folder
 
 
-def _predecessor(repo, evidence):
+def _predecessor(repo, evidence, candidate_schema=None):
     folder = _app_folder(repo, evidence["application_id"])
     completed = read(folder / "completed.json")
     if completed["schema"] == ca.TRANSITION_APPLICATION_SCHEMA:
@@ -214,11 +216,13 @@ def _predecessor(repo, evidence):
     audit = folder / "member-ordinary.json"
     review_schema = MEMBER_SUCCESSORS.get(read(audit)["source_review"]["schema"])
     ca.require(review_schema is not None, "ordinary member predecessor has no reviewed successor")
+    if review_schema == MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA and candidate_schema == MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA:
+        review_schema = MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA
     return audit, review_schema
 
 
 def _check_successor_policy(source_review, baseline, deployment):
-    if source_review["schema"] in MEMBER_SUCCESSORS.values():
+    if source_review["schema"] in MEMBER_SUCCESSORS.values() or source_review["schema"] == MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA:
         ca.require(deployment["policy_sha256"] == baseline["policy_sha256"],
                    "member successor changes the approved live owner policy")
 
@@ -231,7 +235,7 @@ def _header(operating_repo, candidate_repo, plan):
     ca.require(baseline is not None, "verified operating ordinary predecessor required")
     previous_activation = read(_activation(previous))
     owner = previous_activation["owner_acceptance"]
-    previous_audit, review_schema = _predecessor(previous, owner)
+    previous_audit, review_schema = _predecessor(previous, owner, plan.get("source_review", {}).get("schema"))
     source = ca.head(repo)
     target = ca.target(repo)
     ca.require(plan.get("decision") == DECISION and plan.get("scope") == ca.SCOPE
@@ -321,7 +325,7 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
     changed_at = ca.timestamp(deployment["deployed_at"])
     observed = ca.timestamp(incumbent["observed_at"])
     ca.require(source_review_schema in VERSION_BOUND_HANDOVERS, "version-bound member handover review required")
-    # Runner-only changes are outside the Worker inputs and require the same build.
+    # Runner-only changes retain the same build. Worker changes require a new build.
     same_build_input = prior_deployment["build_input_sha256"] == deployment["build_input_sha256"]
     oldest_observation = max(ca.timestamp(prior_deployment["deployed_at"]), changed_at - datetime.timedelta(hours=1))
     if restored is not None:
@@ -342,7 +346,8 @@ def _effective_off(policy, database_id, deployment, handover, *, source_review_s
                                                                   LATE_NOTIFICATIONS_REVIEW_SCHEMA, ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA, RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA, EIR_INSTALLATION_REVIEW_SCHEMA, XML_PUBLICATION_REVIEW_SCHEMA,
                                                                   HISTORY_CAPACITY_REVIEW_SCHEMA, RESEARCH_PROCEDURE_REVIEW_SCHEMA,
                                                                   INDIVIDUAL_HTML_PUBLICATION_REVIEW_SCHEMA, VISIBLE_BY_REVIEW_SCHEMA,
-                                                                  RETAINED_RUNTIME_REVIEW_SCHEMA, EVIDENCE_DATA_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA})
+                                                                  RETAINED_RUNTIME_REVIEW_SCHEMA, EVIDENCE_DATA_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA,
+                                                                  MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA})
                and oldest_observation <= observed <= changed_at,
                "successor deployment or incumbent observation differs")
     row = policy["policy"]
@@ -535,7 +540,7 @@ def verify_application(repo, record, grant, current_path, folder, completed, cla
     old = ca.validate_evidence(old_evidence, repo, _activation_path=archived,
                                _historical_source=baseline["source_commit"], _historical_git_sources=True,
                                _seen=seen)
-    previous_audit, review_schema = _predecessor(repo, old_evidence)
+    previous_audit, review_schema = _predecessor(repo, old_evidence, audit["source_review"]["schema"])
     old_deployment = read(previous_audit)["deployment"]
     ca.require(baseline["source_commit"] == old["source_commit"] and baseline["worker"] == record["target"]["service"]
                and baseline["database"] == record["target"]["database_name"] and old["target"] == record["target"]

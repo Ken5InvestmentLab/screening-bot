@@ -73,16 +73,17 @@ class MemberPushHostTest(unittest.TestCase):
         self.assertIsNone(batch["used_at_ms"])
         self.assertEqual(json.loads(batch["plan_json"]), self.doc["plan"])
         self.assertEqual(batch["expires_at_ms"] - batch["created_at_ms"], 120000)
-        self.sql("UPDATE new_a_push_batches SET used_at_ms=? WHERE token_hash=?", (MS, sha))
+        used = max(MS, batch["created_at_ms"])
+        self.sql("UPDATE new_a_push_batches SET used_at_ms=? WHERE token_hash=?", (used, sha))
         devices = json.loads(batch["devices_json"])
         for item in devices:
             self.sql("INSERT INTO new_a_push_deliveries VALUES(?,?,?,?,?,?,?)",
-                     (item["device_hash"], DAY, sha, item["revision"], 1, state, MS))
+                     (item["device_hash"], DAY, sha, item["revision"], 1, state, used))
         return {key: len(devices) if key == state else 0 for key in host._OUTCOMES}
 
-    def dispatch(self, *, post=None, now=NOW, current=lambda: None):
+    def dispatch(self, *, post=None, now=NOW, current=lambda: None, recover=False):
         return host._run_batches(self.db, self.doc, member=self.member, clock=lambda: now,
-                                 post=post or self.send, current=current)
+                                 post=post or self.send, current=current, recover=recover)
 
     def test_four_builds_have_exact_counts_after_new_year(self):
         self.assertEqual(file_sha(self.root / host._PLAN), self.pin)
@@ -192,7 +193,7 @@ class MemberPushHostTest(unittest.TestCase):
         self.assertEqual(self.sql("SELECT device_revision FROM new_a_push_deliveries"), [{"device_revision": 5}])
 
     def test_no_batch_outside_jst_window_or_after_marker_drift(self):
-        for instant in ("2026-12-30T15:29:59+09:00", "2026-12-31T00:00:00+09:00"):
+        for instant in ("2026-12-30T15:29:59+09:00",):
             with self.assertRaises(ValueError):
                 self.dispatch(now=datetime.fromisoformat(instant))
         self.member.query("UPDATE private_projection_ready SET digest=?", ("9" * 64,))
@@ -200,6 +201,45 @@ class MemberPushHostTest(unittest.TestCase):
             self.dispatch()
         self.assertFalse(self.tokens)
         self.assertFalse(self.sql("SELECT * FROM new_a_push_batches"))
+
+    def test_late_recovery_accounts_for_completed_batches_without_resending(self):
+        late = datetime.fromisoformat("2027-01-03T16:00:00+09:00")
+        def accepted_then_interrupted(token):
+            self.send(token)
+            raise TimeoutError()
+        with self.assertRaises(TimeoutError):
+            self.dispatch(now=late, post=accepted_then_interrupted, recover=True)
+        self.assertEqual(len(self.sql("SELECT * FROM new_a_push_deliveries")), 3)
+        result = self.dispatch(now=late, recover=True)
+        self.assertEqual(result["counts"]["accepted"], 2)
+        self.assertEqual(len(self.tokens), 2)
+        self.assertEqual(len(self.sql("SELECT * FROM new_a_push_deliveries")), 5)
+        self.assertEqual(self.dispatch(now=late, recover=True)["counts"]["accepted"], 0)
+        self.assertEqual(len(self.tokens), 2)
+
+    def test_late_recovery_refuses_unknown_unused_or_different_source(self):
+        for status in ("unknown", "reserved"):
+            with self.subTest(status=status):
+                def uncertain(token):
+                    self.send(token, state=status)
+                    raise TimeoutError()
+                with self.assertRaises(TimeoutError):
+                    self.dispatch(post=uncertain, recover=True)
+                with self.assertRaisesRegex(ValueError, "prior member push"):
+                    self.dispatch(recover=True)
+                self.sql("DELETE FROM new_a_push_deliveries")
+                self.sql("DELETE FROM new_a_push_batches")
+        def unused(token):
+            raise TimeoutError()
+        with self.assertRaises(ValueError):
+            self.dispatch(post=unused, recover=True)
+        with self.assertRaisesRegex(ValueError, "prior member push"):
+            self.dispatch(recover=True)
+        self.sql("DELETE FROM new_a_push_batches")
+        self.dispatch(recover=True)
+        self.sql("UPDATE new_a_push_batches SET source_commit=?", ("9" * 40,))
+        with self.assertRaisesRegex(ValueError, "prior member push"):
+            self.dispatch(recover=True)
 
     def test_projection_changed_between_state_insert_and_handoff_stops_without_replay(self):
         def replace_after_issue(statement, values):

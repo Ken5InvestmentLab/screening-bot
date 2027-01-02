@@ -1,6 +1,7 @@
 """One-shot, post-publication member notifications. Only D1 and the Worker see devices."""
 
 import argparse
+from datetime import datetime, time
 from contextlib import closing
 import hashlib
 import http.client
@@ -123,6 +124,36 @@ _CONFIRM = f"""SELECT {_TALLIES}, COUNT(*) AS matched,
       AND d.updated_at_ms>=b.used_at_ms GROUP BY b.token_hash"""
 
 
+# Reconciliation never reads device identifiers or capabilities out of D1.
+# Every prior batch must have a complete, terminal, matching device ledger.
+_HISTORY = """SELECT COUNT(*) AS invalid FROM new_a_push_batches b
+  WHERE json_extract(b.plan_json,'$.source.as_of')=? AND (
+    b.plan_json<>? OR b.worker_version<>? OR b.source_commit<>?
+    OR b.used_at_ms IS NULL OR b.used_at_ms<b.created_at_ms OR b.used_at_ms>=b.expires_at_ms
+    OR json_type(b.devices_json) IS NOT 'array' OR json_array_length(b.devices_json) NOT BETWEEN 1 AND 3
+    OR (SELECT COUNT(DISTINCT json_extract(e.value,'$.device_hash')) FROM json_each(b.devices_json) e)
+       <>json_array_length(b.devices_json)
+    OR (SELECT COUNT(*) FROM new_a_push_deliveries d WHERE d.token_hash=b.token_hash AND d.as_of=?)
+       <>json_array_length(b.devices_json)
+    OR EXISTS (SELECT 1 FROM json_each(b.devices_json) e LEFT JOIN new_a_push_deliveries d
+      ON d.device_hash=json_extract(e.value,'$.device_hash') AND d.as_of=? AND d.token_hash=b.token_hash
+       AND d.device_revision=json_extract(e.value,'$.revision')
+       AND d.status IN ('accepted','suppressed','rejected','expired') AND d.updated_at_ms>=b.used_at_ms
+      WHERE d.device_hash IS NULL))"""
+_ORPHANS = """SELECT COUNT(*) AS invalid FROM new_a_push_deliveries d
+  LEFT JOIN new_a_push_batches b ON b.token_hash=d.token_hash
+  WHERE d.as_of=? AND (b.token_hash IS NULL OR json_extract(b.plan_json,'$.source.as_of') IS NOT d.as_of)"""
+
+
+def _known_history(state, document):
+    day = document["plan"]["source"]["as_of"]
+    row = _one(state, _HISTORY, (day, encode(document["plan"]), document["worker_version"],
+                               document["source_commit"], day, day))
+    orphan = _one(state, _ORPHANS, (day,))
+    _require(row["invalid"] == orphan["invalid"] == 0,
+             "prior member push is unknown or belongs to another publication")
+
+
 def _one(db, statement, values):
     rows = db.query(statement, values)
     _require(len(rows) == 1, "exact member dispatch readback required")
@@ -131,8 +162,9 @@ def _one(db, statement, values):
 
 def _timestamp(clock, day):
     local = _instant(clock()).astimezone(JST)
-    _require(local.date().isoformat() == day and (local.hour, local.minute) >= (15, 30),
-             "not the current post-close publication")
+    # Current owner/member identity, not a calendar cutoff, decides relevance.
+    _require(is_bank_business_day(_day(day)) and local >= datetime.combine(_day(day), time(15, 30), JST),
+             "publication predates the session close")
     return int(local.timestamp() * 1000)
 
 
@@ -142,7 +174,7 @@ def _check_projection(member, document):
     }, "current member projection changed")
 
 
-def _run_batches(state, document, *, member, clock, post, current):
+def _run_batches(state, document, *, member, clock, post, current, recover=False):
     _require(state is not member, "independent state and publication databases required")
     plan = document["plan"]
     source = plan["source"]
@@ -156,12 +188,17 @@ def _run_batches(state, document, *, member, clock, post, current):
     start = _one(state, _START, (day, *eligible(cutoff)))
     if start["phase"] in ("off", "owner_test"):
         return {"status": "disabled"}
-    _require(start["phase"] == "paid" and start["proven"] == 1 and start["revision"] > 0
-             and start["prior"] == 0, "prior attempt or unverified member release")
+    _require(start["phase"] == "paid" and start["proven"] == 1 and start["revision"] > 0,
+             "unverified member release")
+    _require(type(start["prior"]) is int and start["prior"] >= 0, "invalid prior batch count")
+    if recover:
+        _known_history(state, document)
+    else:
+        _require(start["prior"] == 0, "prior attempt requires reconciliation")
     remaining = start["remaining"]
     _require(type(remaining) is int and remaining >= 0, "invalid recipient count")
     totals = dict.fromkeys(_OUTCOMES, 0)
-    attempts = 0
+    attempts = start["prior"]
     while remaining:
         # Two separate primaries cannot share a SQL transaction. Check the
         # exact READY marker on both sides of issuing the one-shot capability.
@@ -251,13 +288,19 @@ def after_publication(repo, path):
     repo = Path(repo).resolve(strict=True)
     _require(repo == Path(__file__).resolve().parents[2], "canonical daily checkout required")
     document, snapshot, current = _load_handoff(repo, path)
+    return _deliver(repo, path.parent.parent, document, snapshot, current)
+
+
+def _deliver(repo, runtime, document, snapshot, current, *, recover=False):
+    _require(repo == Path(__file__).resolve().parents[2] and runtime.is_absolute()
+             and runtime.is_relative_to(repo) and _hash(snapshot), "canonical daily checkout required")
     root = private_root(repo)
     config = repo / ".cache/weak_early_beta/daily-runner.config.json"
     settings = read(config)
     node = Path(settings["nodePath"])
     worker = read(repo / "weak-early-beta-gate/wrangler.jsonc")
     _require(config.resolve() == config and Path(settings["repoPath"]).resolve() == repo
-             and Path(settings["runtimeDir"]).resolve() == path.parent.parent
+             and Path(settings["runtimeDir"]).resolve() == runtime
              and node.is_absolute() and node.is_file() and worker["name"] == "tentei-kyokuchi-cloud"
              and worker["vars"]["CLOUD_MEMBER_VIEW_ENABLED"] == "true"
              and worker["vars"]["CLOUD_PUSH_MEMBERSHIP_POLICY"] == "whop_managed_discord_role",
@@ -286,7 +329,7 @@ def after_publication(repo, path):
                                     build_input_sha256=release["build_input_sha256"],
                                     policy_sha256=release["policy_sha256"], active=active)
             current()
-            return _run_batches(state, document, member=member, clock=_clock, post=_post, current=current)
+            return _run_batches(state, document, member=member, clock=_clock, post=_post, current=current, recover=recover)
 
 
 def main():

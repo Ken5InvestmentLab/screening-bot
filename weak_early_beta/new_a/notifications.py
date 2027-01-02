@@ -292,7 +292,7 @@ def _summary_details(root, snapshot):
                 order.update(base_shares=shares, per_order_cap_yen=cap)
             details["next_session_entries"]["entry_plan"] = {
                 key: value for key, value in plan.items()
-                if key not in {"portfolio_assets", "next_session_exits", "next_session_exits_status"}
+                if key not in {"portfolio_assets", "next_session_exits", "next_session_exits_status", "monthly_order_change"}
             }
         if "next_session_exits" in plan:
             exits = plan["next_session_exits"]
@@ -302,6 +302,9 @@ def _summary_details(root, snapshot):
                     or plan.get("as_of") != date):
                 raise ValueError("exit schedule differs from the verified next market session")
             details["next_session_exits"] = exits
+        if "monthly_order_change" in plan:
+            change = _verified_monthly_change(plan["monthly_order_change"], plan.get("portfolio_assets"), snapshot, next_date)
+            details["monthly_order_change"] = change
         if "portfolio_assets" in plan and (other_activity or details):
             details["portfolio_assets"] = _verified_assets(plan["portfolio_assets"], snapshot)
     return details
@@ -379,6 +382,44 @@ def _asset_field(assets):
         return f"{whole + (value - whole >= .5):,}円"
     return {"name": "合計資産", "value": f"**{yen(assets['total_assets_yen'])}**\n"
             f"株式資産（時価）{yen(assets['holdings_value_yen'])} · 現金資産 {yen(assets['cash_yen'])}"}
+
+
+def _verified_monthly_change(change, assets, snapshot, next_date):
+    keys = {"schema", "as_of", "next_session", "snapshot_sha256", "previous_base_shares",
+            "previous_per_order_cap_yen", "base_shares", "per_order_cap_yen"}
+    if (not isinstance(change, dict) or set(change) != keys
+            or change["schema"] != "NEW_A_MONTHLY_ORDER_CHANGE_V1"
+            or change["as_of"] != snapshot["as_of"] or change["snapshot_sha256"] != snapshot["payload_sha256"]
+            or change["next_session"] != next_date):
+        raise ValueError("monthly order change differs from the verified snapshot")
+    try:
+        current = datetime.date.fromisoformat(change["as_of"])
+        following = datetime.date.fromisoformat(next_date)
+        if (current.isoformat() != change["as_of"] or following.isoformat() != next_date
+                or following <= current or (current.year, current.month) == (following.year, following.month)):
+            raise ValueError("invalid month boundary")
+    except (TypeError, ValueError):
+        raise ValueError("monthly order change requires the next month's first session") from None
+    verified = _verified_assets(assets, snapshot)
+    old, new = change["previous_base_shares"], change["base_shares"]
+    old_cap, new_cap = change["previous_per_order_cap_yen"], change["per_order_cap_yen"]
+    if (verified["resolved"] is not True or any(type(value) is not int or value <= 0
+                                                for value in (old, new, old_cap, new_cap))
+            or old % 100 or new % 100 or old == new or old_cap * new != new_cap * old):
+        raise ValueError("invalid monthly order change")
+    return change
+
+
+def _monthly_change_field(change, assets, snapshot):
+    change = _verified_monthly_change(change, assets, snapshot, change["next_session"])
+    old, new = change["previous_base_shares"], change["base_shares"]
+    old_cap, new_cap = change["previous_per_order_cap_yen"], change["per_order_cap_yen"]
+    month = datetime.date.fromisoformat(change["next_session"])
+    return {"name": "仮想購入株数変更",
+            "value": (f"{month.year}年{month.month}月の新規買付\n"
+                      f"**{old:,}株 → {new:,}株**\n"
+                      f"1注文の上限 {old_cap:,}円 → {new_cap:,}円\n"
+                      "保有中の株数は変更しません。")}
 
 
 def _plan_label(row):
@@ -597,6 +638,11 @@ def _batch(snapshot, rows, report_url, company_names=None, *, late_delivery=None
             raise ValueError("zero-result update summary differs from daily batch")
         description_sections.append(
             f"ダッシュボードを更新しました\n新規検出：0件\n{date}分の更新が完了しました")
+    if "monthly_order_change" in summary:
+        if delayed:
+            raise ValueError("delayed observation cannot announce a monthly order change")
+        change = _monthly_change_field(summary["monthly_order_change"], assets, snapshot)
+        description_sections.append(f"**{change['name']}**\n{change['value']}")
     entries = summary.get("next_session_entries")
     exits = summary.get("next_session_exits")
     if exits is not None:

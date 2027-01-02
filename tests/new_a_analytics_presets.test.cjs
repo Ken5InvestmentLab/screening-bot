@@ -793,3 +793,87 @@ test('restriction forced exit uses market calendar across a weekend and preserve
  const unchanged=rules=>engine.replay({calendar,intents:[old],quotes:{get:quote},restrictionExits:rules},prefs,{trialPreset:'defensive'});
  assert.deepEqual(unchanged([rule]),unchanged([]));
 });
+
+// Same-generation comparison of the twelve operating-level and event-filter combinations.
+{
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { modules } = require('./helpers/cloud-worker-modules.cjs');
+const { withAnalyticsComparison } = modules().load('new-a-member-reference');
+const file = path.resolve(__dirname, '../weak-early-beta-gate/scripts/new-a-ui-source/assets/reference-analytics.js');
+const context = {};
+vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);
+const { comparisonRows, comparisonChart } = context.NewAReferenceAnalytics;
+const plain = value => JSON.parse(JSON.stringify(value));
+
+function markup(level, filter, options = {}) {
+  const summary = [
+    ['運用レベル', level], ['開始日', '2023-01-04'], ['終了日', '2026-12-30'],
+    ['状態', options.unresolved ? '保留' : '確定'], ['元本', 1000000],
+    ['期末純資産', options.unresolved ? null : 1000000 + 1000 * filter],
+    ['純損益', options.unresolved ? null : 1000 * filter], ['決済済み', 10 + filter],
+    ...(filter & 1 ? [['勝率（%）', 52 + filter]] :
+      [['配当込み勝率（%）', 52 + filter], ['株価のみの勝率（%）', 50 + filter]]),
+    ['最大下落率（%）', -5 - filter],
+  ];
+  const daily = [
+    ['2023-01-04', 0, 0, 1000000, 0, false],
+    ['2024-01-04', 0, 0, 1000000 + filter * 300, 0, !!options.gap],
+    ['2026-12-30', 0, 0, 1000000 + filter * 1000, 0, !!options.unresolved],
+  ];
+  const detail = '<dl class="scenario-stats"><div><dt>必要資金</dt><dd>'
+    + (1000000 - filter * 1000).toLocaleString('ja-JP') + '円</dd></div>'
+    + '<div><dt>平均騰落率</dt><dd>2.5%</dd></div></dl>';
+  return '<section>' + detail + '</section><template id="new-a-reference-daily-values">'
+    + JSON.stringify({ daily, summary }) + '</template>';
+}
+function payload(selected, base) {
+  const out = withAnalyticsComparison('<section>overview</section>', selected, base);
+  assert.ok(out);
+  return JSON.parse(out.split('<template id="new-a-reference-comparison">')[1].split('</template>')[0]);
+}
+
+test('12 level and filter combinations use the same-level unfiltered baseline', () => {
+  for (const level of ['守り', '中間', '利益優先']) for (const mask of [0, 1, 2, 3]) {
+    const data = payload(markup(level, mask), markup(level, 0));
+    assert.equal(data.selected.level, level);
+    const rows = plain(comparisonRows(data.selected, data.baseline));
+    const net = rows.find(row => row.label === '純損益');
+    const dd = rows.find(row => row.label === '最大下落率');
+    const win = rows.find(row => row.label === (mask & 1 ? '勝率' : '配当込み勝率'));
+    const required = rows.find(row => row.label === '必要資金');
+    assert.equal(net.delta, 1000 * mask);
+    assert.equal(win.delta, mask);
+    assert.equal(dd.delta, mask);
+    assert.equal(dd.quality, mask ? 'negative' : 'neutral');
+    assert.equal(required.delta, mask ? -1000 * mask : 0);
+    assert.equal(required.quality, mask ? 'positive' : 'neutral');
+  }
+});
+
+test('missing, mismatched and malformed source data fail closed', () => {
+  assert.equal(withAnalyticsComparison('', markup('守り', 1), markup('中間', 0)), null);
+  assert.equal(withAnalyticsComparison('', '<section></section>', markup('守り', 0)), null);
+  const bad = markup('守り', 1).replace('2024-01-04', '2022-01-04');
+  assert.equal(withAnalyticsComparison('', bad, markup('守り', 0)), null);
+  assert.equal(withAnalyticsComparison('', markup('守り', 1).replace('["終了日","2026-12-30"]', '["終了日","2026-12-29"]'), markup('守り', 0)), null);
+});
+
+test('unresolved values have no differences and graph leaves gaps on the same dates', () => {
+  const data = payload(markup('守り', 2, { gap: true, unresolved: true }), markup('守り', 0));
+  for (const row of plain(comparisonRows(data.selected, data.baseline))) {
+    assert.equal(row.delta, null, row.label);
+    assert.equal(row.quality, 'neutral', row.label);
+  }
+  const svg = comparisonChart(data.selected, data.baseline);
+  assert.match(svg, /stroke-dasharray="7 5"/);
+  assert.match(svg, /stroke="var\(--blue\)"/);
+  assert.match(svg, /class="equity-line" d="M132\.00 [\d.]+ /);
+  assert.doesNotMatch(svg, /NaN|Infinity/);
+  assert.equal(comparisonChart({ daily: [] }, { daily: [] }), null);
+});
+
+}

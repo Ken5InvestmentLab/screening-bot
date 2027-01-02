@@ -87,6 +87,8 @@ DIVIDEND_PAYMENT_REVIEW_SCHEMA = "NEW_A_MEMBER_DIVIDEND_PAYMENT_SUCCESSOR_SOURCE
 XML_PUBLICATION_REVIEW_SCHEMA = "NEW_A_MEMBER_XML_PUBLICATION_SUCCESSOR_SOURCE_REVIEW_V1"
 EVIDENCE_DATA_REVIEW_SCHEMA = "NEW_A_MEMBER_EVIDENCE_DATA_SUCCESSOR_SOURCE_REVIEW_V1"
 MARKET_CALENDAR_REVIEW_SCHEMA = "NEW_A_MEMBER_MARKET_CALENDAR_SUCCESSOR_SOURCE_REVIEW_V1"
+MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA = "NEW_A_MEMBER_MONTHLY_ORDER_NOTICE_SUCCESSOR_SOURCE_REVIEW_V1"
+MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA = "NEW_A_MEMBER_MONTHLY_PUSH_RECOVERY_SUCCESSOR_SOURCE_REVIEW_V1"
 LIVE_VIEW_REVIEW_SCHEMA = "NEW_A_MEMBER_LIVE_VIEW_SUCCESSOR_SOURCE_REVIEW_V1"
 NOTIFICATION_RESUME_REVIEW_SCHEMA = "NEW_A_MEMBER_NOTIFICATION_RESUME_SUCCESSOR_SOURCE_REVIEW_V1"
 STATE_STORAGE_REVIEW_SCHEMA = "NEW_A_MEMBER_STATE_STORAGE_SUCCESSOR_SOURCE_REVIEW_V1"
@@ -106,6 +108,8 @@ PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOUR
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA,
+    MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA,
     MARKET_CALENDAR_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
@@ -1856,8 +1860,91 @@ _MARKET_CALENDAR_PRODUCT_PATHS = frozenset({
 _MARKET_CALENDAR_ADDITIONS = frozenset({'weak_early_beta/new_a/market_calendar.py', 'tests/test_new_a_market_calendar.py'})
 _MARKET_CALENDAR_PRODUCT_SHA256 = '488107853fa317c205238b085b02be37d555240247fd25983c00cc455aae333c'
 
+_MONTHLY_ORDER_NOTICE_BASELINE = '1966c49828ff85be66ea040a69e12f355821e83d'
+_MONTHLY_PUSH_DIAGNOSTIC_PARENT = '90a070d488f312c45179cd56e04a62f8d9dfe298'
+_MONTHLY_PUSH_DIAGNOSTIC_PATHS = frozenset({
+    'tests/new_a_member_push_core.test.cjs',
+    'weak-early-beta-gate/src/new-a-member-push-core.ts',
+})
+_MONTHLY_ORDER_NOTICE_PRODUCT_PATHS = frozenset({
+    'tests/new_a_monthly_sizing.test.cjs',
+    'tests/test_new_a_notification_assets.py',
+    'weak-early-beta-gate/scripts/prepare-new-a-entry-plan.cjs',
+    'weak_early_beta/new_a/notifications.py',
+})
+_MONTHLY_ORDER_NOTICE_PRODUCT_SHA256 = '3cf1eb8288735620d7d6723fb50ab0e9e78bb78b6db810517c77c67adaa581e2'
+
+_MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS = _MONTHLY_ORDER_NOTICE_PRODUCT_PATHS | frozenset({
+    'weak-early-beta-gate/src/new-a-member-push-dispatch.ts',
+    'weak_early_beta/new_a/member_push_host.py',
+    'weak_early_beta/new_a/member_push_late_recovery.py',
+    'scripts/windows/new-a-late-member-push-recovery.mjs',
+    'scripts/windows/task-entry-arbitration.mjs',
+    'tests/test_new_a_member_push_host.py',
+    'tests/test_new_a_member_push_late_recovery.py',
+    'tests/new_a_member_push_dispatch.test.cjs',
+})
+_MONTHLY_PUSH_RECOVERY_ADDITIONS = frozenset({
+    'weak_early_beta/new_a/member_push_late_recovery.py',
+    'scripts/windows/new-a-late-member-push-recovery.mjs',
+    'tests/test_new_a_member_push_late_recovery.py',
+})
+_MONTHLY_PUSH_RECOVERY_PRODUCT_SHA256 = '3e7f681e5c2015fceea878aa579bd6c44c0dda229d3c3c4d2830be51c63e60c8'
+_MONTHLY_PUSH_ANALYTICS_PATHS = frozenset({
+    'tests/new_a_analytics_presets.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/reference-analytics.js',
+    'weak-early-beta-gate/src/new-a-member-reference.ts',
+    'weak-early-beta-gate/src/new-a-member-services.ts',
+})
+_MONTHLY_PUSH_ANALYTICS_PRODUCT_PATHS = _MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS | _MONTHLY_PUSH_ANALYTICS_PATHS
+_MONTHLY_PUSH_ANALYTICS_PRODUCT_SHA256 = '27b06e2b0457af5ee5398bec7e25cf5db19cbd2055987b616c396127fcdc8fac'
+
 def _member_successor(repo, baseline, candidate):
-    if baseline == _MARKET_CALENDAR_BASELINE:
+    if baseline in {_MONTHLY_ORDER_NOTICE_BASELINE, _MONTHLY_PUSH_DIAGNOSTIC_PARENT}:
+        if (not _MONTHLY_ORDER_NOTICE_PRODUCT_PATHS
+                or _MONTHLY_ORDER_NOTICE_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
+                or not re.fullmatch(r"[a-f0-9]{64}", _MONTHLY_ORDER_NOTICE_PRODUCT_SHA256 or "")):
+            raise ValueError("Monthly order notice product bytes are not pinned")
+        header = git(repo, "--no-replace-objects", "cat-file", "commit", candidate).partition(b"\n\n")[0]
+        parents = [line for line in header.split(b"\n") if line.startswith(b"parent ")]
+        comparison_parent = baseline
+        if (baseline == _MONTHLY_ORDER_NOTICE_BASELINE
+                and parents == [b"parent " + _MONTHLY_PUSH_DIAGNOSTIC_PARENT.encode()]):
+            comparison_parent = _MONTHLY_PUSH_DIAGNOSTIC_PARENT
+        elif parents != [b"parent " + baseline.encode()]:
+            raise ValueError("Monthly order notice requires the exact single Git parent")
+        if comparison_parent == _MONTHLY_PUSH_DIAGNOSTIC_PARENT:
+            bridge = git(repo, "--no-replace-objects", "cat-file", "commit", comparison_parent).partition(b"\n\n")[0]
+            if ([line for line in bridge.split(b"\n") if line.startswith(b"parent ")] != [b"parent " + _MONTHLY_ORDER_NOTICE_BASELINE.encode()]
+                    or _successor_paths(repo, _MONTHLY_ORDER_NOTICE_BASELINE, comparison_parent) != _MONTHLY_PUSH_DIAGNOSTIC_PATHS):
+                raise ValueError("Monthly push diagnostic parent differs from the pinned successor")
+        # Exact source scope excludes diagnostic files, so the pinned
+        # intermediate commit's diagnostic blobs and modes remain unchanged.
+        paths = _successor_paths(repo, comparison_parent, candidate, allowed_additions=_MONTHLY_PUSH_RECOVERY_ADDITIONS)
+        if comparison_parent == _MONTHLY_PUSH_DIAGNOSTIC_PARENT and paths == _MONTHLY_PUSH_ANALYTICS_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            if (_MONTHLY_PUSH_ANALYTICS_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
+                    or _product_digest(repo, candidate, _MONTHLY_PUSH_ANALYTICS_PRODUCT_PATHS)
+                    != _MONTHLY_PUSH_ANALYTICS_PRODUCT_SHA256):
+                raise ValueError("Monthly push and analytics differ from the reviewed bytes")
+            schema = MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA
+        elif paths == _MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            if (not _MONTHLY_PUSH_RECOVERY_ADDITIONS < _MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS
+                    or _MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
+                    or not re.fullmatch(r"[a-f0-9]{64}", _MONTHLY_PUSH_RECOVERY_PRODUCT_SHA256 or "")
+                    or _MONTHLY_PUSH_RECOVERY_PRODUCT_SHA256 == "0" * 64
+                    or _product_digest(repo, candidate, _MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS)
+                    != _MONTHLY_PUSH_RECOVERY_PRODUCT_SHA256):
+                raise ValueError("Monthly push recovery differs from the reviewed bytes")
+            schema = MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA
+        elif comparison_parent == baseline == _MONTHLY_ORDER_NOTICE_BASELINE and paths == _MONTHLY_ORDER_NOTICE_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            if _product_digest(repo, candidate, _MONTHLY_ORDER_NOTICE_PRODUCT_PATHS) != _MONTHLY_ORDER_NOTICE_PRODUCT_SHA256:
+                raise ValueError("Monthly order notice differs from the reviewed bytes")
+            schema = MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA
+        else:
+            raise ValueError("Monthly order notice differs from the exact reviewed source scope")
+    elif baseline == _MARKET_CALENDAR_BASELINE:
         if (not _MARKET_CALENDAR_PRODUCT_PATHS or not _MARKET_CALENDAR_ADDITIONS < _MARKET_CALENDAR_PRODUCT_PATHS
                 or _MARKET_CALENDAR_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
                 or not re.fullmatch(r"[a-f0-9]{64}", _MARKET_CALENDAR_PRODUCT_SHA256 or "")):
@@ -2668,7 +2755,7 @@ def _member_successor(repo, baseline, candidate):
         "accepted_owner_source": baseline,
         "candidate_source": candidate,
         "reviewed_diff_sha256": hashlib.sha256(delta).hexdigest(),
-        "member_database_id": (LIVE_VIEW_BINDING if schema in {LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
+        "member_database_id": (LIVE_VIEW_BINDING if schema in {LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA, MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA, MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
         "member_support_configured": True,
         "owner_only_gate_preserved": True,
         **({"member_audience": "role_only"} if schema in _ROLE_ONLY_SUCCESSOR_SCHEMAS else {}),
@@ -2714,7 +2801,7 @@ def review_member_release_source(repo, baseline, candidate):
         elif baseline == _STATE_STORAGE_BASELINE:
             expected_config = _state_storage_config(baseline_config_bytes)
         if (expected_config != candidate_config_bytes or common_config.get("name") != acceptance.SERVICE
-                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline == _MARKET_CALENDAR_BASELINE else MEMBER_BINDING]):
+                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline in {_MARKET_CALENDAR_BASELINE, _MONTHLY_ORDER_NOTICE_BASELINE, _MONTHLY_PUSH_DIAGNOSTIC_PARENT} else MEMBER_BINDING]):
             raise ValueError("Member successor changes the approved Worker configuration or member D1")
         if (baseline in {_JOURNAL_BASELINE, _FUNDAMENTAL_POPUP_BASELINE, _FUNDAMENTAL_IMPACT_BASELINE,
                          _CLOUD_UI_BASELINE, _CLOUD_UI_POLISH_BASELINE, _CLOUD_OWNER_REFERENCE_BASELINE,
@@ -2722,7 +2809,7 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
-        if (baseline in {_MARKET_CALENDAR_BASELINE, _LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
+        if (baseline in {_MONTHLY_ORDER_NOTICE_BASELINE, _MONTHLY_PUSH_DIAGNOSTIC_PARENT, _MARKET_CALENDAR_BASELINE, _LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,
                          _RESEARCH_AND_OWNER_AUTH_BASELINE, _ZERO_UPDATE_NOTIFICATION_BASELINE, _SCROLL_POSITION_BASELINE, _PRICE_LABELS_BASELINE, _MEMBER_LINKS_BASELINE, _DEFENSIVE_LIMITS_BASELINE, _SHARED_ORDER_CAP_BASELINE, _CARD_DETAILS_BASELINE, _CHILD_LOG_BASELINE, _PURCHASE_BASELINE,

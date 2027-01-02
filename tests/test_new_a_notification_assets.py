@@ -466,4 +466,95 @@ prepareEntryPlan('/isolated-synthetic-bundle',manifest.as_of,'',manifest.daily_s
         self.assertIn("本日の始値（取引終了後に確認）", [field["name"] for field in fields])
 
 
+class MonthlyChangeNotification(unittest.TestCase):
+    def setUp(self):
+        self.day = "2026-12-30"
+        self.next_day = "2027-01-04"
+        self.snapshot = {"as_of": self.day, "payload_sha256": "a" * 64, "source_sha256": "b" * 64,
+                         "observed_at": self.day + "T18:00:00+09:00", "events": [],
+                         "observation_kind": "LIVE_OBSERVATION"}
+        self.assets = assets(as_of=self.day, period=["2026-01-05", self.day], cash_yen=1_223_280,
+                             holdings_value_yen=780_000, total_assets_yen=2_003_280)
+        self.change = {"schema": "NEW_A_MONTHLY_ORDER_CHANGE_V1", "as_of": self.day,
+                       "next_session": self.next_day, "snapshot_sha256": "a" * 64,
+                       "previous_base_shares": 100, "previous_per_order_cap_yen": 340_000,
+                       "base_shares": 200, "per_order_cap_yen": 680_000}
+
+    def test_summary_without_candidates_freezes_change_and_preserves_one_batch(self):
+        import tempfile
+        from datetime import date
+        from weak_early_beta.new_a import owner_notice_producer
+        from weak_early_beta.new_a.outbox import Outbox
+        from weak_early_beta.new_a.files import digest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "private"
+            root.mkdir()
+            (root / "latest-run.json").write_text('{"bundle_directory":"synthetic"}', encoding="utf-8")
+            plan = {"available": True, "monthly_sizing": True, "as_of": self.day, "next_session": self.next_day,
+                    "rows": [], "base_shares": 200, "per_order_cap_yen": 680_000,
+                    "portfolio_assets": self.assets, "monthly_order_change": self.change}
+            summary = {"kind": notifications.SUMMARY, "signal_date": self.day, "count": 0,
+                       "event_id": digest(["A_BASE", self.day, notifications.SUMMARY])}
+            publication = {"published": True, "snapshot_sha256": "a" * 64}
+            with patch.object(owner_notice_producer, "_verified_calendar", return_value=[
+                    date(2026, 12, 30), date(2027, 1, 4)]), \
+                 patch.object(notifications, "_verified_entry_plan", return_value=plan) as producer, \
+                 patch("weak_early_beta.new_a.operational_admission.publication_gate_verified", return_value=True), \
+                 closing(Outbox(root / "outbox.sqlite")) as box:
+                details = lambda: notifications._summary_details(root, self.snapshot)
+                self.assertEqual(len(box.stage(self.snapshot, publication, existing_notifications_enabled=True,
+                                               summary=summary, build_summary_details=details)), 1)
+                self.assertEqual(box.stage(self.snapshot, publication, existing_notifications_enabled=True,
+                                           summary=summary, build_summary_details=details), [])
+                batch = box.claim_batch(self.day, lambda rows: notifications._batch(
+                    self.snapshot, rows, "https://example.invalid/"))
+                embed = batch["payload"]["embeds"][0]
+                description = embed["description"]
+                sections = description.split("\n\n")
+                self.assertTrue(sections[0].startswith("**合計資産**\n**"))
+                self.assertTrue(sections[1].startswith("**仮想購入株数変更**\n"))
+                self.assertIn("現金資産", sections[0])
+                self.assertIn("100株 → 200株", description)
+                self.assertIn("保有中の株数は変更しません。", description)
+                self.assertEqual(description.count("2,003,280円"), 1)
+                self.assertNotIn("確定資産", description)
+                self.assertFalse(any(field["name"] == "仮想購入株数変更" for field in embed["fields"]))
+                box.confirm_batch(batch, "123456")
+                self.assertIsNone(box.claim_batch(self.day, lambda _: self.fail("no resend")))
+                self.assertEqual(box.stage(self.snapshot, publication, existing_notifications_enabled=True,
+                                           summary=summary, build_summary_details=details), [])
+                producer.assert_called_once()
+
+    def test_monthly_change_immediately_precedes_monitoring(self):
+        summary = {"kind": notifications.SUMMARY, "signal_date": self.day, "count": 0,
+                   "portfolio_assets": self.assets, "monthly_order_change": self.change,
+                   "profit_including_events_v1": True}
+        signal = {"kind": "SIGNAL", "symbol": "1234"}
+        embed = notifications._batch(self.snapshot, [("summary", summary, "PENDING"), ("signal", signal, "PENDING")],
+                                     "https://example.invalid/")["payload"]["embeds"][0]
+        sections = embed["description"].split("\n\n")
+        self.assertTrue(sections[0].startswith("**合計資産**\n"))
+        self.assertIn("現金資産", sections[0])
+        self.assertIn("利益優先モード", sections[1])
+        self.assertTrue(sections[-2].startswith("**仮想購入株数変更**\n"))
+        self.assertTrue(sections[-1].startswith("🔎 **監視開始**\n"))
+
+    def test_rejects_wrong_source_month_or_amount_and_accepts_decrease_and_multiple_steps(self):
+        field = notifications._monthly_change_field(self.change, self.assets, self.snapshot)
+        self.assertIn("2027年1月", field["value"])
+        for changes in ({"snapshot_sha256": "c" * 64}, {"next_session": self.day}, {"base_shares": True},
+                        {"base_shares": 100}, {"per_order_cap_yen": 1}, {"as_of": "2026-12-29"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                notifications._verified_monthly_change({**self.change, **changes}, self.assets,
+                                                     self.snapshot, self.next_day)
+        for old, new in ((300, 100), (100, 400)):
+            change = {**self.change, "previous_base_shares": old, "base_shares": new,
+                      "previous_per_order_cap_yen": old * 3400, "per_order_cap_yen": new * 3400}
+            self.assertIn(f"{old}株 → {new}株",
+                          notifications._monthly_change_field(change, self.assets, self.snapshot)["value"])
+        with self.assertRaises(ValueError):
+            notifications._monthly_change_field(self.change, {**self.assets, "resolved": False}, self.snapshot)
+
+
 if __name__ == "__main__": unittest.main()

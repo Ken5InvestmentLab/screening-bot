@@ -25,6 +25,24 @@ from weak_early_beta.new_a.member_release_source_review import (
 
 class LiveViewHandoverTests(unittest.TestCase):
     """Synthetic receipts only. Never read or write the host's live activation."""
+    def test_monthly_push_recovery_changed_worker_build_handover(self):
+        schema = member.MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA
+        self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)
+        self.assertIn(schema, member.VERSION_BOUND_HANDOVERS)
+        def archived_review(path):
+            return ({"schema": member.APPLICATION_SCHEMA} if path.name == "completed.json" else
+                    {"source_review": {"schema": member.MARKET_CALENDAR_REVIEW_SCHEMA}})
+        with patch.object(member, "read", side_effect=archived_review):
+            _, selected = member._predecessor(Path('.'), {"application_id": "a" * 64}, schema)
+            self.assertEqual(selected, schema)
+            _, selected = member._predecessor(Path('.'), {"application_id": "a" * 64}, "UNREVIEWED")
+            self.assertEqual(selected, member.MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA)
+    def test_monthly_order_notice_preserves_version_bound_member_handover(self):
+        self.assertEqual(member.MEMBER_SUCCESSORS[member.MARKET_CALENDAR_REVIEW_SCHEMA],
+                         member.MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA)
+        self.assertIn(member.MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA, member.VERSION_BOUND_HANDOVERS)
+        self.assertIn(member.MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA, member.TIERED_SUCCESSOR_SCHEMAS)
+
     def test_calendar_successor_keeps_version_bound_live_database_handover(self):
         self.assertEqual(member.MEMBER_SUCCESSORS[member.LIVE_VIEW_REVIEW_SCHEMA], member.MARKET_CALENDAR_REVIEW_SCHEMA)
         self.assertIn(member.MARKET_CALENDAR_REVIEW_SCHEMA, member.VERSION_BOUND_HANDOVERS)
@@ -1802,15 +1820,22 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
         self._assert_same_build_handover(member.ZERO_UPDATE_NOTIFICATION_REVIEW_SCHEMA,
                                         member.RESEARCH_AND_OWNER_AUTH_REVIEW_SCHEMA)
 
+    def test_monthly_push_recovery_changed_build_policy(self):
+        self._check_changed_build_handover(member.MARKET_CALENDAR_REVIEW_SCHEMA,
+                                          member.MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA)
+
     def _check_changed_build_handover(self, predecessor_schema, schema):
-        self.assertEqual(member.MEMBER_SUCCESSORS[predecessor_schema], schema)
+        if schema == member.MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA:
+            self.assertEqual(member.MEMBER_SUCCESSORS[predecessor_schema], member.MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA)
+        else:
+            self.assertEqual(member.MEMBER_SUCCESSORS[predecessor_schema], schema)
         self.assertIn(schema, member.TIERED_SUCCESSOR_SCHEMAS)
         self.assertIn(schema, member.VERSION_BOUND_HANDOVERS)
         def archived_review(path):
             return ({"schema": member.APPLICATION_SCHEMA} if path.name == "completed.json" else
                     {"source_review": {"schema": predecessor_schema}})
         with patch.object(member, "read", side_effect=archived_review):
-            _, selected = member._predecessor(self.operating, {"application_id": "a" * 64})
+            _, selected = member._predecessor(self.operating, {"application_id": "a" * 64}, schema)
             self.assertEqual(selected, schema)
         with patch.object(member, "read", side_effect=lambda path: (
                 {"schema": member.APPLICATION_SCHEMA} if path.name == "completed.json" else

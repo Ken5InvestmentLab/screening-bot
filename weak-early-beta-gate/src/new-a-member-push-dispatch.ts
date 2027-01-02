@@ -100,10 +100,11 @@ function targets(raw: string): Target[] | null {
 function current(batch: Batch, source: ReadyPointer): boolean {
   const now = Date.now();
   const close = Date.parse(source.as_of + 'T15:30:00+09:00');
+  // Current owner/member generations are checked independently below.
+  // A new one-use capability stays short-lived even across midnight.
   return positive(batch.created_at_ms) && positive(batch.expires_at_ms) && positive(batch.used_at_ms)
     && close <= batch.created_at_ms && batch.created_at_ms <= batch.used_at_ms && batch.used_at_ms <= now
-    && now < batch.expires_at_ms && batch.expires_at_ms <= batch.created_at_ms + 180_000
-    && new Date(now + 9 * 3_600_000).toISOString().slice(0, 10) === source.as_of;
+    && now < batch.expires_at_ms && batch.expires_at_ms <= batch.created_at_ms + 180_000;
 }
 function matches(source: ReadyPointer, active: ReadyPointer | null): boolean {
   return !!active && source.dataset_id === active.dataset_id && source.status === active.status

@@ -143,6 +143,74 @@ function freeDailyValues(text: string): string | null {
   return JSON.stringify({ daily });
 }
 
+// Compare only aggregate data already present in verified V12 analytics.
+// No stock, account, trade, or notification data is added to either tier.
+const comparisonTemplate = '<template id="new-a-reference-comparison">';
+const summaryLabels = new Set(['元本', '期末純資産', '純損益', '確定損益', '評価損益', '受取配当',
+  '決済済み', '配当込み勝率（%）', '株価のみの勝率（%）', '勝率（%）', '最大下落率（%）']);
+
+function comparisonValues(markup: string) {
+  const start = markup.lastIndexOf(dailyTemplate);
+  if (start < 0 || !markup.endsWith('</template>')) return null;
+  const text = markup.slice(start + dailyTemplate.length, -'</template>'.length)
+    .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  let data;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!Array.isArray(data?.summary) || data.summary.length > 32 || !Array.isArray(data.daily)
+      || data.daily.length > 20000) return null;
+  const fields = new Map<string, unknown>();
+  for (const row of data.summary) {
+    if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' || fields.has(row[0])) return null;
+    fields.set(row[0], row[1]);
+  }
+  const level = fields.get('運用レベル'), from = fields.get('開始日'), to = fields.get('終了日');
+  const status = fields.get('状態');
+  if (typeof level !== 'string' || !level || level.length > 40 || typeof from !== 'string' || !tradingDay.test(from)
+      || typeof to !== 'string' || !tradingDay.test(to) || from > to || (status !== '確定' && status !== '保留')) return null;
+  const metrics: [string, number | null][] = [];
+  for (const [label, value] of fields) {
+    if (!summaryLabels.has(label)) continue;
+    if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) return null;
+    metrics.push([label, value as number | null]);
+  }
+  // V12's detail panel retains formatted aggregate values. Include its
+  // additional metrics at the precision displayed in that panel.
+  const detailUnits = new Map([
+    ['必要資金', '円'], ['仮想買付', '件'], ['仮想保有', '件'], ['監視開始', '件'], ['支持反発', '件'],
+    ['平均騰落率', '%'], ['中央値', '%'], ['平均利益', '円'], ['平均損失', '円'],
+    ['利益合計', '円'], ['損失合計', '円'], ['未解決', '件'],
+  ]);
+  const detail = /<dl class="scenario-stats">([\s\S]*?)<\/dl>/.exec(markup)?.[1] ?? '';
+  for (const match of detail.matchAll(/<div><dt>([^<]+)<\/dt><dd>([^<]+)<\/dd><\/div>/g)) {
+    const unit = detailUnits.get(match[1]);
+    if (!unit) continue;
+    const value = match[2];
+    const key = match[1] + (unit === '%' ? '（%）' : '');
+    const number = value === '未確定' ? null
+      : value.endsWith(unit) && /^-?[\d,]+(?:\.\d+)?$/.test(value.slice(0, -unit.length))
+        ? Number(value.slice(0, -unit.length).replaceAll(',', '')) : NaN;
+    if (number !== null && !Number.isFinite(number)) return null;
+    metrics.push([key, number]);
+  }
+  const daily: [string, number | null][] = [];
+  for (const row of data.daily) {
+    if (!Array.isArray(row) || row.length !== 6 || typeof row[0] !== 'string' || !tradingDay.test(row[0])
+        || row[0] < from || row[0] > to || typeof row[5] !== 'boolean' || (row[3] !== null && !Number.isFinite(row[3]))
+        || (daily.length > 0 && row[0] <= daily.at(-1)![0])) return null;
+    daily.push([row[0], row[5] ? null : row[3]]);
+  }
+  return { level, from, to, resolved: status === '確定', metrics, daily };
+}
+
+export function withAnalyticsComparison(overview: string, selectedMarkup: string, baselineMarkup: string): string | null {
+  const selected = comparisonValues(selectedMarkup), baseline = comparisonValues(baselineMarkup);
+  if (!selected || !baseline || selected.level !== baseline.level || selected.from !== baseline.from
+      || selected.to !== baseline.to) return null;
+  const payload = JSON.stringify({ selected, baseline }).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const markup = overview + comparisonTemplate + payload + '</template>';
+  return encoder.encode(markup).byteLength <= maxVariant ? markup : null;
+}
+
 export function memberReferenceMarkup(markup: string, view: ReferenceView, free = false): string | null {
   if (view === 'completed') return markup;
   if (view === 'completed-fundamental') return null;
@@ -215,7 +283,9 @@ async function eventMarker(db: SessionDatabase, source: ReadyPointer, filter: nu
     hash.test(row.digest) && row.ready === JSON.stringify({ digest: row.digest })));
   const selected = results.find(row => row.identity === identities[filter]);
   valid(selected);
-  return selected;
+  const baseline = results.find(row => row.identity === base);
+  valid(baseline);
+  return { selected, baseline };
 }
 
 export function createMemberReferenceReader(db: SessionDatabase | undefined) {
@@ -234,6 +304,10 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
       WHERE m.identity=?
     `).bind(maxMarker, readyIndex, identity(source), bound).first<ReferenceMarker>();
     let selected = marker;
+    if (marker && marker.json === null) {
+      selected = await select(marker.identity);
+      valid(selected && selected.digest === marker.digest && selected.ready === marker.ready);
+    }
     // A namespace without its READY marker is still staging. Once READY exists,
     // invalid bytes must fail closed instead of selecting an older display.
     // V2 has no completed-only history. Never use it for those requests.
@@ -293,10 +367,15 @@ export function createMemberReferenceReader(db: SessionDatabase | undefined) {
   // Pin one verified namespace across the response, including index + page reads.
   // HEAD probes never load a manifest body or any history/analytics chunks.
   const capture = async (source: ReadyPointer, filter: number, probe = false) => {
-    const marker = db ? await eventMarker(db, source, filter, probe) : null;
+    const markers = db ? await eventMarker(db, source, filter, probe) : null;
+    const marker = markers?.selected ?? null;
     return {
-      digest: marker?.digest ?? null,
+      // A filtered view also depends on the unfiltered reference. Bind both
+      // immutable manifests to the same member-generation token.
+      digest: marker ? (filter ? marker.digest + ':' + markers!.baseline.digest : marker.digest) : null,
       read: (item: string, verifiedSchemas?: Set<string>) => read(source, item, verifiedSchemas, filter, marker),
+      readBaseline: (item: string, verifiedSchemas?: Set<string>) => markers && filter
+        ? read(source, item, verifiedSchemas, 0, markers.baseline) : Promise.resolve(null),
     };
   };
   return Object.assign(async (source: ReadyPointer, item: string, verifiedSchemas?: Set<string>, filter = 0) =>

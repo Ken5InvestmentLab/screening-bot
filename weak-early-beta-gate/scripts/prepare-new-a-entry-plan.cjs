@@ -37,6 +37,24 @@ function portfolioAssets(model, asOf, snapshotSha) {
   cash_yen:resolved ? last.cash : null,holdings_value_yen:resolved ? last.holdings_value : null,
   total_assets_yen:resolved ? last.equity_diagnostic : null};
 }
+// Use the replay's current order and the next-session plan's closing-equity order.
+function monthlyOrderChange(model, plan, assets, asOf, nextSession, snapshotSha) {
+ if (!nextSession || asOf.slice(0,7) === nextSession.slice(0,7)
+  || plan?.available !== true || plan.monthly_sizing !== true || assets?.resolved !== true) return {};
+ if (plan.as_of !== asOf || plan.next_session !== nextSession || nextSession <= asOf
+  || assets.as_of !== asOf || assets.snapshot_sha256 !== snapshotSha) throw Error('monthly_change_context');
+ const previous = model?.monthly_order;
+ const unit = SHARED_TRIAL_DEFAULTS;
+ const validOrder = order => Number.isSafeInteger(order?.base_shares) && order.base_shares > 0
+  && order.base_shares % unit.base_shares === 0 && Number.isSafeInteger(order.per_order_cap_yen)
+  && order.per_order_cap_yen === order.base_shares / unit.base_shares * unit.per_order_cap_yen;
+ if (!validOrder(previous) || !validOrder(plan)) throw Error('monthly_change_order');
+ if (previous.base_shares === plan.base_shares) return {};
+ return {monthly_order_change:{schema:'NEW_A_MONTHLY_ORDER_CHANGE_V1',as_of:asOf,next_session:nextSession,
+  snapshot_sha256:snapshotSha,previous_base_shares:previous.base_shares,
+  previous_per_order_cap_yen:previous.per_order_cap_yen,base_shares:plan.base_shares,
+  per_order_cap_yen:plan.per_order_cap_yen}};
+}
 // A forced exit may shorten the trial but must match the rule already applied
 // by replay. A rule announced after the current close cannot justify a notice.
 function matchesExitSchedule(symbol, position, normal, nextIndex, rules, asOf, nextSession) {
@@ -109,11 +127,12 @@ async function prepareEntryPlan(bundle, asOf, nextSession, snapshotSha) {
   result: model, quotes: data.runtime.quotes,
   restrictionExits: data.runtime.input.limits.restrictionExitActions ?? [],
  }, SHARED_TRIAL_DEFAULTS, options) : {available:false,rows:[]};
+ const assets = portfolioAssets(portfolio?.result, asOf, snapshotSha);
  return { ...plan, source_version: manifest.source_version, snapshot_sha256: snapshotSha,
-  portfolio_assets:portfolioAssets(portfolio?.result, asOf, snapshotSha),
+  portfolio_assets:assets, ...monthlyOrderChange(model,plan,assets,asOf,nextSession,snapshotSha),
   ...nextSessionExits(portfolio, data.runtime.input, asOf, nextSession, snapshotSha) };
 }
-module.exports = { prepareEntryPlan, portfolioAssets, nextSessionExits };
+module.exports = { prepareEntryPlan, portfolioAssets, nextSessionExits, monthlyOrderChange };
 if (require.main === module) prepareEntryPlan(...process.argv.slice(2))
  .then(value => process.stdout.write(JSON.stringify(value)))
  .catch(error => { console.error(error.message); process.exitCode = 1; });

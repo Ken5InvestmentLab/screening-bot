@@ -417,7 +417,7 @@ test('a changed settings revision or selection during the role check is not sent
   }
 });
 
-test('gate, capability, publication and new-day changes during qualification also halt remaining devices', async t => {
+test('gate, capability and publication changes during qualification halt remaining devices', async t => {
   for (const change of [
     f => f.db.exec("UPDATE new_a_push_gate SET phase='off'"),
     f => f.db.exec('UPDATE new_a_push_test SET clicked_at_ms=NULL'),
@@ -428,7 +428,7 @@ test('gate, capability, publication and new-day changes during qualification als
     f => f.owner.exec('UPDATE new_a_active_pointer SET revision=revision+1'),
     f => f.member.exec("DELETE FROM private_projection_part WHERE identity LIKE '%filter=3'"),
     f => { f.state.now += 120000; },
-    f => { f.state.now = Date.parse('2026-12-31T00:00:00+09:00'); },
+    f => { f.state.now += 180001; },
   ]) {
     const f = await fixture(t);
     f.state.now = Date.parse('2026-12-30T23:59:59+09:00');
@@ -443,14 +443,40 @@ test('gate, capability, publication and new-day changes during qualification als
   }
 });
 
-test('creation before market close and a fresh token on the wrong JST date both fail closed', async t => {
-  for (const date of ['2026-12-30T15:29:59+09:00', '2026-12-31T00:00:00+09:00']) {
+test('a current publication can be recovered after midnight, with a fresh short-lived capability', async t => {
+  for (const date of ['2026-12-31T00:00:00+09:00', '2027-01-03T16:00:00+09:00']) {
     const f = await fixture(t);
     f.state.now = Date.parse(date);
     f.issue([f.admin]);
+    assert.deepEqual(await f.run(), { status: 200, body: { ...zero, accepted: 1 } });
     assert.equal((await f.run()).status, 409);
-    assert.deepEqual(f.state.posts, []);
+    assert.equal(f.state.posts.length, 1);
   }
+});
+
+test('close, expiry, cap and changed publication remain mandatory across midnight', async t => {
+  const beforeClose = await fixture(t);
+  beforeClose.state.now = Date.parse('2026-12-30T15:29:59+09:00');
+  beforeClose.issue([beforeClose.admin]);
+  assert.equal((await beforeClose.run()).status, 409);
+  assert.deepEqual(beforeClose.state.posts, []);
+  const midnight = await fixture(t);
+  midnight.state.now = Date.parse('2026-12-30T23:59:59+09:00');
+  midnight.issue([midnight.admin]);
+  const role = midnight.state.onRole;
+  midnight.state.onRole = id => {
+    midnight.state.now = Date.parse('2026-12-31T00:00:00+09:00');
+    return role(id);
+  };
+  assert.deepEqual(await midnight.run(), { status: 200, body: { ...zero, accepted: 1 } });
+  const expired = await fixture(t);
+  expired.state.now = Date.parse('2027-01-03T16:00:00+09:00');
+  expired.issue([expired.admin]);
+  expired.db.exec('PRAGMA ignore_check_constraints=ON');
+  expired.db.exec('UPDATE new_a_push_batches SET expires_at_ms=created_at_ms+180001');
+  expired.db.exec('PRAGMA ignore_check_constraints=OFF');
+  assert.equal((await expired.run()).status, 409);
+  assert.deepEqual(expired.state.posts, []);
 });
 
 test('simultaneous replays and overlapping devices never send twice, even with a new capability', { timeout: 12000 }, async t => {
@@ -674,7 +700,7 @@ test('beta expiry during fresh authorization or the final primary read suppresse
     };
     const result = await f.run();
     assert.equal(f.state.now, campaignEnd);
-    assert.equal(result.status, duringRole ? 200 : 409);
+    assert.equal(result.status, 200);
     assert.deepEqual(f.receipts().map(r => r.status), ['suppressed']);
     assert.equal((await f.run()).status, 409);
     assert.deepEqual(f.state.roles, [device.subject]);

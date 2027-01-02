@@ -115,3 +115,29 @@ test('personal and archived simulations retain fixed sizes and cannot supply a s
   assert.deepEqual(runtime.simulate(prefs,{trialPreset:'profit'}),fixed);
   assert.deepEqual(runtime.currentPortfolio(prefs,calendar.at(-1),{trialPreset:'profit',fullResult:model}).result,fixed);
 });
+
+test('monthly notices reuse the replay and next-session order only at a changed month boundary',()=>{
+  const {monthlyOrderChange}=require('../weak-early-beta-gate/scripts/prepare-new-a-entry-plan.cjs');
+  const sha='a'.repeat(64);
+  const make=(result,next)=>{
+    const asOf=result.period[1], entry=plan(result,next,[]);
+    return monthlyOrderChange(result,entry,{resolved:true,as_of:asOf,snapshot_sha256:sha},asOf,next,sha);
+  };
+  const up=make(replayTo(2),calendar[3]).monthly_order_change;
+  assert.equal(up.previous_base_shares,100);assert.equal(up.base_shares,200);
+  assert.equal(up.previous_per_order_cap_yen,340000);assert.equal(up.per_order_cap_yen,680000);
+  assert.deepEqual(make(replayTo(1),calendar[2]),{});
+  const down=make(replayTo(5),calendar[6]).monthly_order_change;
+  assert.equal(down.previous_base_shares,200);assert.equal(down.base_shares,100);
+  const jump=replayTo(2,{quotes:{get:(_,day)=>quote(1000,day===calendar[2]?15000:1000)}});
+  const multi=make(jump,calendar[3]).monthly_order_change;
+  assert.equal(multi.previous_base_shares,100);assert.equal(multi.base_shares,300);
+  assert.deepEqual(monthlyOrderChange(jump,{available:false},{resolved:false},calendar[2],calendar[3],sha),{});
+  const entry=plan(jump,calendar[3],[]), assets={resolved:true,as_of:calendar[2],snapshot_sha256:sha};
+  assert.deepEqual(monthlyOrderChange({...jump,monthly_order:{base_shares:300,per_order_cap_yen:1020000}},
+    entry,assets,calendar[2],calendar[3],sha),{});
+  assert.throws(()=>monthlyOrderChange(jump,{...entry,next_session:calendar[4]},assets,
+    calendar[2],calendar[3],sha),/monthly_change_context/);
+  assert.throws(()=>monthlyOrderChange({...jump,monthly_order:{base_shares:100,per_order_cap_yen:1}},
+    entry,assets,calendar[2],calendar[3],sha),/monthly_change_order/);
+});

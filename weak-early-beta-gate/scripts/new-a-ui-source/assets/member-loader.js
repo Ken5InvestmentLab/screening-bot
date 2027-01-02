@@ -247,7 +247,8 @@
       if (!referenceTags.has(tag) || (id && (ids.has(id) || /^(?:member-|cloud-settings-|cloud-help-)/.test(id)
         || id === 'history' || id === 'detection-table'))) throw Error(unavailable);
       if (id) ids.add(id);
-      if (tag === 'template' && (id !== 'new-a-reference-daily-values' || element.content.children.length)) {
+      if (tag === 'template' && (!['new-a-reference-daily-values', 'new-a-reference-comparison'].includes(id)
+        || element.content.children.length)) {
         throw Error(unavailable);
       }
       for (const { name, value } of element.attributes) {

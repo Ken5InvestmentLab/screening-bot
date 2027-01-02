@@ -1639,7 +1639,11 @@ function addEventDisplay(db, filter, { ready = true, alter = () => {} } = {}) {
     variants['analytics.' + preset] = '<section>filter=' + filter + '</section>'
       + '<table class="scenario-table" data-finite-table="daily"><thead></thead><tbody></tbody></table></div></div>'
       + '<button id="new-a-daily-more"></button><template id="new-a-reference-daily-values">'
-      + JSON.stringify({ daily: [[today, 1000, filter, 1000 + filter, 0, false]] }) + '</template>';
+      + JSON.stringify({ daily: [[today, 1000, filter, 1000 + filter, 0, false]], summary: [
+        ['運用レベル', preset], ['開始日', date], ['終了日', today], ['状態', '確定'],
+        ['元本', 1000], ['期末純資産', 1000 + filter], ['純損益', filter],
+        ['配当込み勝率（%）', 50 + filter], ['最大下落率（%）', -2 - filter],
+      ] }) + '</template>';
   }
   const chunks = [];
   const manifest = { schema, source: owner, filter, variants: Object.entries(variants).map(([item, markup], index) => {
@@ -1966,6 +1970,24 @@ test('completed references preserve V3 availability and never fall back to V2', 
   assert.equal(await f.reader(source, 'history.closed.return_priority.201'), null);
   assert.equal(reference.isMemberFreeReference(dashboard), false);
   assert.equal(reference.isMemberFreeReference(completed), true);
+});
+
+
+
+test('filtered analytics binds the unfiltered baseline to the same immutable generation', async t => {
+  const f = fixture(t);
+  for (const mask of [1, 2, 3, 0]) addEventDisplay(f.db, mask);
+  const pinned = await f.reader.capture(source, 1);
+  const identity = sourceIdentity + '\nNEW_A_MEMBER_REFERENCE_V12';
+  const manifest = f.db.prepare('SELECT json FROM private_projection_manifest WHERE identity=?').get(identity).json + ' ';
+  const changed = digest(manifest);
+  f.db.prepare('UPDATE private_projection_manifest SET digest=?,json=? WHERE identity=?').run(changed, manifest, identity);
+  f.db.prepare("UPDATE private_projection_part SET json=? WHERE identity=? AND kind='analytics' AND idx=10000")
+    .run(JSON.stringify({ digest: changed }), identity);
+  await assert.rejects(() => pinned.readBaseline('analytics.defensive', new Set()), /invalid_member_reference/);
+  const fresh = await f.reader.capture(source, 1);
+  assert.notEqual(pinned.digest, fresh.digest);
+  assert.ok(await fresh.readBaseline('analytics.defensive', new Set()));
 });
 
 }

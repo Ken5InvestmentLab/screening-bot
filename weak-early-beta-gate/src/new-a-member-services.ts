@@ -1,7 +1,7 @@
 import { completedHistoryRequest, completedFundamentalRequest, closedAtPreset } from './new-a-completed-history';
 import type { MemberTier, RoleIdentity, RoleServices } from './new-a-role-facade';
 import { type createMemberReferenceReader, usesMonthlySizing, usesDefensiveRule, defensiveRule, sharedCapSchema,
-  memberReferenceMarkup, parseMemberReferenceRequest } from './new-a-member-reference';
+  memberReferenceMarkup, parseMemberReferenceRequest, withAnalyticsComparison } from './new-a-member-reference';
 import { SHARED_TRIAL_DEFAULTS } from './new-a-preferences';
 import { validateRows } from './new-a-member-projection';
 import { memberFrame } from './new-a-member-frame.generated';
@@ -158,8 +158,15 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
           }
         }
         if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
-        const markup = published && memberReferenceMarkup(published, referenceRequest.view, tier === 'free');
+        let markup = published && memberReferenceMarkup(published, referenceRequest.view, tier === 'free');
         if (!markup) return json({ error: 'reference_unavailable' }, 404);
+        if (filter && referenceRequest.view === 'overview') {
+          const baseline = await display?.readBaseline(referenceRequest.item, verifiedSchemas);
+          if (!baseline || !published) return json({ error: 'source_unavailable' }, 503);
+          markup = withAnalyticsComparison(markup, published, baseline);
+          if (!markup || verifiedSchemas.size > 1) return json({ error: 'source_unavailable' }, 503);
+          if (!same(source, await d.current())) return json({ error: 'source_changed' }, 409);
+        }
         return data({ markup });
       }
       if (personal) {

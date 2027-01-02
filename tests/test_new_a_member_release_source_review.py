@@ -41,6 +41,118 @@ class MarketCalendarSuccessorTests(unittest.TestCase):
               self.assertRaisesRegex(ValueError, 'not pinned')):
             review._member_successor(Path('.'), review._MARKET_CALENDAR_BASELINE, AFTER)
 
+
+class MonthlyOrderNoticeSuccessorTests(unittest.TestCase):
+    def test_accepted_source_can_retain_only_the_pinned_diagnostic_bridge(self):
+        old, bridge = review._MONTHLY_ORDER_NOTICE_BASELINE, review._MONTHLY_PUSH_DIAGNOSTIC_PARENT
+        paths = review._MONTHLY_PUSH_ANALYTICS_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        def header(_repo, *args):
+            return b'parent ' + (old if args[-1] == bridge else bridge).encode() + b'\n\nfixture'
+        def inventory(_repo, parent, candidate, **_kwargs):
+            if (parent, candidate) == (old, bridge):
+                return review._MONTHLY_PUSH_DIAGNOSTIC_PATHS
+            self.assertEqual((parent, candidate), (bridge, AFTER))
+            return paths
+        with (patch.object(review, 'git', side_effect=header),
+              patch.object(review, '_successor_paths', side_effect=inventory),
+              patch.object(review, '_product_digest', return_value=review._MONTHLY_PUSH_ANALYTICS_PRODUCT_SHA256)):
+            result = review._member_successor(Path('.'), old, AFTER)
+        self.assertEqual(result['accepted_owner_source'], old)
+        self.assertEqual(result['schema'], review.MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA)
+        with (patch.object(review, 'git', side_effect=header),
+              patch.object(review, '_successor_paths', return_value=review._MONTHLY_PUSH_DIAGNOSTIC_PATHS | {'other'}),
+              self.assertRaisesRegex(ValueError, 'diagnostic parent')):
+            review._member_successor(Path('.'), old, AFTER)
+
+    def test_analytics_and_monthly_push_require_exact_combined_bytes(self):
+        old, baseline = review._MONTHLY_ORDER_NOTICE_BASELINE, review._MONTHLY_PUSH_DIAGNOSTIC_PARENT
+        paths = review._MONTHLY_PUSH_ANALYTICS_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        def header(_repo, *args):
+            return b'parent ' + (old if args[-1] == baseline else baseline).encode() + b'\n\nfixture'
+        def inventory(_repo, parent, candidate, **_kwargs):
+            if (parent, candidate) == (old, baseline):
+                return review._MONTHLY_PUSH_DIAGNOSTIC_PATHS
+            self.assertEqual((parent, candidate), (baseline, AFTER))
+            return paths
+        for product_hash, accepted in ((review._MONTHLY_PUSH_ANALYTICS_PRODUCT_SHA256, True), ('f' * 64, False)):
+            with (patch.object(review, 'git', side_effect=header),
+                  patch.object(review, '_successor_paths', side_effect=inventory),
+                  patch.object(review, '_product_digest', return_value=product_hash)):
+                if accepted:
+                    result = review._member_successor(Path('.'), baseline, AFTER)
+                    self.assertEqual(result['schema'], review.MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'reviewed bytes'):
+                        review._member_successor(Path('.'), baseline, AFTER)
+
+    def test_pinned_diagnostic_parent_must_be_preserved(self):
+        old = review._MONTHLY_ORDER_NOTICE_BASELINE
+        baseline = review._MONTHLY_PUSH_DIAGNOSTIC_PARENT
+        paths = review._MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        def header(_repo, *args):
+            return b'parent ' + (old if args[-1] == baseline else baseline).encode() + b'\n\nfixture'
+        def inventory(_repo, parent, candidate, **_kwargs):
+            if (parent, candidate) == (old, baseline):
+                return review._MONTHLY_PUSH_DIAGNOSTIC_PATHS
+            self.assertEqual((parent, candidate), (baseline, AFTER))
+            return paths
+        with (patch.object(review, 'git', side_effect=header),
+              patch.object(review, '_successor_paths', side_effect=inventory),
+              patch.object(review, '_product_digest', return_value=review._MONTHLY_PUSH_RECOVERY_PRODUCT_SHA256)):
+            result = review._member_successor(Path('.'), baseline, AFTER)
+        self.assertEqual(result['schema'], review.MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA)
+        with (patch.object(review, 'git', side_effect=header),
+              patch.object(review, '_successor_paths', side_effect=[review._MONTHLY_PUSH_DIAGNOSTIC_PATHS,
+                                                                    paths | review._MONTHLY_PUSH_DIAGNOSTIC_PATHS]),
+              self.assertRaises(ValueError)):
+            review._member_successor(Path('.'), baseline, AFTER)
+        with (patch.object(review, 'git', side_effect=header),
+              patch.object(review, '_successor_paths', return_value={'unreviewed.py'}),
+              self.assertRaisesRegex(ValueError, 'diagnostic parent')):
+            review._member_successor(Path('.'), baseline, AFTER)
+
+    def test_monthly_push_recovery_requires_exact_parent_scope_and_bytes(self):
+        paths = review._MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        parent = b'parent ' + review._MONTHLY_ORDER_NOTICE_BASELINE.encode() + b'\n\nfixture'
+        self.assertEqual(review._MONTHLY_PUSH_RECOVERY_ADDITIONS, {
+            'weak_early_beta/new_a/member_push_late_recovery.py',
+            'scripts/windows/new-a-late-member-push-recovery.mjs',
+            'tests/test_new_a_member_push_late_recovery.py',
+        })
+        self.assertFalse(review._MONTHLY_PUSH_RECOVERY_PRODUCT_PATHS & (review.acceptance.AUTH_FILES | {review.CONFIG}))
+        with (patch.object(review, 'git', return_value=parent),
+              patch.object(review, '_successor_paths', return_value=paths),
+              patch.object(review, '_product_digest', return_value=review._MONTHLY_PUSH_RECOVERY_PRODUCT_SHA256)):
+            result = review._member_successor(Path('.'), review._MONTHLY_ORDER_NOTICE_BASELINE, AFTER)
+        self.assertEqual(result['schema'], review.MONTHLY_PUSH_RECOVERY_REVIEW_SCHEMA)
+        self.assertEqual(result['member_database_id'], review.LIVE_VIEW_BINDING['database_id'])
+        for changed_paths, product_hash in ((paths | {'unrelated.py'}, review._MONTHLY_PUSH_RECOVERY_PRODUCT_SHA256),
+                                            (paths - {'weak_early_beta/new_a/notifications.py'}, 'f' * 64),
+                                            (paths, 'f' * 64)):
+            with (patch.object(review, 'git', return_value=parent),
+                  patch.object(review, '_successor_paths', return_value=changed_paths),
+                  patch.object(review, '_product_digest', return_value=product_hash),
+                  self.assertRaises(ValueError)):
+                review._member_successor(Path('.'), review._MONTHLY_ORDER_NOTICE_BASELINE, AFTER)
+
+    def test_exact_parent_and_product_bytes_preserve_current_member_binding(self):
+        self.assertEqual(review._MONTHLY_ORDER_NOTICE_BASELINE, '1966c49828ff85be66ea040a69e12f355821e83d')
+        self.assertFalse(review._MONTHLY_ORDER_NOTICE_PRODUCT_PATHS & (review.acceptance.AUTH_FILES | {review.CONFIG}))
+        paths = review._MONTHLY_ORDER_NOTICE_PRODUCT_PATHS | review._SUCCESSOR_REVIEW_PATHS
+        parent = b'parent ' + review._MONTHLY_ORDER_NOTICE_BASELINE.encode() + b'\n\nfixture'
+        with (patch.object(review, 'git', return_value=parent),
+              patch.object(review, '_successor_paths', return_value=paths),
+              patch.object(review, '_product_digest', return_value=review._MONTHLY_ORDER_NOTICE_PRODUCT_SHA256)):
+            result = review._member_successor(Path('.'), review._MONTHLY_ORDER_NOTICE_BASELINE, AFTER)
+        self.assertEqual(result['schema'], review.MONTHLY_ORDER_NOTICE_REVIEW_SCHEMA)
+        self.assertEqual(result['member_database_id'], review.LIVE_VIEW_BINDING['database_id'])
+        with (patch.object(review, 'git', return_value=b'parent wrong\n\nfixture'),
+              self.assertRaisesRegex(ValueError, 'exact single Git parent')):
+            review._member_successor(Path('.'), review._MONTHLY_ORDER_NOTICE_BASELINE, AFTER)
+        with (patch.object(review, '_MONTHLY_ORDER_NOTICE_PRODUCT_SHA256', None),
+              self.assertRaisesRegex(ValueError, 'not pinned')):
+            review._member_successor(Path('.'), review._MONTHLY_ORDER_NOTICE_BASELINE, AFTER)
+
 NEW_ENTRY = (b"import {memberRouteCandidate} from './new-a-role-integration';\n" + OLD_ENTRY).replace(
     b"if (denied) return denied;",
     b"if (denied) return (await memberRouteCandidate(request, env, denied, operationalBuild)) ?? denied;",

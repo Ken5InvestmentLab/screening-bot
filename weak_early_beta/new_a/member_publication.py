@@ -153,15 +153,7 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
         if read_member_marker(member_db) != {'identity': result['identity'], 'digest': result['digest']}:
             raise ValueError('Member generation changed after activation')
 
-        # Data only. A manual publication must never mint a dispatch token.
-        # Missing or incomplete forecasts must not block this publication or Discord.
-        notice_pin = None
-        if result['status'] == 'activated':
-            try:
-                from .member_push_host import retain_plan
-                notice_pin = retain_plan(root, workdir / 'reference', original, result['digest'], release)
-            except Exception:
-                pass
+        # Data publication does not create a push plan or change device state.
 
     receipt = {
         'schema': 'NEW_A_MEMBER_PUBLICATION_V1',
@@ -173,7 +165,5 @@ def publish_current_member_view(repo, owner_db, member_db, *, node):
         'worker_version_id': release['version_id'],
         'same_generation_replay': result['status'] == 'already_active',
     }
-    if notice_pin is not None:
-        receipt['notice_plan_sha256'] = notice_pin
     atomic_write(root / 'latest-member-publication.json', receipt)
     return receipt

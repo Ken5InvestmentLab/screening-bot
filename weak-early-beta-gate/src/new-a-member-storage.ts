@@ -158,7 +158,14 @@ export function createMemberSettings(db: Pick<D1DatabaseSession, 'prepare'>, sec
     const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
       { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
     if (request.method !== 'PUT') {
-      const state = selecting ? await readSelection(db, scope, await scopeFor(subject)) : await readSettings(db, scope, tier);
+      if (selecting) {
+        const state = await readSelection(db, scope, await scopeFor(subject));
+        // Keep any historical exclusion setting in storage without applying it.
+        return reply(200, await withBinding(key, scope, {
+          ...state, selection: { ...state.selection, event_filter: 0 },
+        }, tier));
+      }
+      const state = await readSettings(db, scope, tier);
       return reply(200, await withBinding(key, scope, state, tier));
     }
 
@@ -179,13 +186,16 @@ export function createMemberSettings(db: Pick<D1DatabaseSession, 'prepare'>, sec
     }
     if (selecting) {
       const selection = parseSelection(body.selection);
-      if (!selection) return fail(400, 'invalid_member_selection');
+      if (!selection || selection.event_filter !== 0) return fail(400, 'invalid_member_selection');
+      const previous = await readSelection(db, scope, await scopeFor(subject));
+      if (previous.revision !== state.revision) return fail(409, 'revision_conflict');
       const revision = state.revision + 1;
       const payload = await withBinding(key, scope, { revision, selection }, tier);
       const inserting = state.revision === 0;
       const failure = inserting ? 'selection_insert_unavailable' : 'selection_update_unavailable';
       try {
-        const view = JSON.stringify(selection), time = new Date().toISOString();
+        // Preserve the legacy value when updating the preset.
+        const view = JSON.stringify({ ...selection, event_filter: previous.selection.event_filter }), time = new Date().toISOString();
         const statement = inserting
           ? db.prepare(insertSelectionSql).bind(scope, JSON.stringify(SHARED_TRIAL_DEFAULTS), view, time)
           : db.prepare(updateSelectionSql).bind(view, time, scope, state.revision);

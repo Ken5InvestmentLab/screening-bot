@@ -3,7 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
-const { modules } = require('./helpers/cloud-worker-modules.cjs');
+const { modules: loadCloudModules } = require('./helpers/cloud-worker-modules.cjs');
+// Historical feature contract, isolated from the deployed default.
+const modules = options => loadCloudModules({ ...options, legacyCloudFeatures: true });
 
 const { createMemberSettings, createMemberPersonalReader } = modules().load('new-a-member-storage');
 const migration = fs.readFileSync(path.join(__dirname, '../weak-early-beta-gate/member-migrations/0001_new_a_member_storage.sql'), 'utf8');

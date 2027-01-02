@@ -1,7 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
 const {webcrypto}=require('node:crypto');
-const {modules}=require('./helpers/cloud-worker-modules.cjs');
+const {modules:loadCloudModules}=require('./helpers/cloud-worker-modules.cjs');
+const modules = options => loadCloudModules({ ...options, legacyCloudFeatures: true });
 const root=path.resolve(__dirname,'..'),m=modules(),feed=m.load('./cloud-canonical-feed'),scheduler=m.load('./cloud-push-scheduler');
 function event(kind='new_detection') { return {adapter_version:'cloud-ledger-v1',source_ledger_revision:'a'.repeat(64),
   signal_id:'2026-10-02|9999',detection_date:'2026-10-02',kind,signal_actual_close:900,signal_price_status:'verified',

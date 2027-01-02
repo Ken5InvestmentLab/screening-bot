@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
+const { readCloudSource } = require('./helpers/legacy-cloud-features.cjs');
 
 const repoRoot = path.resolve(__dirname, '..');
 const tsPath = [
@@ -31,7 +32,7 @@ function createModules({ fetchMock, clock, researchSnapshotReader } = {}) {
       module.exports = { readResearchASnapshot: researchSnapshotReader };
       return module.exports;
     }
-    let source = fs.readFileSync(filename, 'utf8');
+    let source = readCloudSource(filename, true);
     if (path.basename(filename) === 'shared-report-gate.ts') source += '\nexport const __test = { createSession };';
     const compiled = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },

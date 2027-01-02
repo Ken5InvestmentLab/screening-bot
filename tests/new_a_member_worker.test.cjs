@@ -173,7 +173,7 @@ function productionFixture(t) {
   };
 }
 
-test('the real app entry point gates notification preferences by member session even for the owner',async t => {
+test('the real app entry point retires notification preferences even for the owner',async t => {
   const f = productionFixture(t);
   f.migrate();
   f.stateDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
@@ -198,19 +198,13 @@ test('the real app entry point gates notification preferences by member session 
     return worker.fetch(request,env);
   };
   for (const user of [owner,allowed,denied]) {
-    assert.equal((await status(user)).status,403);
+    assert.equal((await status(user)).status,user === denied ? 403 : 410);
     assert.equal((await status(user,user === owner ? tags[allowed] : tags[owner])).status,403);
-    assert.equal((await status(user,tags[user],{'x-cloud-member-selection':'v1'})).status,400);
-    const response = await status(user,tags[user]);
-    assert.equal(response.status,200);
-    const value = await response.json();
-    assert.equal(value.phase,'off');
-    assert.equal(value.owner,user === owner);
-    assert.equal(value.available,false);
-    assert.equal(value.eligible,user !== denied);
-    assert.equal(value.public_key,null);
-    assert.equal(value.device,'absent');
-    assert.equal(value.test,'none');
+    for (const response of [await status(user,tags[user],{'x-cloud-member-selection':'v1'}),
+      await status(user,tags[user])]) {
+      assert.equal(response.status,410);
+      assert.equal(await response.text(),'');
+    }
   }
   assert.equal(f.stateDb.db.prepare('select count(*) n from new_a_push_devices').get().n,0);
   assert.equal((await status(undefined,tags[owner])).status,401);
@@ -313,7 +307,7 @@ test('the standalone push script is scoped to notifications and reports only the
   assert.equal(f.memberDb.reads()+f.ownerDb.reads(),0);
 });
 
-test('test receipts and single-use batches reach only the production gate without a login cookie',async t=>{
+test('retired receipt and dispatch routes cannot consume reservations or access storage',async t=>{
   const f = productionFixture(t);
   f.stateDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
   const env = {...f.env,CLOUD_MEMBER_AUDIENCE:'tiered'};
@@ -331,12 +325,9 @@ test('test receipts and single-use batches reach only the production gate withou
     assert.ok([401,403].includes(response.status),String(response.status));
   }
   assert.equal(f.stateDb.reads(),0);
-  const proofNotFound = await post(receipt,same);
-  assert.equal(proofNotFound.status,204);
-  assert.equal(await proofNotFound.text(),'');
-  assert.equal(f.stateDb.reads(),2);
-  assert.ok([403,409].includes((await post(dispatch)).status));
-  assert.equal(f.stateDb.reads(),4);
+  for (const response of [await post(receipt,same),await post(dispatch)])
+    assert.ok([401,403].includes(response.status));
+  assert.equal(f.stateDb.reads(),0);
   assert.equal(f.memberDb.reads(),0);
   assert.equal(f.ownerDb.reads(),0);
   assert.equal(f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_push_test').get().n,0);
@@ -1658,7 +1649,7 @@ function addEventDisplay(db, filter, { ready = true, alter = () => {} } = {}) {
   return { identity, activate };
 }
 
-test('V12 keeps V11 active for all tiers until all event-filter references are published together', async t => {
+test('the unfiltered member view retains V11 until V12 is ready and rejects retired filters', async t => {
   assert.equal(reference.currentReferenceSchema, 'NEW_A_MEMBER_REFERENCE_V12');
   const f = fixture(t);
   const { memberServices } = modules().load('new-a-member-services');
@@ -1675,7 +1666,7 @@ test('V12 keeps V11 active for all tiers until all event-filter references are p
   for (const mask of [1, 2, 3]) addEventDisplay(f.db, mask);
   const next = addEventDisplay(f.db, 0, { ready: false });
   for (const mask of [1, 2, 3]) {
-    assert.equal((await fetch(mask)).status, 503);
+    assert.equal((await fetch(mask)).status, 400);
     assert.equal(await f.reader(source, dashboard, new Set(), mask), null);
   }
   const staging = await fetch(0);
@@ -1687,15 +1678,18 @@ test('V12 keeps V11 active for all tiers until all event-filter references are p
   assert.equal(defaultBody.rows[0].symbol, '8000');
   assert.equal(defaultBody.generation, (await (await fetch(0)).json()).generation);
   for (const mask of [0, 1, 2, 3]) {
-    const body = await (await fetch(mask)).json();
-    assert.deepEqual(body.entry_rule, before.entry_rule);
-    assert.equal(body.rows[0].symbol, String(8000 + mask));
+    // The retained reader can still inspect historical artifacts in isolation.
     assert.equal(await f.reader(source, dashboard, new Set(), mask), '<section>' + (8000 + mask) + ':return_priority</section>');
+    if (mask) assert.equal((await fetch(mask)).status, 400);
+    else {
+      assert.deepEqual(defaultBody.entry_rule, before.entry_rule);
+      assert.equal(defaultBody.rows[0].symbol, '8000');
+    }
   }
   assert.deepEqual(f.rows(old.identity), retained);
 });
 
-test('V12 binds both tiers, probes, history, reports, charts and analytics to exactly one event filter', async t => {
+test('both tiers bind all member routes to the unfiltered generation and reject retired filters', async t => {
   const f = setup(t, { report: reportFixture });
   for (const mask of [1, 2, 3, 0]) addEventDisplay(f.memberDb.db, mask);
   const generations = new Set();
@@ -1712,7 +1706,7 @@ test('V12 binds both tiers, probes, history, reports, charts and analytics to ex
     };
     for (const mask of ['', '01', '4', '-1', '1, 2', '1.0', 'none'])
       assert.equal((await fetch('history.json', mask)).status, 400);
-    for (const mask of [0, 1, 2, 3]) {
+    for (const mask of [0]) {
       const symbol = String(8000 + mask);
       const first = await fetch('history.json?preset=defensive', mask);
       assert.equal(first.status, 200);
@@ -1728,7 +1722,7 @@ test('V12 binds both tiers, probes, history, reports, charts and analytics to ex
         assert.equal(response.headers.get('x-cloud-event-filter'), String(mask));
         const body = await response.json();
         assert.equal(body.generation, generation);
-        assert.equal((await fetch(path, mask ^ 1, generation)).status, 409, path);
+        for (const retired of [1,2,3]) assert.equal((await fetch(path, retired, generation)).status, 400, path);
         return body;
       };
       const probe = await fetch('history.json?page=1', mask, undefined, true);
@@ -1746,8 +1740,7 @@ test('V12 binds both tiers, probes, history, reports, charts and analytics to ex
         assert.match((await read(ref + 'analytics.daily.' + preset)).markup, new RegExp(String(1000 + mask)));
       }
       const completedReport = ref + 'history.fundamental.defensive.' + report;
-      if (mask & 1) assert.equal((await fetch(completedReport, mask, generation)).status, 403);
-      else assert.equal(JSON.parse((await read(completedReport)).markup).symbol, reportFixture.symbol);
+      assert.equal(JSON.parse((await read(completedReport)).markup).symbol, reportFixture.symbol);
       assert.equal((await fetch(ref + 'history.fundamental.medium.' + report, mask, generation)).status, 403);
       if (user === allowed) {
         assert.equal((await read('dashboard.json')).watching[0].symbol, symbol);
@@ -1762,9 +1755,13 @@ test('V12 binds both tiers, probes, history, reports, charts and analytics to ex
         for (const path of [ref + dashboard, ref + 'history.1', 'dashboard.json', 'fundamental.json?item=' + report])
           assert.equal((await fetch(path, mask, generation)).status, 403);
       }
+      for (const retired of [1,2,3]) {
+        const probe = await fetch('history.json?page=1', retired, undefined, true);
+        assert.equal(probe.status, 400);
+      }
     }
   }
-  assert.equal(generations.size, 8);
+  assert.equal(generations.size, 2);
 });
 
 test('only a draw-excluding display may have completed trades and no win rate', () => {
@@ -1968,4 +1965,190 @@ test('completed references preserve V3 availability and never fall back to V2', 
   assert.equal(reference.isMemberFreeReference(completed), true);
 });
 
+// Isolated pre-retirement contracts use the pinned test-only source snapshots.
+const legacyModules = modules({ clock, legacyCloudFeatures:true });
+const legacyWorker = legacyModules.load('index').default;
+test('legacy contract: the real app entry point gates notification preferences by member session even for the owner',async t => {
+  const f = productionFixture(t);
+  f.migrate();
+  f.stateDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
+  f.setPolicy('enabled');
+  const env = { ...f.env, CLOUD_MEMBER_AUDIENCE:'tiered' };
+  const tags = {};
+  for (const user of [owner,allowed,denied]) {
+    const settings = await f.call('/weak_early_beta_settings.html',user,env);
+    assert.equal(settings.status,200);
+    assert.match(settings.headers.get('content-security-policy'), /worker-src 'self';/);
+    const html = await settings.text();
+    assert.match(html, /data-member-selection="v1"/);
+    assert.doesNotMatch(html, /owner-loader\.js/);
+    tags[user] = (await f.call(sessionPath,user,env)).headers.get('x-cloud-member-session');
+    assert.match(tags[user],/^[a-f0-9]{64}$/);
+  }
+  const status = async (user, tag, extra = {}) => {
+    const request = await f.request(preferences,user,production);
+    request.headers.set('x-cloud-member-push','v1');
+    if (tag) request.headers.set('x-cloud-member-session',tag);
+    for (const [name,value] of Object.entries(extra)) request.headers.set(name,value);
+    return legacyWorker.fetch(request,env);
+  };
+  for (const user of [owner,allowed,denied]) {
+    assert.equal((await status(user)).status,403);
+    assert.equal((await status(user,user === owner ? tags[allowed] : tags[owner])).status,403);
+    assert.equal((await status(user,tags[user],{'x-cloud-member-selection':'v1'})).status,400);
+    const response = await status(user,tags[user]);
+    assert.equal(response.status,200);
+    const value = await response.json();
+    assert.equal(value.phase,'off');
+    assert.equal(value.owner,user === owner);
+    assert.equal(value.available,false);
+    assert.equal(value.eligible,user !== denied);
+    assert.equal(value.public_key,null);
+    assert.equal(value.device,'absent');
+    assert.equal(value.test,'none');
+  }
+  assert.equal(f.stateDb.db.prepare('select count(*) n from new_a_push_devices').get().n,0);
+  assert.equal((await status(undefined,tags[owner])).status,401);
+});
+
+
+test('legacy contract: test receipts and single-use batches reach only the production gate without a login cookie',async t=>{
+  const f = productionFixture(t);
+  f.stateDb.db.exec(loadSql('member-migrations/0007_new_a_member_push.sql'));
+  const env = {...f.env,CLOUD_MEMBER_AUDIENCE:'tiered'};
+  const receipt = '/cloud-app/notify-receipt', dispatch = '/cloud-app/notify-dispatch';
+  const post = (route,headers={},context=env,host=production) => legacyWorker.fetch(new Request(host+route,{
+    method:'POST',headers:{'content-type':'application/json',...headers},
+    body:JSON.stringify(route.startsWith(receipt) ? {stage:'clicked',proof:'e'.repeat(64)} : {token:'e'.repeat(64)})
+  }),context);
+  const same = { origin:production, 'sec-fetch-site':'same-origin' };
+  for (const response of [await post(receipt),await post(receipt,{...same,cookie:'irrelevant=1'}),
+    await post(receipt,{origin:'https://other.example'}), await post(receipt+'?v=1',same),
+    await post(receipt,same,{...env,CLOUD_MEMBER_AUDIENCE:'role_only'}),
+    await post(receipt,{origin:stage},setup(t).env,stage),await post(dispatch,{referer:production}),
+    await post(dispatch,same),await post(dispatch,{cookie:'irrelevant=1'}),await post(dispatch+'?v=1')]) {
+    assert.ok([401,403].includes(response.status),String(response.status));
+  }
+  assert.equal(f.stateDb.reads(),0);
+  const proofNotFound = await post(receipt,same);
+  assert.equal(proofNotFound.status,204);
+  assert.equal(await proofNotFound.text(),'');
+  assert.equal(f.stateDb.reads(),2);
+  assert.ok([403,409].includes((await post(dispatch)).status));
+  assert.equal(f.stateDb.reads(),4);
+  assert.equal(f.memberDb.reads(),0);
+  assert.equal(f.ownerDb.reads(),0);
+  assert.equal(f.stateDb.db.prepare('SELECT count(*) AS n FROM new_a_push_test').get().n,0);
+  assert.equal(f.stateDb.db.prepare('SELECT phase FROM new_a_push_gate').get().phase,'off');
+});
+
+
+test('legacy contract: V12 keeps V11 active for all tiers until all event-filter references are published together', async t => {
+  assert.equal(reference.currentReferenceSchema, 'NEW_A_MEMBER_REFERENCE_V12');
+  const f = fixture(t);
+  const { memberServices } = legacyModules.load('new-a-member-services');
+  const old = f.add('NEW_A_MEMBER_REFERENCE_V11', 'old');
+  const retained = f.rows(old.identity);
+  const service = memberServices({ current: async () => source, reference: f.reader,
+    common: () => assert.fail('filtered history must never fall back to common rows') }, 'test');
+  const fetch = (mask, generation) => service.aggregate(new Request('https://example.test/history.json?preset=defensive',
+    { headers: { ...(mask === undefined ? {} : { 'x-cloud-event-filter': String(mask) }),
+      ...(generation && { 'x-cloud-generation': generation }) } }), 'member', 'free');
+  const before = await (await fetch()).json();
+  assert.deepEqual(before.entry_rule, { monthly_sizing: true, base_shares: 100, per_order_cap_yen: 340000,
+    exit_sessions: 6, max_positions: 4 });
+  for (const mask of [1, 2, 3]) addEventDisplay(f.db, mask);
+  const next = addEventDisplay(f.db, 0, { ready: false });
+  for (const mask of [1, 2, 3]) {
+    assert.equal((await fetch(mask)).status, 503);
+    assert.equal(await f.reader(source, dashboard, new Set(), mask), null);
+  }
+  const staging = await fetch(0);
+  assert.equal(staging.headers.has('x-cloud-event-filter'), false);
+  assert.deepEqual(await staging.json(), before);
+  next.activate();
+  assert.equal((await fetch(0, before.generation)).status, 409);
+  const defaultBody = await (await fetch()).json();
+  assert.equal(defaultBody.rows[0].symbol, '8000');
+  assert.equal(defaultBody.generation, (await (await fetch(0)).json()).generation);
+  for (const mask of [0, 1, 2, 3]) {
+    const body = await (await fetch(mask)).json();
+    assert.deepEqual(body.entry_rule, before.entry_rule);
+    assert.equal(body.rows[0].symbol, String(8000 + mask));
+    assert.equal(await f.reader(source, dashboard, new Set(), mask), '<section>' + (8000 + mask) + ':return_priority</section>');
+  }
+  assert.deepEqual(f.rows(old.identity), retained);
+});
+
+test('legacy contract: V12 binds both tiers, probes, history, reports, charts and analytics to exactly one event filter', async t => {
+  const f = setup(t, { report: reportFixture });
+  for (const mask of [1, 2, 3, 0]) addEventDisplay(f.memberDb.db, mask);
+  const generations = new Set();
+  const report = '1.' + reportFixture.date + '.' + reportFixture.symbol;
+  for (const user of [allowed, denied]) {
+    const session = await legacyWorker.fetch(await f.request(sessionPath, user), f.env);
+    const fetch = async (path, filter, generation, probe = false) => {
+      const req = await f.request('/api/cloud/new-a-view/' + path, user);
+      req.headers.set('x-cloud-member-session', session.headers.get('x-cloud-member-session'));
+      req.headers.set('x-cloud-event-filter', String(filter));
+      if (generation) req.headers.set('x-cloud-generation', generation);
+      if (probe) req.headers.set('x-cloud-publication', 'check');
+      return legacyWorker.fetch(probe ? new Request(req, { method: 'HEAD' }) : req, f.env);
+    };
+    for (const mask of ['', '01', '4', '-1', '1, 2', '1.0', 'none'])
+      assert.equal((await fetch('history.json', mask)).status, 400);
+    for (const mask of [0, 1, 2, 3]) {
+      const symbol = String(8000 + mask);
+      const first = await fetch('history.json?preset=defensive', mask);
+      assert.equal(first.status, 200);
+      assert.equal(first.headers.get('x-cloud-event-filter'), String(mask));
+      const { generation, rows } = await first.json();
+      assert.equal(rows[0].symbol, symbol);
+      assert.equal(rows.some(row => row.symbol === reportFixture.symbol), !(mask & 1));
+      assert.equal(generations.has(generation), false);
+      generations.add(generation);
+      const read = async path => {
+        const response = await fetch(path, mask, generation);
+        assert.equal(response.status, 200, path);
+        assert.equal(response.headers.get('x-cloud-event-filter'), String(mask));
+        const body = await response.json();
+        assert.equal(body.generation, generation);
+        assert.equal((await fetch(path, mask ^ 1, generation)).status, 409, path);
+        return body;
+      };
+      const probe = await fetch('history.json?page=1', mask, undefined, true);
+      assert.equal(probe.status, 204);
+      assert.equal(probe.body, null);
+      assert.equal(probe.headers.get('x-cloud-event-filter'), String(mask));
+      assert.equal(probe.headers.get('x-cloud-generation'), generation);
+      const ref = 'reference.json?item=';
+      for (const preset of ['defensive', 'medium', 'return_priority']) {
+        const page = await read(ref + 'history.closed.' + preset + '.1');
+        assert.equal(JSON.parse(page.markup).rows[0].symbol, symbol);
+        const index = await read(ref + 'history.closed.' + preset + '.index');
+        assert.equal(JSON.parse(index.markup).rows[0][1], symbol);
+        assert.match((await read(ref + 'analytics.overview.' + preset)).markup, new RegExp('filter=' + mask));
+        assert.match((await read(ref + 'analytics.daily.' + preset)).markup, new RegExp(String(1000 + mask)));
+      }
+      const completedReport = ref + 'history.fundamental.defensive.' + report;
+      if (mask & 1) assert.equal((await fetch(completedReport, mask, generation)).status, 403);
+      else assert.equal(JSON.parse((await read(completedReport)).markup).symbol, reportFixture.symbol);
+      assert.equal((await fetch(ref + 'history.fundamental.medium.' + report, mask, generation)).status, 403);
+      if (user === allowed) {
+        assert.equal((await read('dashboard.json')).watching[0].symbol, symbol);
+        const summary = (await read('analytics.json')).presets[0].metrics;
+        assert.equal(summary.net_profit, 1000 + mask);
+        assert.equal(summary.win_rate_pct, mask === 3 ? null : 50);
+        assert.equal((await read('chart.json?preset=medium')).rows[0].equity_yen, 1000 + mask);
+        assert.equal((await read('fundamental.json?item=' + report)).symbol, reportFixture.symbol);
+        assert.equal((await read(ref + dashboard)).markup, '<section>' + symbol + ':return_priority</section>');
+        if (mask) assert.equal((await fetch('personal.json', mask, generation)).status, 503);
+      } else {
+        for (const path of [ref + dashboard, ref + 'history.1', 'dashboard.json', 'fundamental.json?item=' + report])
+          assert.equal((await fetch(path, mask, generation)).status, 403);
+      }
+    }
+  }
+  assert.equal(generations.size, 8);
+});
 }

@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
-const { modules } = require('./helpers/cloud-worker-modules.cjs');
+const { modules: loadCloudModules } = require('./helpers/cloud-worker-modules.cjs');
+const modules = options => loadCloudModules({ ...options, legacyCloudFeatures: true });
 
 const gate = path.resolve(__dirname, '../weak-early-beta-gate');
 const subject = '123456789012345678';

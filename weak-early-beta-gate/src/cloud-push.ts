@@ -1,3 +1,4 @@
+import { CLOUD_PUSH_DELIVERY_ENABLED } from "./cloud-push-policy";
 import { isObject, notificationEligible, type MembershipDecision } from "./cloud-membership";
 import { isNewAOwnerPushMode, ownerNoticeEnrollmentConfigured, personalPreparationConfigured,
   registrationConfigured, validateSubscription, type PushConfig } from "./cloud-web-push";
@@ -12,6 +13,7 @@ export async function endpointHash(endpoint: string): Promise<string> {
   return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
 }
 export async function pushApi(request: Request, env: Environment, context: Dependencies): Promise<Response> {
+  if (!CLOUD_PUSH_DELIVERY_ENABLED) return json({ ok: false, reason: "push_disabled" }, 410);
   const db = env.CLOUD_DB;
   if (!db) return json({ ok: false, reason: "storage_unavailable" }, 503);
   const path = new URL(request.url).pathname;

@@ -153,7 +153,10 @@ async function mount(options={}) {
   Object.assign(context.document,{documentElement:element('html'),visibilityState:'visible',
    body:{dataset:{page:'settings',memberSelection:'v1'}},getElementById:key=>nodes[key],addEventListener(){}});
   Object.assign(context,{setInterval(){},addEventListener(){}});
-  vm.runInContext(readFileSync(path.join(base,'assets/member-loader.js'),'utf8'),context);
+  const loader = readFileSync(path.join(base,'assets/member-loader.js'),'utf8');
+  // The retained notification panel is tested separately from the shipped settings shell.
+  vm.runInContext(options.currentUi ? loader : loader.replace('const notificationControlsEnabled = false;',
+   'const notificationControlsEnabled = true;'),context);
   await new Promise(resolve=>setImmediate(resolve));
  } else await context.mountMemberSettings(out,status,{
   signal:controller.signal,active:()=>local.alive && !controller.signal.aborted,
@@ -232,6 +235,19 @@ test('free beta members can opt in and edit kinds until the exclusive server bou
  await ui.toggle(); await ui.click(unlink); await ui.click(confirm);
  assert.deepEqual(ui.writes.map(body=>body.action),['enroll','settings','settings','revoke']);
  assert.equal(ui.local.sub,null);
+});
+
+test('shipped settings omit notifications even on a notification deep link',async()=>{
+ for (const page of ['betaMember','free']) {
+  const ui=await mount({currentUi:true,page,anchor:'#notifications',clock:campaignClock(),
+   server:page==='free' ? free : beta(10000)});
+  assert.equal(ui.find('cloud-setting-tab-notifications'),undefined);
+  assert.equal(ui.find('cloud-notice-device'),undefined);
+  assert.ok(!ui.calls.some(c=>c.headers['x-cloud-member-selection'] || c.headers['x-cloud-member-push']));
+  assert.deepEqual(ui.effects(),[]);
+  assert.match(ui.content(),/テーマ.*文字サイズ/);
+  ui.controller.abort();
+ }
 });
 
 test('normal settings open on display with the PC layout intact, without push or selection queries',async()=>{

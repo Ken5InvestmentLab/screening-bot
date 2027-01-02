@@ -1,3 +1,4 @@
+import { CLOUD_PUSH_DELIVERY_ENABLED } from "./cloud-push-policy";
 import { CANONICAL_MANIFEST } from "./cloud-canonical-input.generated";
 import { bankBusinessDate, importCanonicalInput } from "./cloud-canonical-feed";
 import { runPersonalNotificationBatch } from "./cloud-push-runner";
@@ -10,6 +11,7 @@ const defaults: ScheduleDependencies = { importInput: importCanonicalInput, runB
 
 export async function runScheduledPersonalNotifications(controller: { cron: string; scheduledTime: number }, env: ScheduleEnv,
   nowMs = Date.now(), dependencies: ScheduleDependencies = defaults): Promise<Record<string, string | number | boolean>> {
+  if (!CLOUD_PUSH_DELIVERY_ENABLED) return { status: "disabled", reason: "cloud_push_disabled" };
   if (String(env.CLOUD_PUSH_SCHEDULER_ENABLED) !== "true" || String(env.CLOUD_PUSH_MODE) !== "personal_test" ||
       env.CLOUD_PUSH_MEMBERSHIP_POLICY !== "whop_managed_discord_role" || !env.CLOUD_DB || !env.CLOUD_DISCORD_BOT_TOKEN ||
       !env.CLOUD_PUSH_TEST_DISCORD_USER_ID || !env.CLOUD_PUSH_TEST_MEMBER_ID || !env.CLOUD_PUSH_TEST_SUBSCRIPTION_ID)

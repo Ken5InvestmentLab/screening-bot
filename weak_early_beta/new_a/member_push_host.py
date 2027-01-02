@@ -248,45 +248,8 @@ def _load_handoff(repo, path):
 
 
 def after_publication(repo, path):
-    repo = Path(repo).resolve(strict=True)
-    _require(repo == Path(__file__).resolve().parents[2], "canonical daily checkout required")
-    document, snapshot, current = _load_handoff(repo, path)
-    root = private_root(repo)
-    config = repo / ".cache/weak_early_beta/daily-runner.config.json"
-    settings = read(config)
-    node = Path(settings["nodePath"])
-    worker = read(repo / "weak-early-beta-gate/wrangler.jsonc")
-    _require(config.resolve() == config and Path(settings["repoPath"]).resolve() == repo
-             and Path(settings["runtimeDir"]).resolve() == path.parent.parent
-             and node.is_absolute() and node.is_file() and worker["name"] == "tentei-kyokuchi-cloud"
-             and worker["vars"]["CLOUD_MEMBER_VIEW_ENABLED"] == "true"
-             and worker["vars"]["CLOUD_PUSH_MEMBERSHIP_POLICY"] == "whop_managed_discord_role",
-             "canonical member configuration required")
-    with closing(WranglerD1(repo, root / "sql", execute=True, node=str(node), binding="CLOUD_MEMBER_STATE_DB")) as state:
-        # The pre-release phase needs no access to the legacy notification path.
-        phase = _one(state, "SELECT phase FROM new_a_push_gate WHERE singleton=1", ())["phase"]
-        if phase in ("off", "owner_test"):
-            return {"status": "disabled"}
-        _require(phase == "paid", "member notification gate unavailable")
-        release = _verified_release(repo)
-        _require(release and release["source_commit"] == document["source_commit"]
-                 and release["version_id"] == document["worker_version"],
-                 "approved member release changed")
-        owner = WranglerD1(repo, root / "sql", execute=True, node=str(node), require_primary=True)
-        try:
-            row, manifest, active, _ = current_owner_input(root, owner)
-        finally:
-            owner.close()
-        source = document["plan"]["source"]
-        _require(ready_identity(row, manifest) == source and manifest["daily_snapshot_sha256"] == snapshot,
-                 "current publication changed")
-        with closing(WranglerD1(repo, root / "sql", execute=True, node=str(node), binding="CLOUD_MEMBER_DB")) as member:
-            _check_projection(member, document)
-            observe_normal_response(source=release["source_commit"], version_id=release["version_id"],
-                                    build_input_sha256=release["build_input_sha256"],
-                                    policy_sha256=release["policy_sha256"], active=active)
-            current()
-            return _run_batches(state, document, member=member, clock=_clock, post=_post, current=current)
+    # Retired. Do not claim, stage, send or reconcile any device notification.
+    return {"status": "disabled"}
 
 
 def main():

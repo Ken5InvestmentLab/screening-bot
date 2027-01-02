@@ -105,7 +105,9 @@ HELP_LABEL_REVIEW_SCHEMA = "NEW_A_MEMBER_HELP_LABEL_SUCCESSOR_SOURCE_REVIEW_V1"
 PUBLICATION_FIRST_REVIEW_SCHEMA = "NEW_A_MEMBER_PUBLICATION_FIRST_SUCCESSOR_SOURCE_REVIEW_V1"
 SOURCE_BASELINE_REVIEW_SCHEMA = "NEW_A_MEMBER_SOURCE_BASELINE_SUCCESSOR_SOURCE_REVIEW_V1"
 SETTLED_HISTORY_REVIEW_SCHEMA = "NEW_A_MEMBER_SETTLED_HISTORY_SUCCESSOR_SOURCE_REVIEW_V1"
+CLOUD_DISPLAY_ONLY_REVIEW_SCHEMA = "NEW_A_MEMBER_CLOUD_DISPLAY_ONLY_SUCCESSOR_SOURCE_REVIEW_V1"
 TIERED_SUCCESSOR_SCHEMAS = frozenset({
+    CLOUD_DISPLAY_ONLY_REVIEW_SCHEMA,
     MARKET_CALENDAR_REVIEW_SCHEMA,
     LIVE_VIEW_REVIEW_SCHEMA,
     NOTIFICATION_RESUME_REVIEW_SCHEMA,
@@ -1841,6 +1843,107 @@ def _state_storage_config(original):
     return expected
 
 
+_CLOUD_DISPLAY_ONLY_BASELINE = "1966c49828ff85be66ea040a69e12f355821e83d"
+_CLOUD_DISPLAY_ONLY_PRODUCT_PATHS = frozenset({
+    'scripts/windows/weak-early-beta-daily-runner.mjs',
+    'tests/cloud_gate_membership.test.cjs',
+    'tests/cloud_push.test.cjs',
+    'tests/cloud_push_scheduler.test.cjs',
+    'tests/cloud_role_runtime.test.cjs',
+    'tests/fixtures/legacy-cloud-features/cloud-api.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/cloud-push-dispatch.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/cloud-push-scheduler.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/cloud-push.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/index.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-member-services.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-member-storage.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-owner-notice-queue.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-role-integration.ts.fixture',
+    'tests/helpers/cloud-worker-modules.cjs',
+    'tests/helpers/legacy-cloud-features.cjs',
+    'tests/new_a_cloud_retired_features.test.cjs',
+    'tests/new_a_member_consistency.test.cjs',
+    'tests/new_a_member_push_dispatch.test.cjs',
+    'tests/new_a_member_push_ui.test.cjs',
+    'tests/new_a_member_selection_runtime.test.cjs',
+    'tests/new_a_member_storage.test.cjs',
+    'tests/new_a_member_worker.test.cjs',
+    'tests/new_a_owner_notice_queue.test.cjs',
+    'tests/new_a_owner_push.test.cjs',
+    'tests/test_new_a_member_publisher.py',
+    'tests/test_new_a_member_push_host.py',
+    'weak-early-beta-gate/package.json',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js',
+    'weak-early-beta-gate/src/cloud-push-dispatch.ts',
+    'weak-early-beta-gate/src/cloud-push-policy.ts',
+    'weak-early-beta-gate/src/cloud-push-scheduler.ts',
+    'weak-early-beta-gate/src/cloud-push.ts',
+    'weak-early-beta-gate/src/new-a-member-services.ts',
+    'weak-early-beta-gate/src/new-a-member-storage.ts',
+    'weak-early-beta-gate/src/new-a-owner-notice-queue.ts',
+    'weak-early-beta-gate/src/new-a-role-integration.ts',
+    'weak_early_beta/new_a/member_publication.py',
+    'weak_early_beta/new_a/member_push_host.py',
+    'weak_early_beta/new_a/owner_notice_host.py',
+})
+_CLOUD_DISPLAY_ONLY_ADDITIONS = frozenset({
+    'tests/fixtures/legacy-cloud-features/cloud-api.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/cloud-push-dispatch.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/cloud-push-scheduler.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/cloud-push.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/index.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-member-services.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-member-storage.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-owner-notice-queue.ts.fixture',
+    'tests/fixtures/legacy-cloud-features/new-a-role-integration.ts.fixture',
+    'tests/helpers/legacy-cloud-features.cjs',
+    'tests/new_a_cloud_retired_features.test.cjs',
+    'weak-early-beta-gate/src/cloud-push-policy.ts',
+})
+_CLOUD_DISPLAY_ONLY_PRODUCT_BLOB_SHA256 = {
+    'scripts/windows/weak-early-beta-daily-runner.mjs': 'bd1b27e792cdfa962b4ab4e3660a8ce834f6308179b755ac929dbd4aa6e8f40b',
+    'tests/cloud_gate_membership.test.cjs': 'dff59f38e7c892ef7590227dc9d27319ec6595d98f186ee65e9ee7ed0fd3f302',
+    'tests/cloud_push.test.cjs': '3958e7f19867eae26298e59f5873804564a767ca1d6949cfb53b0f62ced60a44',
+    'tests/cloud_push_scheduler.test.cjs': 'f73b6c6ca62374eac8de6b9273bfc1b000459359f3f59387558beeb744354fa4',
+    'tests/cloud_role_runtime.test.cjs': '8b68f4e15fa57d6e34d5542ae7fa252c534f1b6b9bb5930d53e7709ade3904d2',
+    'tests/fixtures/legacy-cloud-features/cloud-api.ts.fixture': '7570f66521140b83f2a4fc7439d2e446fcab99eaa3aa350d3082d54ac77035e7',
+    'tests/fixtures/legacy-cloud-features/cloud-push-dispatch.ts.fixture': '73a346b04de182aa26a30892a404a08ed552006018eee9bde5c92f74421b4598',
+    'tests/fixtures/legacy-cloud-features/cloud-push-scheduler.ts.fixture': '18a16309f6c6b02cda0b77d0e6952b0e3f3d15247dbdf79d344c0a9abf9d45c7',
+    'tests/fixtures/legacy-cloud-features/cloud-push.ts.fixture': '26091706fe479364f9d3be5003aaedf0970f43a9b7438e0d8a0784073e574172',
+    'tests/fixtures/legacy-cloud-features/index.ts.fixture': '20b368723cae0de43ce19e4fda894c1e19a037e5d0537aaa520205ff42808d5f',
+    'tests/fixtures/legacy-cloud-features/new-a-member-services.ts.fixture': '4cddf2cff9c478727d28faec1ace7108547e3f9ad094dc6097ec4954920f1a2d',
+    'tests/fixtures/legacy-cloud-features/new-a-member-storage.ts.fixture': '810c5f58ebc433917ec6a6fdcebda4d94ded1d4c45884666d15693f7b6be5d0d',
+    'tests/fixtures/legacy-cloud-features/new-a-owner-notice-queue.ts.fixture': 'ac166e0bb9d044ac910b36e1e35e7b43d06b9f333cb16362467aab1b6da619d7',
+    'tests/fixtures/legacy-cloud-features/new-a-role-integration.ts.fixture': 'c42d831477cc228d6197136a05b78586ecffb603894a44139215529c7ae145cb',
+    'tests/helpers/cloud-worker-modules.cjs': 'b2b170d7002551857a2c0866243f11050ab027f79503fafd02085479b3ee23ae',
+    'tests/helpers/legacy-cloud-features.cjs': '454a91004ca9848ae7b579075543456f86ba5701a03e9475e0fddf697d35555d',
+    'tests/new_a_cloud_retired_features.test.cjs': '5f95aecc42affb9f80f9ea361431baed820efbdc9658b02370c63be6b14064d6',
+    'tests/new_a_member_consistency.test.cjs': 'e42347f2a5bdf6d1dd5e41c0437000833a27666ce149386462a87ea9a29f67fd',
+    'tests/new_a_member_push_dispatch.test.cjs': '0afeeb8ffaccd27ccdbc4966b82efec7f9fced0795fed2c862115a15b2c9b99e',
+    'tests/new_a_member_push_ui.test.cjs': 'ab606607286cca1ec623fad928a090dcb9551dff30fd42500cccfac8d43b1397',
+    'tests/new_a_member_selection_runtime.test.cjs': '9b79fbd087aa157536303251b3be178b7828a7d1cc0eed1dfa3586ecb045f0ee',
+    'tests/new_a_member_storage.test.cjs': 'f256bdcfae829d11ae7d727cf27a62e675af427b26306b62c6a5cef4b322f023',
+    'tests/new_a_member_worker.test.cjs': '2007be45a63bf1f9931bd432ce552ef9de27ce30785415838629a5620fab509e',
+    'tests/new_a_owner_notice_queue.test.cjs': '1bcfb9cf8b775c12eefff0995323994f6ea522448f3ff953a9cd1b492c72a4ef',
+    'tests/new_a_owner_push.test.cjs': 'ab7e884c3457fb138c5fd9f792bbcfc4eb0cf68a35a43d339e22c5a10bea71ec',
+    'tests/test_new_a_member_publisher.py': 'ccf32085d579ab5f76c37699dccfa7a7dc5a8c3cc56ba1bfdc8e96f563331f65',
+    'tests/test_new_a_member_push_host.py': 'eb34f8eed07f5ebbefcb445b97fed0e2a2d6114075c4821be3ad25e0a3331b3a',
+    'weak-early-beta-gate/package.json': 'a282d5a02580beabc03a74c338741937556357d480352ff207300ac2b75be524',
+    'weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js': '8070e60f1977629a015f1a4d1bcc9ecda5ba16cfd96662643841652a7ff79bbd',
+    'weak-early-beta-gate/src/cloud-push-dispatch.ts': '12b6572bb6f1dbab413294df0da687f97279bbf46aa08d7d98d4710b427aa06d',
+    'weak-early-beta-gate/src/cloud-push-policy.ts': 'cfd231ad8f48aabd3f934bb8a062930aa1bfccdfefc5bea9d347ab13b51396b6',
+    'weak-early-beta-gate/src/cloud-push-scheduler.ts': 'eb5b4513f9285d03b5454d01868a978f4717821512d99e02a984683d47fef19e',
+    'weak-early-beta-gate/src/cloud-push.ts': '1644123a3d931f56f9897e0e4e2dd1db10217385e4df099b134fd994b849a5b0',
+    'weak-early-beta-gate/src/new-a-member-services.ts': '22ae8e977c090fc7e96d298ccac54bdf85b8a9d8b5a912a5b555ea9b534562c5',
+    'weak-early-beta-gate/src/new-a-member-storage.ts': 'a9ae5addc94f408d431b0b10d5b37ae5b36fd0af7982e64ef76a83b18211540a',
+    'weak-early-beta-gate/src/new-a-owner-notice-queue.ts': '1ca431b4fff94fb14d7c3fa76756b40f40fc113d0f48b9adbda5bc2d9c2f1b00',
+    'weak-early-beta-gate/src/new-a-role-integration.ts': 'e5140d32f5d4778c4accbc68a21b648d2841b79330c3573a831195c9532d47fe',
+    'weak_early_beta/new_a/member_publication.py': 'f8c6bcf47baf41a64c5fac9f3e8a6b37a49579a98c642439ac8cece963f109fc',
+    'weak_early_beta/new_a/member_push_host.py': '6e2a75d1f4874fc29daf18eada5fe959f18cdf8eea4650ebc7c9514b59838101',
+    'weak_early_beta/new_a/owner_notice_host.py': '6c5f3d34efbdfa5f70304de46c190f832c00ea40d93ef81e499f4605f213fece',
+}
+_CLOUD_DISPLAY_ONLY_PRODUCT_SHA256 = '618da4b2b248739650a7e229680bf67cf4774cdf7243bff7f934172680840819'
+
 _MARKET_CALENDAR_BASELINE = 'cbecb37503410489fe415aee438009a23d347b5a'
 _MARKET_CALENDAR_PRODUCT_PATHS = frozenset({
     '.github/workflows/weak-early-beta-reliability.yml',
@@ -1857,7 +1960,29 @@ _MARKET_CALENDAR_ADDITIONS = frozenset({'weak_early_beta/new_a/market_calendar.p
 _MARKET_CALENDAR_PRODUCT_SHA256 = '488107853fa317c205238b085b02be37d555240247fd25983c00cc455aae333c'
 
 def _member_successor(repo, baseline, candidate):
-    if baseline == _MARKET_CALENDAR_BASELINE:
+    if baseline == _CLOUD_DISPLAY_ONLY_BASELINE:
+        if (not _CLOUD_DISPLAY_ONLY_PRODUCT_PATHS or not _CLOUD_DISPLAY_ONLY_ADDITIONS < _CLOUD_DISPLAY_ONLY_PRODUCT_PATHS
+                or _CLOUD_DISPLAY_ONLY_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
+                or set(_CLOUD_DISPLAY_ONLY_PRODUCT_BLOB_SHA256) != _CLOUD_DISPLAY_ONLY_PRODUCT_PATHS
+                or not all(re.fullmatch(r"[a-f0-9]{64}", value) for value in _CLOUD_DISPLAY_ONLY_PRODUCT_BLOB_SHA256.values())
+                or not re.fullmatch(r"[a-f0-9]{64}", _CLOUD_DISPLAY_ONLY_PRODUCT_SHA256 or "")):
+            raise ValueError("Cloud display-only product bytes are not pinned")
+        header = git(repo, "--no-replace-objects", "cat-file", "commit", candidate).partition(b"\n\n")[0]
+        if [line for line in header.split(b"\n") if line.startswith(b"parent ")] != [b"parent " + baseline.encode()]:
+            raise ValueError("Cloud display-only requires the exact single Git parent")
+        paths = _successor_paths(repo, baseline, candidate, allowed_additions=_CLOUD_DISPLAY_ONLY_ADDITIONS)
+        if paths != _CLOUD_DISPLAY_ONLY_PRODUCT_PATHS | _SUCCESSOR_REVIEW_PATHS:
+            raise ValueError("Cloud display-only successor differs from the exact reviewed source scope")
+        added = git(repo, "diff", "--name-only", "--diff-filter=A", "--no-renames", baseline, candidate, "--")
+        if added.decode().splitlines() != sorted(_CLOUD_DISPLAY_ONLY_ADDITIONS):
+            raise ValueError("Cloud display-only successor requires the exact new regular files")
+        for path, expected in sorted(_CLOUD_DISPLAY_ONLY_PRODUCT_BLOB_SHA256.items()):
+            if hashlib.sha256(git(repo, "show", f"{candidate}:{path}")).hexdigest() != expected:
+                raise ValueError("Cloud display-only successor differs from the reviewed bytes")
+        if _product_digest(repo, candidate, _CLOUD_DISPLAY_ONLY_PRODUCT_PATHS) != _CLOUD_DISPLAY_ONLY_PRODUCT_SHA256:
+            raise ValueError("Cloud display-only successor differs from the reviewed bytes")
+        schema = CLOUD_DISPLAY_ONLY_REVIEW_SCHEMA
+    elif baseline == _MARKET_CALENDAR_BASELINE:
         if (not _MARKET_CALENDAR_PRODUCT_PATHS or not _MARKET_CALENDAR_ADDITIONS < _MARKET_CALENDAR_PRODUCT_PATHS
                 or _MARKET_CALENDAR_PRODUCT_PATHS & (_SUCCESSOR_REVIEW_PATHS | acceptance.AUTH_FILES | {CONFIG})
                 or not re.fullmatch(r"[a-f0-9]{64}", _MARKET_CALENDAR_PRODUCT_SHA256 or "")):
@@ -2668,7 +2793,7 @@ def _member_successor(repo, baseline, candidate):
         "accepted_owner_source": baseline,
         "candidate_source": candidate,
         "reviewed_diff_sha256": hashlib.sha256(delta).hexdigest(),
-        "member_database_id": (LIVE_VIEW_BINDING if schema in {LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
+        "member_database_id": (LIVE_VIEW_BINDING if schema in {LIVE_VIEW_REVIEW_SCHEMA, MARKET_CALENDAR_REVIEW_SCHEMA, CLOUD_DISPLAY_ONLY_REVIEW_SCHEMA} else MEMBER_BINDING)["database_id"],
         "member_support_configured": True,
         "owner_only_gate_preserved": True,
         **({"member_audience": "role_only"} if schema in _ROLE_ONLY_SUCCESSOR_SCHEMAS else {}),
@@ -2714,7 +2839,7 @@ def review_member_release_source(repo, baseline, candidate):
         elif baseline == _STATE_STORAGE_BASELINE:
             expected_config = _state_storage_config(baseline_config_bytes)
         if (expected_config != candidate_config_bytes or common_config.get("name") != acceptance.SERVICE
-                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline == _MARKET_CALENDAR_BASELINE else MEMBER_BINDING]):
+                or common_config["vars"].get("CLOUD_MEMBER_VIEW_ENABLED") != "true" or prior_members != [LIVE_VIEW_BINDING if baseline in {_MARKET_CALENDAR_BASELINE, _CLOUD_DISPLAY_ONLY_BASELINE} else MEMBER_BINDING]):
             raise ValueError("Member successor changes the approved Worker configuration or member D1")
         if (baseline in {_JOURNAL_BASELINE, _FUNDAMENTAL_POPUP_BASELINE, _FUNDAMENTAL_IMPACT_BASELINE,
                          _CLOUD_UI_BASELINE, _CLOUD_UI_POLISH_BASELINE, _CLOUD_OWNER_REFERENCE_BASELINE,
@@ -2722,6 +2847,8 @@ def review_member_release_source(repo, baseline, candidate):
                          _SHARED_DEFAULTS_BASELINE, _ENTRY_NOTICE_BASELINE}
                 and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "role_only"):
             raise ValueError("Version-bound member successor requires the existing role-only audience")
+        if baseline == _CLOUD_DISPLAY_ONLY_BASELINE and common_config["vars"].get("CLOUD_MEMBER_AUDIENCE") != "tiered":
+            raise ValueError("Cloud successor requires the existing tiered audience")
         if (baseline in {_MARKET_CALENDAR_BASELINE, _LIVE_VIEW_BASELINE, _NOTIFICATION_RESUME_BASELINE, _STATE_STORAGE_BASELINE, _FILTER_CONTROLS_BASELINE, _EVENT_DISPLAY_BASELINE, _EVENT_FILTER_BASELINE, _EVIDENCE_DATA_BASELINE, _RETAINED_RUNTIME_BASELINE, _VISIBLE_BY_BASELINE, _INDIVIDUAL_HTML_PUBLICATION_BASELINE, _MONTHLY_SIZING_BASELINE, _RESEARCH_PROCEDURE_BASELINE, _HISTORY_CAPACITY_BASELINE, _DIVIDEND_BADGE_BASELINE, _DIVIDEND_LABEL_BASELINE, _DIVIDEND_PAYMENT_BASELINE, _XML_PUBLICATION_BASELINE, _EIR_INSTALLATION_BASELINE, _SETTLED_PRICE_BASELINE, _APPROVAL_TIMEOUT_BASELINE, _PREMIUM_FORMAT_BASELINE,
                          _DISCLOSURE_REPAIR_BASELINE, _CHRISTMAS_BETA_BASELINE, _CHRISTMAS_BETA_EXTENSION_BASELINE,
                          _FUJICCO_EVIDENCE_BASELINE, _NEXT_SESSION_EXITS_BASELINE, _KAKAKU_OFFICIAL_HTML_BASELINE,

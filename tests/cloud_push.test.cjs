@@ -1,6 +1,8 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
-const { modules } = require('./helpers/cloud-worker-modules.cjs');
+const { modules: loadCloudModules } = require('./helpers/cloud-worker-modules.cjs');
+// Historical feature contract, isolated from the deployed default.
+const modules = options => loadCloudModules({ ...options, legacyCloudFeatures: true });
 // RFC 8291 section 5 published example. No newly generated signing/identity keys.
 const AS = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8';
 const D = 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw';

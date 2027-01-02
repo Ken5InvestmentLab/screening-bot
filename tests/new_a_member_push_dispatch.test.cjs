@@ -5,7 +5,9 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
-const { modules } = require('./helpers/cloud-worker-modules.cjs');
+const { modules: loadCloudModules } = require('./helpers/cloud-worker-modules.cjs');
+// Historical feature contract, isolated from the deployed default.
+const modules = options => loadCloudModules({ ...options, legacyCloudFeatures: true });
 
 const read = file => readFileSync(path.resolve(__dirname, '../weak-early-beta-gate', file), 'utf8');
 const config = JSON.parse(read('wrangler.jsonc')).vars;

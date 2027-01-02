@@ -9,7 +9,8 @@
   const defaultPreset = 'return_priority';
   const historyPartSize = 100;
   // The account's operating choices are independent of push enrollment.
-  const notificationControlsEnabled = true;
+  const notificationControlsEnabled = false;
+  const eventExclusionControlsEnabled = false;
   const filterHeader = 'x-cloud-event-filter';
   const filterKey = ':exclude-events-v1';
   // Capability is established by the Worker response, never by the JSON body.
@@ -685,7 +686,9 @@
     }
     accountChoice = saved;
     selected = saved.selection.preset;
-    excludedEvents = saved.selection.event_filter;
+    // Keep the server's saved selection intact for subsequent preset writes.
+    // The visible portfolio always uses the unfiltered projection.
+    excludedEvents = eventExclusionControlsEnabled ? saved.selection.event_filter : 0;
     if (saved.display) applyDisplaySettings(saved.display, saved.session);
   }
 
@@ -739,7 +742,7 @@
     }
     const next = changeChoices({ preset:selected, event_filter:excludedEvents }, edit);
     selected = next.preset;
-    excludedEvents = next.event_filter;
+    excludedEvents = eventExclusionControlsEnabled ? next.event_filter : 0;
     if (edit.preset) saveChoice('', selected);
     else saveChoice(filterKey, excludedEvents);
     return reloadChoices(options);
@@ -774,8 +777,9 @@
     if (!presetStorageKey) return false;
     try {
       const level = g.sessionStorage.getItem(presetStorageKey);
-      const mask = g.sessionStorage.getItem(presetStorageKey + filterKey);
       const nextLevel = presets.has(level) ? level : defaultPreset;
+      // Leave the old filter stored while displaying the unfiltered projection.
+      const mask = eventExclusionControlsEnabled ? g.sessionStorage.getItem(presetStorageKey + filterKey) : null;
       const nextFilter = /^[0-3]$/.test(mask) ? Number(mask) : 0;
       if (nextLevel === selected && nextFilter === excludedEvents) return false;
       selected = nextLevel;
@@ -943,7 +947,7 @@
             historyQuery = pendingSearch.query;
             if (!useAccountChoices()) {
               selected = pendingSearch.selected;
-              excludedEvents = pendingSearch.excludedEvents;
+              excludedEvents = eventExclusionControlsEnabled ? pendingSearch.excludedEvents : 0;
             }
           }
           pendingSearch = null;
@@ -1711,13 +1715,13 @@
         if (analytics) {
           const item = 'analytics.daily.' + selected;
           g.NewAReferenceAnalytics.mount(target, () => analyticsDaily(item, scopedOptions(scope, signal), source, active),
-            scope.eventFiltersReady ? scope.eventFilter : null, true);
+            scope.eventFiltersReady ? scope.eventFilter : null, eventExclusionControlsEnabled);
         }
       }
       status.textContent = legacyDashboard ? '一部の表示を読み込めませんでした。' : '';
       retry.hidden = !legacyDashboard;
       const preset = document.getElementById('member-preset');
-      mountEventFilters(preset, scope, restoreEventFocus);
+      if (eventExclusionControlsEnabled) mountEventFilters(preset, scope, restoreEventFocus);
       offerSelectionRetry(preset, scope, retryEdit);
       preset?.addEventListener('change', event => {
         const { value } = event.target;

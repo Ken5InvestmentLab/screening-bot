@@ -337,7 +337,7 @@ class MemberPushHostTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 current()
 
-    def test_production_shape_with_isolated_approved_release_and_only_member_writes(self):
+    def test_retired_publication_does_not_access_or_send_to_devices(self):
         path = self.handoff()
         node = self.repo / "node-fixture"
         node.touch()
@@ -352,15 +352,14 @@ class MemberPushHostTest(unittest.TestCase):
              patch.object(host, "_verified_release", return_value=RELEASE), \
              patch.object(host, "current_owner_input", return_value=(
                  READY, {"as_of": DAY, "daily_snapshot_sha256": "6"*64}, "9"*64, None)), \
-             patch.object(host, "observe_normal_response") as observed, patch.object(host, "_post", self.send):
+             patch.object(host, "observe_normal_response") as observed, patch.object(host, "_post") as post:
             result = host.after_publication(self.repo, path)
-        self.assertEqual(result["counts"]["accepted"], 5)
-        self.assertEqual(factory.call_args_list[0].kwargs["binding"], "CLOUD_MEMBER_STATE_DB")
-        self.assertTrue(factory.call_args_list[1].kwargs["require_primary"])
-        self.assertEqual(factory.call_args_list[2].kwargs["binding"], "CLOUD_MEMBER_DB")
-        self.assertEqual(observed.call_count, 1)
+        self.assertEqual(result, {"status": "disabled"})
+        factory.assert_not_called()
+        observed.assert_not_called()
+        post.assert_not_called()
         owner.query.assert_not_called()
-        owner.close.assert_called_once()
+        owner.close.assert_not_called()
 
     def test_child_error_is_sanitized(self):
         with patch.object(host, "after_publication", side_effect=ValueError("sensitive endpoint and token")), \

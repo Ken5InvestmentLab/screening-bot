@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
 const { Miniflare, convertV4MiniflareOptions } = require('../weak-early-beta-gate/node_modules/miniflare');
-const { buildSync } = require('../weak-early-beta-gate/node_modules/esbuild');
+const { buildSync, build } = require('../weak-early-beta-gate/node_modules/esbuild');
+const { legacyCloudPlugin } = require('./helpers/legacy-cloud-features.cjs');
 
 // Exercise workerd's Request implementation, which a Node fetch mock cannot
 // reproduce. All credentials, owners, roles and upstream responses are synthetic.
@@ -131,8 +132,8 @@ test('Cloud role lookup works in the isolated workerd runtime', { timeout: 30000
         : sharedOwnerPage(req, env, {subject:env.CLOUD_OWNER_DISCORD_ID, ownerAuthorized:true,
             roleAuthorized:true, current:true}, {});
     }}`;
-  const bundle = buildSync({ stdin:{contents:entry, resolveDir:gate}, bundle:true,
-    write:false, format:'esm', target:'es2022', external:['cloudflare:workers'] }).outputFiles[0].text;
+  const bundle = build({ stdin:{contents:entry, resolveDir:gate}, bundle:true,
+    write:false, format:'esm', target:'es2022', external:['cloudflare:workers'], plugins:[legacyCloudPlugin()] });
 
   for (const scenario of ['accepted', 'enrollment redirect', 'role redirect', 'provider redirect']) {
     test('workerd Android registration and owner test: ' + scenario, { timeout:60000 }, async t => {
@@ -147,7 +148,7 @@ test('Cloud role lookup works in the isolated workerd runtime', { timeout: 30000
       let roleCalls = 0, postCalls = 0, unexpected = 0, encrypted;
       const redirect = () => Response.redirect('https://blocked.example.invalid/', 307);
       const mf = new Miniflare(convertV4MiniflareOptions({
-        modules:true, script:bundle, compatibilityDate:config.compatibility_date, bindings:vars,
+        modules:true, script:(await bundle).outputFiles[0].text, compatibilityDate:config.compatibility_date, bindings:vars,
         d1Databases:['CLOUD_DB','CLOUD_MEMBER_DB','CLOUD_MEMBER_STATE_DB'], d1Persist:false, cf:false,
         // No live credentials, fetch passthrough, metadata requests or remote bindings.
         outboundService:async req => {

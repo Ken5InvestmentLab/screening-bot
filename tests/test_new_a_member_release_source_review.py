@@ -3724,3 +3724,100 @@ class PresentationSuccessorReviewTest(unittest.TestCase):
                                       review._RESEARCH_AND_OWNER_AUTH_PRODUCT_PATHS,
                                       "scripts/windows/cloud-premium-references/issuer-date-evidence.mjs",
                                       additions=review._RESEARCH_AND_OWNER_AUTH_ADDITIONS)
+
+
+class CloudDisplayOnlySuccessorTests(unittest.TestCase):
+    write = PresentationSuccessorReviewTest.write
+    git = PresentationSuccessorReviewTest.git
+    commit = PresentationSuccessorReviewTest.commit
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="new-a-cloud-display-only-")
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+        self.git("init", "-q")
+        self.git("config", "core.autocrlf", "false")
+        for path in review.acceptance.AUTH_FILES:
+            self.write(path, path.encode())
+        config = {"name": review.acceptance.SERVICE, "d1_databases": [review.LIVE_VIEW_BINDING],
+                  "vars": {"CLOUD_MEMBER_VIEW_ENABLED": "true", "CLOUD_MEMBER_AUDIENCE": "tiered"},
+                  "env": {"preview": {"d1_databases": []}}}
+        self.config = json.dumps(config).encode()
+        self.write(review.CONFIG, self.config)
+        self.product = "weak-early-beta-gate/scripts/new-a-ui-source/assets/member-loader.js"
+        self.addition = "tests/new_a_cloud_retired_features.test.cjs"
+        self.write(self.product, b"previous UI")
+        for path in review._SUCCESSOR_REVIEW_PATHS:
+            self.write(path, b"previous " + path.encode())
+        self.baseline = self.commit("Approved market calendar")
+        self.write(self.product, b"reviewed UI")
+        self.write(self.addition, b"reviewed retired feature test")
+        for path in review._SUCCESSOR_REVIEW_PATHS:
+            self.write(path, b"reviewed " + path.encode())
+        self.candidate = self.commit("Reviewed display-only successor")
+        self.paths = frozenset((self.product, self.addition))
+        self.blobs = {path: hashlib.sha256(review.git(self.repo, "show", f"{self.candidate}:{path}")).hexdigest()
+                      for path in self.paths}
+        self.combined = review._product_digest(self.repo, self.candidate, self.paths)
+        for name, value in {
+            "_CLOUD_DISPLAY_ONLY_BASELINE": self.baseline,
+            "_CLOUD_DISPLAY_ONLY_PRODUCT_PATHS": self.paths,
+            "_CLOUD_DISPLAY_ONLY_ADDITIONS": frozenset((self.addition,)),
+            "_CLOUD_DISPLAY_ONLY_PRODUCT_BLOB_SHA256": self.blobs,
+            "_CLOUD_DISPLAY_ONLY_PRODUCT_SHA256": self.combined,
+        }.items():
+            mocked = patch.object(review, name, value)
+            mocked.start()
+            self.addCleanup(mocked.stop)
+
+    def candidate_tree(self, title):
+        self.git("add", "-A")
+        tree = self.git("write-tree")
+        return self.git("commit-tree", tree, "-p", self.baseline, "-m", title)
+
+    def test_exact_scope_blobs_and_live_member_binding(self):
+        result = review.review_member_release_source(self.repo, self.baseline, self.candidate)
+        self.assertEqual(result["schema"], review.CLOUD_DISPLAY_ONLY_REVIEW_SCHEMA)
+        self.assertEqual(result["member_database_id"], review.LIVE_VIEW_BINDING["database_id"])
+        self.assertEqual(result["member_audience"], "tiered")
+        self.assertTrue(result["owner_only_gate_preserved"])
+        self.assertTrue(result["member_support_configured"])
+
+    def test_rejects_unreviewed_bytes_scope_auth_config_and_parent(self):
+        self.write(self.product, b"unreviewed UI")
+        with self.assertRaisesRegex(ValueError, "reviewed bytes"):
+            review.review_member_release_source(self.repo, self.baseline, self.candidate_tree("Changed bytes"))
+        self.write(self.product, b"reviewed UI")
+        self.write("unexpected.txt", b"extra")
+        with self.assertRaises(ValueError):
+            review.review_member_release_source(self.repo, self.baseline, self.candidate_tree("Extra path"))
+        (self.repo / "unexpected.txt").unlink()
+        self.write(review.ENTRY, b"changed authentication")
+        with self.assertRaisesRegex(ValueError, "existing Discord or owner authorization"):
+            review.review_member_release_source(self.repo, self.baseline, self.candidate_tree("Changed auth"))
+        self.write(review.ENTRY, review.ENTRY.encode())
+        self.write(review.CONFIG, self.config.replace(b"tiered", b"role_only"))
+        with self.assertRaisesRegex(ValueError, "approved Worker configuration"):
+            review.review_member_release_source(self.repo, self.baseline, self.candidate_tree("Changed config"))
+        self.write(review.CONFIG, self.config)
+        self.git("add", "-A")
+        tree = self.git("write-tree")
+        wrong_parent = self.git("commit-tree", tree, "-p", self.candidate, "-m", "Wrong parent")
+        with self.assertRaisesRegex(ValueError, "exact single Git parent"):
+            review._member_successor(self.repo, self.baseline, wrong_parent)
+
+
+class CloudDisplayOnlyPinsTests(unittest.TestCase):
+    def test_pins_cover_the_complete_reviewed_inventory(self):
+        self.assertEqual(review._CLOUD_DISPLAY_ONLY_BASELINE, "1966c49828ff85be66ea040a69e12f355821e83d")
+        self.assertEqual(len(review._CLOUD_DISPLAY_ONLY_PRODUCT_PATHS), 40)
+        self.assertEqual(len(review._CLOUD_DISPLAY_ONLY_ADDITIONS), 12)
+        self.assertEqual(review._CLOUD_DISPLAY_ONLY_PRODUCT_SHA256,
+                         "618da4b2b248739650a7e229680bf67cf4774cdf7243bff7f934172680840819")
+        self.assertEqual(set(review._CLOUD_DISPLAY_ONLY_PRODUCT_BLOB_SHA256), review._CLOUD_DISPLAY_ONLY_PRODUCT_PATHS)
+        self.assertTrue(review._CLOUD_DISPLAY_ONLY_ADDITIONS < review._CLOUD_DISPLAY_ONLY_PRODUCT_PATHS)
+        self.assertFalse(review._CLOUD_DISPLAY_ONLY_PRODUCT_PATHS & (review.acceptance.AUTH_FILES |
+                         review._SUCCESSOR_REVIEW_PATHS | {review.CONFIG}))
+        with patch.object(review, "_CLOUD_DISPLAY_ONLY_PRODUCT_BLOB_SHA256", {}):
+            with self.assertRaisesRegex(ValueError, "not pinned"):
+                review._member_successor(Path("."), review._CLOUD_DISPLAY_ONLY_BASELINE, AFTER)

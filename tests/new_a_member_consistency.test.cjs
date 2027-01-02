@@ -151,6 +151,9 @@ test('pointer changes during reads and missing signing configuration never retur
 
 const assets = path.join(gate, 'scripts/new-a-ui-source/assets');
 const loader = fs.readFileSync(path.join(assets, 'member-loader.js'), 'utf8');
+// Exercise the retained older controls separately from the shipped, unfiltered UI.
+const legacyControlsLoader = loader.replace('const eventExclusionControlsEnabled = false;',
+  'const eventExclusionControlsEnabled = true;');
 const settings = fs.readFileSync(path.join(assets, 'member-settings.js'), 'utf8');
 const presenter = { require: require('node:module').createRequire(path.join(assets, 'member-presentation.js')), module: { exports:{} }, TextEncoder };
 vm.runInNewContext(fs.readFileSync(path.join(assets, 'member-presentation.js'), 'utf8'), presenter);
@@ -432,7 +435,7 @@ function browser(options = {}) {
   };
   vm.createContext(context);
   if (options.page === 'settings' || options.sharedSettings) vm.runInContext(settings, context);
-  vm.runInContext(loader, context);
+  vm.runInContext(options.legacyControls ? legacyControlsLoader : loader, context);
   return {
     document, requests, nodes, freeHistoryRegion, referenceRoot, referenceMounts, dailyLoads,
     historyFilters, historyResults, historyNotice, historyRegion, historyButton, historyState,
@@ -818,7 +821,7 @@ function eventStates(view) {
 async function eventPage(options = {}) {
   const rendered = Promise.withResolvers();
   const view = browser({
-    read:eventResponse, ...options,
+    read:eventResponse, legacyControls:!options.currentUi, ...options,
     capture(values) { options.capture?.(values); rendered.resolve(); },
   });
   // A single turn does not await the per-session digest used to scope sessionStorage.
@@ -831,7 +834,7 @@ const selectionHeader = 'x-cloud-member-selection';
 const standardChoice = { preset:'return_priority', event_filter:0 };
 const choiceDisplay = { revision:2, view_preferences:{ theme:'light', font_size:'large', page_size:50 } };
 
-function accountServer() {
+function accountServer({ retired = false } = {}) {
   const accounts = new Map();
   const sessions = new Map();
   const requests = [];
@@ -846,16 +849,18 @@ function accountServer() {
       const session = init.headers['x-cloud-member-session'];
       const saved = service.record(session);
       const binding = () => saved.revision.toString(16).padStart(64, session[0]);
-      const json = () => Response.json({ ...saved, save_binding:binding(), display:choiceDisplay });
+      const exposed = () => ({ ...saved, selection:retired ? {...saved.selection,event_filter:0} : saved.selection });
+      const json = () => Response.json({ ...exposed(), save_binding:binding(), display:choiceDisplay });
       const body = init.body && JSON.parse(init.body);
       const request = { session, headers:init.headers, method:init.method ?? 'GET', body, saved, json };
       requests.push(request);
       if (request.method === 'GET') return service.readOverride?.(request) ?? json();
       const commit = () => {
         if (saved.revision !== body.expected_revision || body.save_binding !== binding()) return new Response(null, { status:409 });
+        if (retired && body.selection.event_filter !== 0) return new Response(null, { status:400 });
         saved.revision++;
-        saved.selection = body.selection;
-        return Response.json({ ...saved, save_binding:binding() });
+        saved.selection = retired ? {...body.selection,event_filter:saved.selection.event_filter} : body.selection;
+        return Response.json({ ...exposed(), save_binding:binding() });
       };
       return service.writeOverride?.(request, commit) ?? commit();
     },
@@ -866,6 +871,45 @@ function accountServer() {
 function choiceRetry(view) {
   return view.nodes['member-preset'].children.find(child => child.className === 'member-selection-retry')?.lastElementChild;
 }
+
+test('shipped pages show unfiltered results without controls and preserve saved filters on preset edits', async () => {
+  for (const tier of ['premium','free']) for (const page of ['home','analytics']) {
+    for (const mask of [0,1,2,3]) {
+      const server = accountServer({retired:true});
+      const saved = server.record(initialSession);
+      saved.selection = { preset:'medium', event_filter:mask };
+      const analyticsViews = [];
+      const view = await eventPage({ currentUi:true, account:true, tier, page, read:server.read, historyOffscreen:true,
+        analyticsFilter:(filter, showFilter) => analyticsViews.push({filter,showFilter}) });
+      assert.deepEqual(eventSwitches(view), []);
+      assert.equal(saved.selection.event_filter, mask);
+      await view.nodes['member-preset'].events.change({ target:{ value:'defensive' } });
+      assert.deepEqual(saved.selection, { preset:'defensive', event_filter:mask });
+      const writes = server.requests.filter(request => request.method === 'PUT');
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].body.selection.event_filter, 0);
+      assert.deepEqual(eventSwitches(view), []);
+      const market = view.requests.filter(request => !['session','preferences'].includes(request.name));
+      assert.ok(market.length > 0);
+      assert.ok(market.every(request => request.init.headers?.[eventHeader] === '0'));
+      assert.ok(!view.requests.some(request => request.init.headers?.['x-cloud-member-push']));
+      if (page === 'analytics' && analyticsViews.length) {
+        assert.ok(analyticsViews.every(({filter,showFilter}) => filter === 0 && showFilter === false));
+      }
+    }
+  }
+});
+
+test('shipped legacy tabs ignore old local exclusion values without modifying them', async () => {
+  const writes = [];
+  const storage = { getItem:key => key.endsWith(':exclude-events-v1') ? '3' : 'medium',
+    setItem:(...args) => writes.push(args) };
+  const view = await eventPage({ currentUi:true, storage, historyOffscreen:true });
+  assert.deepEqual(eventSwitches(view), []);
+  assert.ok(view.requests.filter(request => request.name === 'reference.json')
+    .every(request => request.init.headers[eventHeader] === '0'));
+  assert.deepEqual(writes, []);
+});
 
 test('both screens use account event choices without enabling notifications', async () => {
   for (const tier of ['premium','free']) {
@@ -1043,7 +1087,7 @@ test('changing the authenticated account during a conflicting PUT drops the old 
 });
 
 test('view-only campaign and old Worker never receive account selection writes, malformed new responses fail closed', async () => {
-  const guest = campaignTab(betaStart + 100, { guest:true, account:true, read:eventResponse });
+  const guest = campaignTab(betaStart + 100, { guest:true, account:true, legacyControls:true, read:eventResponse });
   await flush();
   await eventSwitches(guest)[0].events.click();
   assert.equal(guest.requests.some(call => call.name === 'preferences'), false);

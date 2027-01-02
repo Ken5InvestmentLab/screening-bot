@@ -129,34 +129,8 @@ class OwnerNoticeHost:
 
 
 def after_publication(repo, run_path):
-    repo = Path(repo).resolve(strict=True)
-    _require(repo == Path(__file__).resolve().parents[2], "use the intended canonical daily checkout")
-    _terminal_result(repo, run_path, _clock())
-    recipient = _binding_file(repo)
-    config = repo / ".cache/weak_early_beta/daily-runner.config.json"
-    _require(config.resolve() == config and config.is_file(), "canonical notice runner configuration differs")
-    settings = read(config)
-    node = Path(settings["nodePath"])
-    _require(Path(settings["repoPath"]).resolve() == repo and
-             Path(settings["runtimeDir"]).resolve() == repo / ".cache/weak_early_beta/daily_runtime" and
-             node.is_absolute() and node.is_file(), "canonical notice runner configuration differs")
-    worker = read(repo / "weak-early-beta-gate/wrangler.jsonc")
-    _require(worker["vars"].get("CLOUD_PUSH_MEMBERSHIP_POLICY") == "whop_managed_discord_role",
-             "approved managed-role policy is unavailable")
-    public_key = worker["vars"].get("CLOUD_VAPID_PUBLIC_KEY")
-    official_target = target(repo)
-    _require(official_target["service"] == "tentei-kyokuchi-cloud", "unexpected owner notice target")
-    database = WranglerD1(repo, private_root(repo) / "sql", execute=True, node=str(node))
-    try:
-        host = OwnerNoticeHost(repo, recipient, public_key, database,
-                               observe=lambda release: _runtime_subprocess(repo, config, node, release),
-                               approval=lambda: ordinary_runtime_release(repo))
-        inputs = LifecycleNoticeInputs(repo, database, lambda: host.read_owner_policy(official_target), node=str(node))
-        producer = OwnerNoticeProducer(repo, inputs, database, read_release=host.read_release,
-                                       read_recipient=host.read_recipient)
-        return producer.after_publication(run_path)
-    finally:
-        database.close()
+    # Retired. Do not claim, stage, send or reconcile any device notification.
+    return {"status": "disabled"}
 
 
 def main():

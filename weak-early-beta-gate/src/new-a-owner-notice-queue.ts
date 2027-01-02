@@ -1,3 +1,4 @@
+import { CLOUD_PUSH_DELIVERY_ENABLED } from "./cloud-push-policy";
 import { bankBusinessDate } from "./cloud-canonical-feed";
 import { digest } from "./new-a-private";
 import { dispatchNewAOwnerPush, NEW_A_NOTICE_BATCH_LIMIT, readNewAOwnerPushReceipt, readNewAOwnerPushRecipient } from "./new-a-owner-push";
@@ -200,6 +201,7 @@ export async function checkNewAOwnerNoticeQueue(env: Environment, controller: Sc
 /** Internal bounded consumer for explicitly enabled New A schedule slots. */
 export async function runNewAOwnerNoticeQueue(env: Environment, controller: Scheduled,
   build: OperationalBuild, now = Date.now(), readers = defaults): Promise<Report> {
+  if (!CLOUD_PUSH_DELIVERY_ENABLED) return { status: "disabled", reason: "cloud_push_disabled", queued: 0, verified_accepted: 0, verified_accepted_pushes: 0, arrival_confirmed: false };
   const { report, notice } = await prepare(env, controller, build, now);
   if (report.status !== "ready" || !notice) return report;
   const hold = (reason: string): Report => ({ ...report, status: "held", reason });

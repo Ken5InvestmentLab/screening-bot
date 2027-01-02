@@ -83,7 +83,7 @@ export function memberServices(d: MemberAdapters, generationSecret: string | und
       }
       if (reference && !referenceRequest) return json({ error: 'invalid_query' }, 400);
       const requestedFilter = request.headers.get(filterHeader) ?? '0';
-      if (!/^[0-3]$/.test(requestedFilter)) return json({ error: 'invalid_event_filter' }, 400);
+      if (requestedFilter !== '0') return json({ error: 'event_filter_disabled' }, 400);
       const filter = Number(requestedFilter);
       const item = fundamental ? fundamentalSelector(url) : null;
       const raw = item?.page ?? url.searchParams.get('page') ?? '1';

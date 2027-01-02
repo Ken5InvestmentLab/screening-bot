@@ -697,7 +697,7 @@ class MemberPublisherTest(unittest.TestCase):
         replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
         self.assertEqual(replay, {**result, "same_generation_replay": True})
 
-    def test_first_activation_only_pins_complete_counts_without_dispatch(self):
+    def test_publication_does_not_create_push_plan_even_with_complete_counts(self):
         def counts(mask):
             return {"source": source(4), "filter": mask, "for_date": "2026-11-20",
                     "levels": {level: {"entry": mask, "entry_ex": min(mask, 1), "exit": 1, "rights": 0, "earnings": 0}
@@ -707,9 +707,8 @@ class MemberPublisherTest(unittest.TestCase):
         with patch("weak_early_beta.new_a.member_push_host._post") as post:
             receipt = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
             plan = root / "latest-member-notice-plan.json"
-            self.assertEqual(file_sha(plan), receipt["notice_plan_sha256"])
-            self.assertEqual(read(plan)["plan"]["plans"]["medium:2"]["entry"], 2)
-            self.assertEqual(read(plan)["plan"]["plans"]["medium:2"]["entry_ex"], 1)
+            self.assertNotIn("notice_plan_sha256", receipt)
+            self.assertFalse(plan.exists())
             replay = member_publication.publish_current_member_view(self.root, self.owner, self.member, node="node")
             self.assertTrue(replay["same_generation_replay"])
             self.assertNotIn("notice_plan_sha256", replay)

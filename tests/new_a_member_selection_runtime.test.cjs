@@ -4,8 +4,11 @@ const { test } = require('node:test');
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { modules } = require('./helpers/cloud-worker-modules.cjs');
+const { modules: loadCloudModules } = require('./helpers/cloud-worker-modules.cjs');
+// Historical feature contract, isolated from the deployed default.
+const modules = options => loadCloudModules({ ...options, legacyCloudFeatures: true });
 const { build } = require('../weak-early-beta-gate/node_modules/esbuild');
+const { legacyCloudPlugin } = require('./helpers/legacy-cloud-features.cjs');
 const { Miniflare, convertV4MiniflareOptions, Log, LogLevel } = require('../weak-early-beta-gate/node_modules/miniflare');
 
 // Exercise the Worker entrypoint. All D1 tables, sessions, Discord responses
@@ -26,7 +29,7 @@ test('selection PUT in workerd distinguishes an unavailable INSERT or UPDATE fro
       SESSION_SECRET: randomBytes(36).toString('hex') };
     const bundle = await build({ entryPoints: [path.join(gate, 'src/index.ts')], bundle: true, write: false,
       target:'es2022', format:'esm', minify: true, external:['cloudflare:workers'],
-      plugins: [{ name: 'synthetic-build-id', setup(b) {
+      plugins: [legacyCloudPlugin(), { name: 'synthetic-build-id', setup(b) {
         b.onResolve({filter:/operational-build\.generated$/}, () => ({path:'build', namespace:'fixture'}));
         b.onLoad({filter:/.*/, namespace:'fixture'}, () => ({contents:'export const operationalBuild=' + JSON.stringify(identity)}));
       } }] });

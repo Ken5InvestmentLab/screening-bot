@@ -1861,3 +1861,9 @@ class MemberOrdinaryAcceptanceTests(unittest.TestCase):
             member._effective_off(off, MEMBER_BINDING["database_id"], self.deployment, handover,
                                   source_review_schema="UNREVIEWED_SCHEMA")
         self.assertEqual((row, previous, incumbent, off, self.deployment), retained)
+
+
+    def test_cloud_display_only_handover(self):
+        schema = member.CLOUD_DISPLAY_ONLY_REVIEW_SCHEMA
+        self.assertEqual(schema, "NEW_A_MEMBER_CLOUD_DISPLAY_ONLY_SUCCESSOR_SOURCE_REVIEW_V1")
+        self._check_changed_build_handover(member.MARKET_CALENDAR_REVIEW_SCHEMA, schema)

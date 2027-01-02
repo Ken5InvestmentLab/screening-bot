@@ -12,8 +12,6 @@ import { memberResponseObserver, OBSERVED_OWNER_MANIFEST } from './new-a-member-
 import type { OperationalBuild } from './operational-readback';
 import { protectedReply, type TrustedOwnerContext } from './new-a-cloud';
 import { FRAME_PATHS } from './research-a/frame.generated';
-import { memberPushPreferences, memberPushReceipt } from './new-a-member-push';
-import { dispatchMemberPush } from './new-a-member-push-dispatch';
 
 type MemberEnv = CloudEnv & RoleEnv & MemberDatabases;
 
@@ -181,7 +179,7 @@ function memberAdapters(env: MemberEnv): Omit<MemberAdapters, 'identity'> | unde
     reference: createMemberReferenceReader(member),
     common: createNewAMemberProjectionReader(member, current),
     preferences: async (request, subject, tier) => request.headers.has('x-cloud-member-push')
-      ? memberPushPreferences(request, env, subject, tier)
+      ? new Response(null, { status: 410, headers: { 'cache-control': 'private, no-store' } })
       : createMemberSettings(await memberStateSession(env), secret)(request, subject, tier),
     personal: async (subject, source) => createMemberPersonalReader(await memberStateSession(env))(subject, source),
     asset: async request => {
@@ -241,21 +239,9 @@ function routeMemberView(
   const audience = scope && memberAudience(env, scope);
   if (isInstallResource(url.pathname) && scope && audience && hasMemberRoleConfiguration(env)
     && [302, 401, 403].includes(denial.status)) return installResource(request, env, url);
-  // These POSTs have no login cookie. The payload can only prove receipt of a
-  // reserved test or consume an already authorized, single-use publishing batch.
-  const receipt = url.pathname === '/cloud-app/notify-receipt';
-  if (receipt || url.pathname === '/cloud-app/notify-dispatch') {
-    const h = request.headers;
-    if (scope !== 'production' || audience !== 'tiered' || denial.status !== 401 || verifiedOwner
-      || request.method !== 'POST' || url.href !== url.origin + url.pathname || h.has('cookie')
-      || env.CLOUD_OWNER_ONLY_ENABLED !== 'true' || !hasMemberRoleConfiguration(env)
-      || !memberStateBinding(env)
-      || (h.has('host') && h.get('host') !== url.host)
-      || (receipt ? h.get('origin') !== url.origin : h.has('origin') || h.has('referer') || h.has('sec-fetch-site'))) {
-      return Promise.resolve(denial);
-    }
-    return receipt ? memberPushReceipt(request, env) : dispatchMemberPush(request, env, build);
-  }
+  // Retired push endpoints cannot consume old reservations or send to saved devices.
+  if (url.pathname === '/cloud-app/notify-receipt' || url.pathname === '/cloud-app/notify-dispatch')
+    return Promise.resolve(denial);
   const adapters = memberAdapters(env);
   const observe = !verifiedOwner && adapters && scope && audience && hasMemberRoleConfiguration(env) && denial.status === 403
     ? memberResponseObserver(request, build, {

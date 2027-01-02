@@ -1,5 +1,6 @@
 // Canonical dispatch is internal. The HTTP route invokes only the fixed-device
 // test below, with no browser-supplied event, recipient, or message.
+import { CLOUD_PUSH_DELIVERY_ENABLED } from "./cloud-push-policy";
 import { reportIdentity, reportSessionIdentity } from "./shared-report-gate";
 import { cloudMemberId, currentMembership, type CloudEnv } from "./cloud-api";
 import { evaluateNotification, notificationEligible, isObject, validatePreferences, DEFAULT_PREFERENCES, type NotificationEvent } from "./cloud-membership";
@@ -8,6 +9,7 @@ type Device = PushSubscription & { member_id: string; subscription_id: string; r
 type Identity = { subject?: string; discord_authorized: boolean };
 export async function dispatchPersonalDeviceTest(request: Request, env: CloudEnv,
   transport: typeof fetch = fetch, fixture?: Parameters<typeof encryptPushPayload>[2]): Promise<SendResult | { status: "held" | "suppressed"; reason: string }> {
+  if (!CLOUD_PUSH_DELIVERY_ENABLED) return { status: "disabled", reason: "cloud_push_disabled" };
   const db = env.CLOUD_DB;
   if (!db || String(env.CLOUD_PUSH_MODE) !== "personal_test" || !env.CLOUD_PUSH_TEST_MEMBER_ID || !env.CLOUD_PUSH_TEST_SUBSCRIPTION_ID ||
       !/^[A-Za-z0-9_-]{16,64}$/.test(env.CLOUD_PUSH_TEST_RUN_ID ?? "")) return { status: "disabled", reason: "personal_test_not_enabled" };
@@ -118,6 +120,7 @@ export async function dispatchBackgroundPersonalCandidate(env: BackgroundPushEnv
 
 async function dispatchWithIdentity(env: CloudEnv, sourceEventKey: string, identityRead: () => Promise<Identity>,
   transport: typeof fetch, fixture?: Parameters<typeof encryptPushPayload>[2]): Promise<SendResult | { status: "held" | "suppressed"; reason: string }> {
+  if (!CLOUD_PUSH_DELIVERY_ENABLED) return { status: "disabled", reason: "cloud_push_disabled" };
   const db = env.CLOUD_DB;
   // Release vars generate the literal "disabled" type; this unused helper also
   // checks any separately approved runtime configuration without enabling it.
